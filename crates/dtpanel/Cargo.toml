@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+dtlaunch = { path = "../dtlaunch" }
 dtui = { path = "../dtui" }
 x11rb.workspace = true
 libc.workspace = true

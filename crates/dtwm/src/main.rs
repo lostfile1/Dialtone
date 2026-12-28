@@ -6,7 +6,8 @@
 //!
 //! Shortcuts: Alt+Tab next window, Alt+F4 close, Alt+F9 minimise,
 //! Alt+F10 maximise, Ctrl+Alt+T terminal, Ctrl+Alt+W world browser,
-//! Ctrl+Alt+F files, Ctrl+Alt+M mail.
+//! Ctrl+Alt+F files, Ctrl+Alt+M mail,
+//! Ctrl+Alt+A add a shortcut, Ctrl+Alt+D show the desktop.
 
 use dtui::{pal, Res, Theme, Ui, PANEL_H};
 use x11rb::connection::Connection;
@@ -58,6 +59,7 @@ struct Wm {
 #[derive(Clone, Copy)]
 enum Action {
     Next,
+    ShowDesktop,
     Close,
     Minimize,
     Maximize,
@@ -93,6 +95,8 @@ fn main() -> Res<()> {
         (0x77, true, Action::Run("dtworld")),
         (0x66, true, Action::Run("dtfiles")),
         (0x6d, true, Action::Run("dtmail")),
+        (0x61, true, Action::Run("dtapps")),
+        (0x64, true, Action::ShowDesktop),
     ] {
         let Some(code) = km.keycode_for(sym) else { continue };
         let base = if ctrl { ModMask::M1 | ModMask::CONTROL } else { ModMask::M1 };
@@ -435,6 +439,17 @@ impl Wm {
         let cur = self.active.and_then(|w| self.by_win(w));
         match (a, cur) {
             (Action::Run(cmd), _) => dtui::spawn(cmd),
+            (Action::ShowDesktop, _) => {
+                // tuck everything away, or if it all is already, bring back
+                let all_hidden = self.clients.iter().all(|c| c.hidden);
+                for i in 0..self.clients.len() {
+                    if all_hidden {
+                        self.focus(i);
+                    } else if !self.clients[i].hidden {
+                        self.minimize(i);
+                    }
+                }
+            }
             (Action::Next, _) => {
                 // cycle through windows in the order they were opened
                 let n = self.clients.len();

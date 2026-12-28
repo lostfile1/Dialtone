@@ -101,6 +101,8 @@ struct App {
     chat: chat::Chat,
     desk: desk::Desk,
     log: Vec<(u32, String)>,
+    /// things to tell the user about even if they are in another window
+    alerts: Vec<(String, String, dtui::Go)>,
     /// how much of the log we had seen, and when it last grew
     heard: (usize, Instant),
     /// where the world window is on the screen
@@ -268,7 +270,7 @@ fn main() -> Res<()> {
     let desk = desk::Desk::new(&ui)?;
     let (news_tx, news_rx) = channel();
     let mut app = App {
-        chat, desk, log: vec![], heard: (0, Instant::now()), pos: (44, 58),
+        chat, desk, log: vec![], alerts: vec![], heard: (0, Instant::now()), pos: (44, 58),
         ui, win, buf, w, h, ident, me, nick: dtnet::nick(), screen: Screen::Menu, bookmarks: dtnet::bookmarks(), friends: dtnet::friends(), whereabouts: vec![],
         share: dtui::setting("share").as_deref() == Some("on"), sel: 0, input: String::new(), msg: String::new(), frame: 0, look: Look::default(), sprite: None,
         picture_error: String::new(), tileset: None, holding: Holding::Nothing, overlay: Overlay::None, bag: Bag::default(), found: vec![], exploring: false, peeking: false,
@@ -344,6 +346,7 @@ fn main() -> Res<()> {
         dirty |= app.pump();
         dirty |= app.hear();
         app.walk();
+        app.raise_alerts();
         app.pump_desk();
         app.draw_desk();
         if app.log.len() != app.heard.0 {
@@ -506,6 +509,26 @@ impl App {
         self.tileset = Some(p);
     }
 
+    /// Hand our alerts to the panel, unless they are about something the
+    /// user is already looking at.
+    fn raise_alerts(&mut self) {
+        if self.alerts.is_empty() {
+            return;
+        }
+        let at = self.ui.active_window();
+        let looking = at == self.win || at == self.chat.win;
+        for (title, text, go) in std::mem::take(&mut self.alerts) {
+            if go == dtui::Go::Mail || !looking {
+                self.ui.notify(&title, &text, go);
+            }
+        }
+    }
+
+    /// Where a notice about chat should lead.
+    fn talk_window(&self) -> dtui::Go {
+        dtui::Go::Window(if self.chat.open { self.chat.win } else { self.win })
+    }
+
     // ---- background work ----
 
     /// Look in on every bookmarked world: collect mail, see who is there.
@@ -562,6 +585,12 @@ impl App {
                 News::ExploreDone => self.exploring = false,
                 News::PeekDone => self.peeking = false,
                 News::Peek(addr, p) => {
+                    // friends who have turned up since we last looked
+                    for k in p.friends.iter().filter(|k| !self.whereabouts.iter().any(|(o, _)| o == *k)) {
+                        if let Some(f) = self.friends.iter().find(|f| f.key == *k) {
+                            self.alerts.push((format!("{} is about", f.name), format!("In {} now.", p.name), dtui::Go::Window(self.win)));
+                        }
+                    }
                     self.whereabouts.retain(|(_, a)| *a != addr);
                     self.whereabouts.extend(p.friends.into_iter().map(|k| (k, addr.clone())));
                     self.mail_note(&p.new_mail);
@@ -573,6 +602,7 @@ impl App {
 
     fn mail_note(&mut self, from: &[String]) {
         if !from.is_empty() {
+            self.alerts.push(("New mail".into(), format!("From {}", from.join(", ")), dtui::Go::Mail));
             let key = if matches!(self.screen, Screen::Menu) { "F4" } else { "M" };
             self.say(pal::HOT, format!("You have mail from {}. {key} opens it.", from.join(", ")));
         }
@@ -619,6 +649,7 @@ impl App {
     /// One message. Returns a portal if we just stepped on it.
     fn take_in(&mut self, m: S2C) -> Option<Portal> {
         let frame = self.frame;
+        let talk = self.talk_window();
         let Screen::World(s) = &mut self.screen else { return None };
         match m {
             S2C::Join { player } => {
@@ -652,7 +683,15 @@ impl App {
                     s.motion.clear();
                 }
             }
-            S2C::Chat { from, text } => self.log.push((pal::BLACK, format!("<{}> {}", clean_text(&from, 30), clean_text(&text, 200)))),
+            S2C::Chat { from, text } => {
+                // someone else saying our name
+                let mine = s.players.get(&s.you).is_some_and(|p| p.name == from);
+                let nick = self.nick.to_lowercase();
+                if !mine && text.to_lowercase().split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '-')).any(|w| w == nick) {
+                    self.alerts.push((format!("{} mentioned you", clean_text(&from, 30)), clean_text(&text, 200), talk));
+                }
+                self.log.push((pal::BLACK, format!("<{}> {}", clean_text(&from, 30), clean_text(&text, 200))));
+            }
             S2C::Tile { x, y, tile } => {
                 if x >= 0 && y >= 0 && x < s.w && y < s.h {
                     s.tiles[(y * s.w + x) as usize] = tile;
@@ -687,6 +726,7 @@ impl App {
                         let age = now().saturating_sub(t);
                         let late = if age > 600 { format!(" (written {} min ago)", age / 60) } else { String::new() };
                         self.log.push((pal::HOT, format!("[from {name}]{late} {}", clean_text(&text, 1000))));
+                        self.alerts.push((format!("Message from {name}"), clean_text(&text, 200), talk));
                         self.last_from = Some((from_key, name));
                     }
                     None => self.log.push((pal::HOT, format!("A private message claiming to be from {name} did not check out, so it was ignored."))),

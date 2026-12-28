@@ -1,0 +1,27 @@
+#!/bin/sh
+# Install Dialtone from a ready-made download.
+#   sudo ./install.sh              into /usr/local
+#   sudo ./install.sh --uninstall  take it out again (your own files stay)
+set -eu
+cd "$(dirname "$0")"
+PREFIX="${PREFIX:-/usr/local}"
+ROOT="${DESTDIR:-}"
+BINS="dialtoned dtwm dtpanel dtdesk dtapps dtworld dtfiles dtsettings dtmail dialtone-session"
+SESSION="$ROOT/usr/share/xsessions/dialtone.desktop"
+
+if [ "${1:-}" = "--uninstall" ]; then
+    for b in $BINS; do rm -f "$ROOT$PREFIX/bin/$b"; done
+    rm -f "$SESSION"
+    echo "Dialtone is removed. Your key and settings are still in ~/.config/dialtone."
+    exit 0
+fi
+if [ -z "$ROOT" ] && [ "$(id -u)" != 0 ]; then
+    echo "Run this with sudo: sudo ./install.sh" >&2
+    exit 1
+fi
+mkdir -p "$ROOT$PREFIX/bin" "$ROOT/usr/share/xsessions"
+for b in $BINS; do install -m755 "bin/$b" "$ROOT$PREFIX/bin/$b"; done
+sed "s|^Exec=.*|Exec=$PREFIX/bin/dialtone-session|" dialtone.desktop > "$SESSION"
+chmod 644 "$SESSION"
+echo "Installed. Log out and pick \"Dialtone\" at the login screen,"
+echo "or run dtworld in the desktop you have."

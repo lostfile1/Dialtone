@@ -1,0 +1,10 @@
+[package]
+name = "dtdesk"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+dtui = { path = "../dtui" }
+dtlaunch = { path = "../dtlaunch" }
+x11rb.workspace = true

@@ -1,0 +1,16 @@
+#!/bin/sh
+# Pack the built programs into dist/. Usage: session/package.sh VERSION
+set -eu
+cd "$(dirname "$0")/.."
+NAME="dialtone-$1-linux-$(uname -m)"
+rm -rf "dist/$NAME"
+mkdir -p "dist/$NAME/bin"
+for b in dialtoned dtwm dtpanel dtdesk dtapps dtworld dtfiles dtsettings dtmail; do
+    cp "target/release/$b" "dist/$NAME/bin/"
+done
+cp session/dialtone-session "dist/$NAME/bin/"
+cp session/install.sh session/dialtone.desktop README.md "dist/$NAME/"
+cp -r examples "dist/$NAME/"
+tar -C dist -czf "dist/$NAME.tar.gz" "$NAME"
+rm -rf "dist/$NAME"
+echo "dist/$NAME.tar.gz"

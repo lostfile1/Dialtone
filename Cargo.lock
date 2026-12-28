@@ -186,10 +186,40 @@ dependencies = [
 ]
 
 [[package]]
+name = "dtapps"
+version = "0.1.0"
+dependencies = [
+ "dtlaunch",
+ "dtui",
+ "x11rb",
+]
+
+[[package]]
+name = "dtdesk"
+version = "0.1.0"
+dependencies = [
+ "dtlaunch",
+ "dtui",
+ "x11rb",
+]
+
+[[package]]
 name = "dtfiles"
 version = "0.1.0"
 dependencies = [
+ "dtlaunch",
  "dtui",
+ "x11rb",
+]
+
+[[package]]
+name = "dtlaunch"
+version = "0.1.0"
+dependencies = [
+ "dtui",
+ "png",
+ "serde",
+ "serde_json",
  "x11rb",
 ]
 
@@ -217,6 +247,7 @@ dependencies = [
 name = "dtpanel"
 version = "0.1.0"
 dependencies = [
+ "dtlaunch",
  "dtui",
  "libc",
  "x11rb",

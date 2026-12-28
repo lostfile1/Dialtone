@@ -27,15 +27,32 @@ to live in it from.
 | `dtworld`    | World browser, with a separate chat window |
 | `dtmail`     | Mail: sealed letters, collected from every world you visit |
 | `dtwm`       | Window manager |
-| `dtpanel`    | Panel: Dial menu, window buttons, clock |
+| `dtpanel`    | Panel: Dial menu, window buttons, notices, clock |
+| `dtdesk`     | Desktop icons |
+| `dtapps`     | Picks applications to make shortcuts to |
 | `dtfiles`    | File manager |
 | `dtsettings` | Colours, clock, nickname, key backup |
-| `proto`, `dtnet`, `dtui` | Libraries: protocol and crypto, client networking and records, drawing |
+| `proto`, `dtnet`, `dtui`, `dtlaunch` | Libraries: protocol and crypto, client networking and records, drawing, shortcuts |
 
 Everything is Rust. The desktop draws with plain X11 requests (`x11rb`), so
 there is no toolkit to install.
 
-## Build and run
+## Install
+
+Get the file for your computer from
+[Releases](https://github.com/lostfile1/Dialtone/releases): `x86_64` for
+most PCs, `aarch64` for a Raspberry Pi 4/5 or other 64-bit ARM. Then:
+
+    tar xzf dialtone-*.tar.gz
+    cd dialtone-*/
+    sudo ./install.sh
+
+Log out and choose "Dialtone" at the login screen, or just run `dtworld` in
+the desktop you already use. `sudo ./install.sh --uninstall` takes it out.
+It needs X11 with its standard bitmap fonts (`xfonts-base` on Debian and
+Ubuntu); `xterm` for the Terminal entry.
+
+## Build it yourself
 
     make                      # cargo build --release
     sudo make install         # then choose "Dialtone" at your login screen
@@ -149,11 +166,36 @@ read it, and is collected the next time they check that world.
 
 ## The desktop
 
+![desktop](screenshot-desktop.png)
+
+### Shortcuts to your other programs
+
+Right-click the desktop, or Dial > Add a Shortcut (Ctrl+Alt+A). It lists
+the applications installed on your computer; type to narrow the list, then
+put one on the desktop or in the Dial menu. Anything else you type can be
+used as a command. In Files, "To desktop" does the same for a file or
+folder.
+
+Double-click an icon to open it, drag to move it, right-click for the rest.
+Icons are read from PNG files; programs that only ship SVG icons get a tile
+with their first letter.
+
+### Notices
+
+A pop-up, a sound and a count beside the clock tell you about private
+messages, your name in chat, files offered to you, new mail, and friends who
+turn up (if they share where they are). Nothing pops up for a chat you are
+already looking at. Click a notice to go there; click the bell for recent
+ones. Pop-ups and sounds can be turned off in Settings.
+
+### Keys
+
 | Shortcut | Does |
 |----------|------|
 | Alt+Tab | next window |
 | Alt+F4 / F9 / F10 | close / minimise / maximise |
 | Ctrl+Alt+T / W / F / M | terminal / world browser / files / mail |
+| Ctrl+Alt+A / D | add a shortcut / show the desktop |
 
 ## Backup
 
@@ -201,4 +243,5 @@ derive, and carry the sender and time inside the seal.
   lose that much. Erasing a board or document erases its history.
 - Documents are plain text. Letters outside basic English are kept but show
   as `?`.
+- Notices come from the world browser, so it has to be running.
 - X11 only.

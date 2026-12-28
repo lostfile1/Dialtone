@@ -26,6 +26,16 @@ pub mod pal {
 }
 
 pub const PANEL_H: u16 = 30;
+pub const PANEL_SELECTION: &str = "_DT_PANEL";
+pub const NOTICE_PROPERTY: &str = "_DT_NOTICES";
+
+/// Where clicking a notice takes you.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Go {
+    Nowhere,
+    Mail,
+    Window(Window),
+}
 
 /// The colours a person can change in Settings.
 #[derive(Clone, Copy)]
@@ -102,7 +112,7 @@ pub fn wrap(text: &str, cols: usize) -> Vec<String> {
 
 /// Start a program in the background, detached from us.
 pub fn spawn(cmd: &str) {
-    let _ = std::process::Command::new("sh").arg("-c").arg(format!("({cmd}) >/dev/null 2>&1 &")).status();
+    let _ = std::process::Command::new("sh").arg("-c").arg(format!("({cmd}\n) >/dev/null 2>&1 &")).status();
 }
 
 /// Let menu entries and shortcuts find the other Dialtone programs that
@@ -229,6 +239,35 @@ impl Ui {
         self.bevel(d, x, y, w, h, !down, pal::FACE);
         let o = down as i32;
         self.text(d, x + (w - self.text_w(label)) / 2 + o, y + (h - self.ch as i32) / 2 + o, pal::BLACK, pal::FACE, label);
+    }
+
+    /// Can we send pictures as plain 32-bit pixels?
+    pub fn plain_pixels(&self) -> bool {
+        let s = self.conn.setup();
+        self.depth >= 24 && s.image_byte_order == ImageOrder::LSB_FIRST && s.pixmap_formats.iter().any(|f| f.depth == self.depth && f.bits_per_pixel == 32)
+    }
+
+    /// The window the user is working in.
+    pub fn active_window(&self) -> Window {
+        self.conn.get_property(false, self.root, self.atom("_NET_ACTIVE_WINDOW"), AtomEnum::WINDOW, 0, 1).ok().and_then(|c| c.reply().ok()).and_then(|r| r.value32().and_then(|mut v| v.next())).unwrap_or(0)
+    }
+
+    /// Tell the user something, by way of the panel. It is left as a line
+    /// on the root window, which the panel takes away as it reads it; with
+    /// no panel running nothing is left behind.
+    pub fn notify(&self, title: &str, text: &str, go: Go) {
+        let owner = self.conn.get_selection_owner(self.atom(PANEL_SELECTION)).ok().and_then(|c| c.reply().ok()).map_or(0, |r| r.owner);
+        if owner == 0 {
+            return;
+        }
+        let clean = |s: &str, n: usize| s.chars().map(|c| if c.is_control() { ' ' } else { c }).take(n).collect::<String>();
+        let go = match go {
+            Go::Nowhere => "-".to_string(),
+            Go::Mail => "mail".to_string(),
+            Go::Window(w) => w.to_string(),
+        };
+        let line = format!("{go}\t{}\t{}\n", clean(title, 60), clean(text, 300));
+        let _ = self.conn.change_property8(PropMode::APPEND, self.root, self.atom(NOTICE_PROPERTY), self.atom("UTF8_STRING"), line.as_bytes());
     }
 
     /// Tell the window manager and panel to re-read the settings file.

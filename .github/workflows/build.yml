@@ -1,0 +1,59 @@
+name: Build
+
+# Every push is built and tested. Pushing a tag such as v0.2.0 also
+# publishes a release with ready-made downloads.
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        # the oldest systems on offer, so the programs run on older ones too
+        os: [ubuntu-22.04, ubuntu-22.04-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Test
+        run: cargo test --release --locked
+      - name: Build
+        run: cargo build --release --locked
+      - name: Pack
+        env:
+          REF: ${{ github.ref_type == 'tag' && github.ref_name || 'dev' }}
+        run: session/package.sh "${REF#v}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dialtone-${{ runner.arch }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          cd dist
+          sha256sum *.tar.gz > SHA256SUMS
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "Dialtone ${TAG#v}" --generate-notes *.tar.gz SHA256SUMS

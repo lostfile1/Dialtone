@@ -1,5 +1,8 @@
-//! dtpanel - the Dialtone panel: Dial menu, window buttons and a clock.
+//! dtpanel - the Dialtone panel: Dial menu, window buttons, notices and a
+//! clock.
 //! The session lasts as long as the panel does; "Log Out" simply exits.
+
+mod notices;
 
 use dtui::{pal, Res, Ui, PANEL_H};
 use std::time::Duration;
@@ -7,20 +10,35 @@ use x11rb::connection::Connection;
 use x11rb::protocol::xproto::*;
 use x11rb::protocol::Event;
 
-const MENU: [(&str, &str); 8] = [
+const BEFORE: [(&str, &str); 5] = [
     ("World Browser", "dtworld"),
     ("Mail", "dtmail"),
     ("Files", "dtfiles"),
     ("Terminal", "xterm -bg '#fbf8ee' -fg black || x-terminal-emulator"),
     ("", ""),
-    ("Settings", "dtsettings"),
-    ("", ""),
-    ("Log Out", "!quit"),
 ];
+const AFTER: [(&str, &str); 5] = [("Add a Shortcut...", "dtapps"), ("", ""), ("Settings", "dtsettings"), ("", ""), ("Log Out", "!quit")];
+
+/// The Dial menu: our own programs, then the user's shortcuts, as many as
+/// fit on the screen.
+fn menu_items(sh: i32) -> Vec<(String, String)> {
+    let own = |v: &[(&str, &str)]| v.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>();
+    let mut m = own(&BEFORE);
+    let room = ((sh - PANEL_H as i32 - 8 - 3 * 8) / ITEM_H - 7).max(0) as usize;
+    m.extend(dtlaunch::load().into_iter().filter(|s| s.menu).take(room).map(|s| (s.name, s.command)));
+    m.extend(own(&AFTER));
+    m
+}
+
+fn menu_h(m: &[(String, String)]) -> i32 {
+    m.iter().map(|m| if m.0.is_empty() { 8 } else { ITEM_H }).sum::<i32>() + 8
+}
 const DIAL_W: i32 = 78;
 const CLOCK_W: i32 = 70;
 const ITEM_H: i32 = 26;
-const MENU_W: i32 = 190;
+const MENU_W: i32 = 200;
+/// the notice counter, beside the clock
+const BELL_W: i32 = 44;
 
 struct Task {
     win: Window,
@@ -32,6 +50,9 @@ struct Panel {
     win: Window,
     menu: Window,
     menu_open: bool,
+    items: Vec<(String, String)>,
+    notices: notices::Notices,
+    a_notices: Atom,
     tasks: Vec<Task>,
     active: Window,
     hidden: Vec<Window>,
@@ -64,10 +85,14 @@ fn main() -> Res<()> {
     let (sw, sh) = (ui.sw, ui.sh);
     let mask = EventMask::EXPOSURE | EventMask::BUTTON_PRESS | EventMask::VISIBILITY_CHANGE;
     let win = ui.window(0, (sh - PANEL_H) as i16, sw, PANEL_H, pal::FACE, mask, true)?;
-    let mh = MENU.iter().map(|m| if m.0.is_empty() { 8 } else { ITEM_H }).sum::<i32>() + 8;
+    let items = menu_items(sh as i32);
+    let mh = menu_h(&items);
     let menu = ui.window(0, (sh as i32 - PANEL_H as i32 - mh) as i16, MENU_W as u16, mh as u16, pal::FACE, EventMask::EXPOSURE | EventMask::BUTTON_PRESS, true)?;
     ui.conn.change_window_attributes(ui.root, &ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE))?;
     ui.conn.map_window(win)?;
+    // this is how programs know there is someone to take notices
+    ui.conn.set_selection_owner(win, ui.atom(dtui::PANEL_SELECTION), x11rb::CURRENT_TIME)?;
+    let _ = ui.conn.delete_property(ui.root, ui.atom(dtui::NOTICE_PROPERTY));
     let mut p = Panel {
         a_list: ui.atom("_NET_CLIENT_LIST"),
         a_active: ui.atom("_NET_ACTIVE_WINDOW"),
@@ -76,6 +101,9 @@ fn main() -> Res<()> {
         a_minimize: ui.atom("_DT_MINIMIZE"),
         a_minimized: ui.atom("_DT_MINIMIZED"),
         a_reload: ui.atom("_DT_RELOAD"),
+        a_notices: ui.atom(dtui::NOTICE_PROPERTY),
+        notices: notices::Notices::new(&ui)?,
+        items,
         ui,
         win,
         menu,
@@ -93,11 +121,25 @@ fn main() -> Res<()> {
         while let Some(ev) = p.ui.conn.poll_for_event()? {
             match ev {
                 Event::Expose(e) if e.count == 0 => {
-                    if e.window == p.menu { p.draw_menu() } else { dirty = true }
+                    if e.window == p.menu {
+                        p.draw_menu()
+                    } else if e.window == p.win {
+                        dirty = true
+                    } else {
+                        p.draw_notices(e.window)
+                    }
                 }
                 Event::PropertyNotify(e) if e.atom == p.a_reload => {
                     p.ui.theme = dtui::Theme::load();
+                    p.notices.settings();
+                    p.items = menu_items(p.ui.sh as i32);
+                    let mh = menu_h(&p.items);
+                    let _ = p.ui.conn.configure_window(p.menu, &ConfigureWindowAux::new().y(p.ui.sh as i32 - PANEL_H as i32 - mh).height(mh as u32));
                     p.draw_menu();
+                    dirty = true;
+                }
+                Event::PropertyNotify(e) if e.atom == p.a_notices && e.state == Property::NEW_VALUE => {
+                    p.collect_notices();
                     dirty = true;
                 }
                 Event::PropertyNotify(e) if e.atom == p.a_list || e.atom == p.a_active || e.atom == p.a_minimized => {
@@ -116,6 +158,7 @@ fn main() -> Res<()> {
                 _ => {}
             }
         }
+        p.tick_notices();
         let now = clock(p.ui.theme.clock24);
         if now != p.clock {
             p.clock = now;
@@ -151,7 +194,7 @@ impl Panel {
     }
 
     fn task_w(&self) -> i32 {
-        let room = self.ui.sw as i32 - DIAL_W - CLOCK_W - 24;
+        let room = self.ui.sw as i32 - DIAL_W - CLOCK_W - BELL_W - 28;
         (room / self.tasks.len().max(1) as i32).min(190)
     }
 
@@ -180,6 +223,18 @@ impl Panel {
             let fg = if self.hidden.contains(&t.win) { pal::SHADE } else { pal::BLACK };
             ui.text(self.win, x + 6, (h - ui.ch as i32) / 2, fg, face, &s);
         }
+        // a bell, and how many notices have not been looked at
+        let bx = w - CLOCK_W - BELL_W - 8;
+        let n = self.notices.unseen;
+        let face = if n > 0 { ui.theme.accent } else { pal::FACE };
+        ui.bevel(self.win, bx, 3, BELL_W, h - 6, !self.notices.list_open, face);
+        let ink = if n > 0 { pal::BLACK } else { pal::SHADE };
+        for (dx, dy, bw, bh) in [(5, 0, 2, 2), (3, 2, 6, 2), (2, 4, 8, 5), (0, 9, 12, 2), (5, 11, 2, 2)] {
+            ui.fill(self.win, ink, bx + 7 + dx, 9 + dy, bw, bh);
+        }
+        if n > 0 {
+            ui.text(self.win, bx + 23, (h - ui.ch as i32) / 2, pal::BLACK, face, &if n > 9 { "9+".to_string() } else { n.to_string() });
+        }
         // clock
         ui.bevel(self.win, w - CLOCK_W - 4, 3, CLOCK_W, h - 6, false, pal::FACE);
         ui.text(self.win, w - CLOCK_W - 4 + (CLOCK_W - ui.text_w(&self.clock)) / 2, (h - ui.ch as i32) / 2, pal::BLACK, pal::FACE, &self.clock);
@@ -187,7 +242,8 @@ impl Panel {
 
     fn draw_menu(&self) {
         let ui = &self.ui;
-        let mh = MENU.iter().map(|m| if m.0.is_empty() { 8 } else { ITEM_H }).sum::<i32>() + 8;
+        let mh = menu_h(&self.items);
+        let cols = ((MENU_W - 44) / ui.cw as i32) as usize;
         ui.bevel(self.menu, 0, 0, MENU_W, mh, true, pal::FACE);
         // side stripe
         ui.fill(self.menu, ui.theme.title, 4, 4, 22, mh - 8);
@@ -195,13 +251,13 @@ impl Panel {
         ui.fill(self.menu, ui.theme.accent, 4, mh - 18, 22, 6);
         ui.fill(self.menu, pal::HOT, 4, mh - 10, 22, 6);
         let mut y = 4;
-        for (label, _) in MENU {
+        for (label, _) in &self.items {
             if label.is_empty() {
                 ui.fill(self.menu, pal::SHADE, 32, y + 3, MENU_W - 38, 1);
                 ui.fill(self.menu, pal::LIGHT, 32, y + 4, MENU_W - 38, 1);
                 y += 8;
             } else {
-                ui.text(self.menu, 36, y + (ITEM_H - ui.ch as i32) / 2, pal::BLACK, pal::FACE, label);
+                ui.text(self.menu, 36, y + (ITEM_H - ui.ch as i32) / 2, pal::BLACK, pal::FACE, &label.chars().take(cols).collect::<String>());
                 y += ITEM_H;
             }
         }
@@ -212,24 +268,48 @@ impl Panel {
         if open {
             let _ = self.ui.conn.map_window(self.menu);
             let _ = self.ui.conn.configure_window(self.menu, &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE));
+            self.hold_mouse(self.menu);
         } else {
+            let _ = self.ui.conn.ungrab_pointer(x11rb::CURRENT_TIME);
             let _ = self.ui.conn.unmap_window(self.menu);
         }
+    }
+
+    /// While a pop-up is open, clicks anywhere else come to it too, so it
+    /// can close.
+    fn hold_mouse(&self, win: Window) {
+        let _ = self.ui.conn.grab_pointer(true, win, EventMask::BUTTON_PRESS, GrabMode::ASYNC, GrabMode::ASYNC, x11rb::NONE, x11rb::NONE, x11rb::CURRENT_TIME);
+    }
+
+    fn activate(&self, win: Window) {
+        self.ask_wm(win, self.a_active, x11rb::CURRENT_TIME);
+    }
+
+    fn ask_wm(&self, win: Window, kind: Atom, time: u32) {
+        let ev = ClientMessageEvent::new(32, win, kind, [2, time, 0, 0, 0]);
+        let _ = self.ui.conn.send_event(false, self.ui.root, EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY, ev);
     }
 
     /// Returns false when the session should end.
     fn click(&mut self, e: ButtonPressEvent) -> bool {
         let (x, y) = (e.event_x as i32, e.event_y as i32);
+        if self.click_notices(e.event, x, y) {
+            return true;
+        }
         if e.event == self.menu {
+            if x < 0 || y < 0 || x >= MENU_W || y >= menu_h(&self.items) {
+                self.set_menu(false);
+                return true;
+            }
             let mut top = 4;
-            for (label, cmd) in MENU {
+            for (label, cmd) in self.items.clone() {
                 let hgt = if label.is_empty() { 8 } else { ITEM_H };
                 if y >= top && y < top + hgt && !label.is_empty() {
                     self.set_menu(false);
                     if cmd == "!quit" {
                         return false;
                     }
-                    dtui::spawn(cmd);
+                    dtui::spawn(&cmd);
                     break;
                 }
                 top += hgt;
@@ -241,14 +321,23 @@ impl Panel {
             return true;
         }
         self.set_menu(false);
+        let bx = self.ui.sw as i32 - CLOCK_W - BELL_W - 8;
+        if x >= bx {
+            if x < bx + BELL_W || self.notices.list_open {
+                self.show_list(!self.notices.list_open);
+            }
+            return true;
+        }
+        if self.notices.list_open {
+            self.show_list(false);
+        }
         let tw = self.task_w();
         let i = (x - DIAL_W - 12) / tw;
         if x >= DIAL_W + 12 && (i as usize) < self.tasks.len() {
             // clicking the window you're already in tucks it away
             let win = self.tasks[i as usize].win;
             let kind = if win == self.active && !self.hidden.contains(&win) { self.a_minimize } else { self.a_active };
-            let ev = ClientMessageEvent::new(32, win, kind, [2, e.time, 0, 0, 0]);
-            let _ = self.ui.conn.send_event(false, self.ui.root, EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY, ev);
+            self.ask_wm(win, kind, e.time);
         }
         true
     }

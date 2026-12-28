@@ -142,6 +142,18 @@ impl Files {
         }
     }
 
+    /// Put a shortcut to the selected file or folder on the desktop.
+    fn to_desktop(&mut self) {
+        let Some(e) = self.entries.get(self.sel) else { return };
+        let mut s = dtlaunch::for_path(&self.dir.join(&e.name));
+        s.at = Some(dtlaunch::free_spot(&dtlaunch::load(), self.ui.sw as i32, self.ui.sh as i32));
+        self.note = match dtlaunch::add(s) {
+            Ok(()) => format!("{} is on the desktop.", e.name),
+            Err(err) => format!("Could not save: {err}"),
+        };
+        self.ui.announce_settings();
+    }
+
     fn keep_visible(&mut self) {
         let rows = self.rows();
         if self.sel < self.top {
@@ -181,6 +193,8 @@ impl Files {
                 if y < HEAD {
                     if x < 50 {
                         self.up();
+                    } else if x >= self.w - 100 {
+                        self.to_desktop();
                     }
                     return;
                 }
@@ -222,9 +236,10 @@ impl Files {
         ui.fill(b, pal::FACE, 0, 0, w, h);
         // path bar
         ui.button(b, 6, 5, 40, HEAD - 10, "Up", false);
-        ui.bevel(b, 52, 5, w - 58, HEAD - 10, false, pal::WHITE);
+        ui.bevel(b, 52, 5, w - 156, HEAD - 10, false, pal::WHITE);
+        ui.button(b, w - 98, 5, 92, HEAD - 10, "To desktop", false);
         let path = self.dir.display().to_string();
-        let room = ((w - 70) / ui.cw as i32).max(4) as usize;
+        let room = ((w - 168) / ui.cw as i32).max(4) as usize;
         let shown: String = if path.chars().count() > room { path.chars().skip(path.chars().count() - room).collect() } else { path };
         ui.text(b, 58, 5 + (HEAD - 10 - ch) / 2, pal::BLACK, pal::WHITE, &shown);
         // list
