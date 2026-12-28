@@ -1,4 +1,5 @@
-//! dtsettings - Dialtone desktop settings: colours, clock, nickname.
+//! dtsettings - Dialtone desktop settings: colours, clock, nickname, and
+//! backing up or restoring who you are.
 //! Changes are written to ~/.config/dialtone/ and take effect at once.
 
 use dtui::{pal, Key, Res, Theme, Ui, THEMES};
@@ -7,9 +8,19 @@ use x11rb::protocol::xproto::*;
 use x11rb::protocol::Event;
 
 const W: i32 = 420;
-const H: i32 = 380;
+const H: i32 = 490;
 const ROW: i32 = 30;
 const THEME_Y: i32 = 40;
+
+/// What the passphrase box is being used for.
+#[derive(Clone, PartialEq)]
+enum Ask {
+    Nothing,
+    Backup,
+    /// typed once; now the same again
+    Again(String),
+    Restore,
+}
 
 fn main() -> Res<()> {
     let mut ui = Ui::new()?;
@@ -23,6 +34,10 @@ fn main() -> Res<()> {
     let mut current = dtui::setting("theme").unwrap_or_else(|| "teal".into());
     let clock_y = THEME_Y + THEMES.len() as i32 * ROW + 40;
     let nick_y = clock_y + 70;
+    let key_y = nick_y + 82;
+    let mut ask = Ask::Nothing;
+    let mut pass = String::new();
+    let mut said = "Your key is you. Lose it and nobody can give it back.".to_string();
     loop {
         // draw
         ui.fill(win, pal::FACE, 0, 0, W, H);
@@ -44,6 +59,23 @@ fn main() -> Res<()> {
         ui.bevel(win, 14, nick_y, W - 28, 26, false, pal::WHITE);
         ui.text(win, 22, nick_y + (26 - ui.ch as i32) / 2, pal::BLACK, pal::WHITE, &format!("{nick}_"));
         ui.text(win, 14, nick_y + 36, pal::SHADE, pal::FACE, "Your key tag is always added after it.");
+        ui.text(win, 14, key_y - 22, pal::BLACK, pal::FACE, "Your key, items, friends and letters");
+        if ask == Ask::Nothing {
+            ui.button(win, 14, key_y, 150, 26, "Back up...", false);
+            ui.button(win, 172, key_y, 150, 26, "Restore...", false);
+        } else {
+            let prompt = match ask {
+                Ask::Again(_) => "Same again:",
+                _ => "Passphrase:",
+            };
+            ui.text(win, 14, key_y + (26 - ui.ch as i32) / 2, pal::BLACK, pal::FACE, prompt);
+            let x = 14 + 12 * ui.cw as i32;
+            ui.bevel(win, x, key_y, W - x - 14, 26, false, pal::WHITE);
+            ui.text(win, x + 8, key_y + (26 - ui.ch as i32) / 2, pal::BLACK, pal::WHITE, &format!("{}_", "*".repeat(pass.chars().count().min(30))));
+        }
+        for (i, l) in dtui::wrap(&said, ((W - 28) / ui.cw as i32) as usize).iter().take(3).enumerate() {
+            ui.text(win, 14, key_y + 34 + i as i32 * (ui.ch as i32 + 1), pal::SHADE, pal::FACE, l);
+        }
         ui.flush();
 
         let mut changed = false;
@@ -58,8 +90,48 @@ fn main() -> Res<()> {
                 } else if y >= clock_y && y < clock_y + 26 && x >= 14 && x < 262 {
                     dtui::set_setting("clock", if x < 138 { "24" } else { "12" });
                     changed = true;
+                } else if ask == Ask::Nothing && y >= key_y && y < key_y + 26 && x >= 14 && x < 322 {
+                    let file = dtnet::backup_path().display().to_string();
+                    if x < 168 {
+                        ask = Ask::Backup;
+                        said = format!("Choose a passphrase of 8 or more characters, then Enter. It will go in {file}. Esc cancels.");
+                    } else {
+                        ask = Ask::Restore;
+                        said = format!("Reads {file} and makes you the person in it. The key you have now is kept beside it. Esc cancels.");
+                    }
                 }
             }
+            Event::KeyPress(e) if ask != Ask::Nothing => match keys.lookup(e.detail, u16::from(e.state) & 1 != 0) {
+                Key::Char(c) if pass.len() < 200 => pass.push(c),
+                Key::Backspace => {
+                    pass.pop();
+                }
+                Key::Escape => {
+                    (ask, pass, said) = (Ask::Nothing, String::new(), "Cancelled.".into());
+                }
+                Key::Enter => {
+                    let typed = std::mem::take(&mut pass);
+                    let path = dtnet::backup_path();
+                    (ask, said) = match ask {
+                        Ask::Backup if typed.chars().count() < 8 => (Ask::Backup, "Use at least 8 characters.".into()),
+                        Ask::Backup => (Ask::Again(typed), "Type it once more. There is no way to recover it.".into()),
+                        Ask::Again(first) if first != typed => (Ask::Backup, "Those were different. Start again.".into()),
+                        Ask::Again(first) => (Ask::Nothing, match dtnet::identity().and_then(|id| dtnet::backup(&id, &first, &path)) {
+                            Ok(()) => format!("Saved to {}. Keep a copy somewhere else.", path.display()),
+                            Err(e) => format!("Could not back up: {e}"),
+                        }),
+                        Ask::Restore => (Ask::Nothing, match dtnet::restore(&path, &typed) {
+                            Ok(id) => {
+                                nick = dtnet::nick();
+                                format!("You are now {}. Restart any open world browser.", dtnet::true_name(&nick, &id.public_hex()))
+                            }
+                            Err(e) => format!("Nothing was changed: {e}"),
+                        }),
+                        Ask::Nothing => (Ask::Nothing, String::new()),
+                    };
+                }
+                _ => {}
+            },
             Event::KeyPress(e) => {
                 let before = nick.clone();
                 match keys.lookup(e.detail, u16::from(e.state) & 1 != 0) {

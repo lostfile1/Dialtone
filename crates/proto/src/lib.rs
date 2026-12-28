@@ -66,18 +66,21 @@ pub const ITEM_NAMES: [&str; 8] = ["key", "flower", "gem", "star", "cup", "book"
 pub struct Item {
     pub kind: u8,
     pub name: String,
+    /// unique per issued item, so the issuing world can retire it when it
+    /// is given away
+    pub id: String,
     pub world: String,
     pub world_name: String,
     pub owner: String,
     pub sig: String,
 }
 
-pub fn item_msg(kind: u8, name: &str, world: &str, world_name: &str, owner: &str) -> Vec<u8> {
-    format!("dialtone-item-v1|{kind}|{}|{name}|{world}|{}|{world_name}|{owner}", name.len(), world_name.len()).into_bytes()
+pub fn item_msg(kind: u8, name: &str, id: &str, world: &str, world_name: &str, owner: &str) -> Vec<u8> {
+    format!("dialtone-item-v2|{kind}|{}|{name}|{id}|{world}|{}|{world_name}|{owner}", name.len(), world_name.len()).into_bytes()
 }
 
 pub fn item_valid(i: &Item) -> bool {
-    (i.kind as usize) < ITEM_NAMES.len() && i.name.len() <= 40 && i.world_name.len() <= 60 && verify(&i.world, &item_msg(i.kind, &i.name, &i.world, &i.world_name, &i.owner), &i.sig)
+    (i.kind as usize) < ITEM_NAMES.len() && i.name.len() <= 40 && i.world_name.len() <= 60 && i.id.len() <= 64 && i.id.chars().all(|c| c.is_ascii_hexdigit()) && verify(&i.world, &item_msg(i.kind, &i.name, &i.id, &i.world, &i.world_name, &i.owner), &i.sig)
 }
 
 /// What everyone else sees of the item a player is holding.
@@ -93,9 +96,29 @@ pub struct Held {
 pub struct WorldItem {
     pub x: i32,
     pub y: i32,
+    /// index into ITEM_NAMES, or KIND_FILE / KIND_NOTE
     pub kind: u8,
     pub name: String,
+    #[serde(default)]
+    pub file: Option<GroundFile>,
+    /// the text of a note
+    #[serde(default)]
+    pub note: Option<String>,
+    /// key of whoever put it there
+    #[serde(default)]
+    pub by: String,
 }
+
+/// A real file somebody dropped in a world for others to pick up. The world
+/// stores it, so unlike a file handed to one person its host can read it.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct GroundFile {
+    pub id: String,
+    pub size: u64,
+}
+
+pub const KIND_FILE: u8 = 8;
+pub const KIND_NOTE: u8 = 9;
 
 // ---- messages ----
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -111,6 +134,39 @@ pub struct Player {
     pub look: Look,
     #[serde(default)]
     pub held: Option<Held>,
+    /// optional custom avatar: hex of 16x16 RGB pixels, ff00ff = see-through
+    #[serde(default)]
+    pub sprite: Option<String>,
+}
+
+pub const SPRITE_HEX: usize = 16 * 16 * 3 * 2;
+/// A world's own tile sheet: 8 tiles of 16x16 RGB, side by side.
+pub const TILESET_BYTES: usize = 8 * 16 * 16 * 3;
+
+/// A doorway to another room of the same world.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Door {
+    pub x: i32,
+    pub y: i32,
+    pub label: String,
+}
+
+/// One of a world's outgoing portals, as told to anyone who asks.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Link {
+    pub addr: String,
+    pub label: String,
+    pub key: Option<String>,
+}
+
+/// A message left at a world for a key that was away. `data` is sealed
+/// between the two players' keys; the world stores it but cannot read it.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Mail {
+    pub from_key: String,
+    pub from_name: String,
+    pub data: String,
+    pub time: u64,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -119,17 +175,52 @@ pub struct Portal {
     pub y: i32,
     pub addr: String,
     pub label: String,
+    /// the key the portal's maker saw at the far end; travellers refuse to
+    /// arrive anywhere that can't prove it holds this key
+    #[serde(default)]
+    pub key: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug)]
 #[serde(tag = "t")]
 pub enum C2S {
     Hello { nonce: String, eph: String },
-    Login { key: String, nick: String, sig: String, look: Look },
+    Login {
+        key: String,
+        nick: String,
+        sig: String,
+        look: Look,
+        #[serde(default)]
+        sprite: Option<String>,
+        /// keys this world may tell that you are here (empty = nobody)
+        #[serde(default)]
+        visible_to: Vec<String>,
+        /// don't enter: just collect mail, leave mail, and see which
+        /// friends are here. Answered with Lobby instead of Welcome.
+        #[serde(default)]
+        quiet: bool,
+    },
+    /// Instead of Login: ask what this world is, without entering it.
+    Describe,
+    /// A private message, sealed for `to_key`; the world only routes it.
+    Whisper { to_key: String, data: String },
+    MailSend { to_key: String, data: String },
+    MailAck,
+    /// Give one of this world's items to someone here.
+    Give { to: u32, item: Item },
+    GetTiles,
+    /// Sent now and then so an idle visitor is not taken for a dead one.
+    Ping,
+    /// Hold up one of your own files; only its name is sent.
+    HoldFile { name: String },
+    /// Put a file on the ground where you stand; answered with DropReady.
+    DropFile { name: String, size: u64 },
+    DropChunk { data: String, last: bool },
+    SetPortal { addr: String, label: String, key: Option<String> },
     Move { x: i32, y: i32 },
     Chat { text: String },
     SetTile { x: i32, y: i32, tile: u8 },
-    SetLook { look: Look },
+    SetLook { look: Look, sprite: Option<String> },
     /// Take a copy of the item you are standing on.
     Take,
     /// Hold one of your items (or nothing) for others to see.
@@ -158,7 +249,25 @@ pub enum S2C {
         players: Vec<Player>,
         portals: Vec<Portal>,
         items: Vec<WorldItem>,
+        room: String,
+        doors: Vec<Door>,
+        /// SHA-256 of the world's own tile sheet, if it has one
+        tileset: Option<String>,
     },
+    /// You walked through a door: here is the room you are in now.
+    Room { room: String, w: i32, h: i32, tiles: String, players: Vec<Player>, portals: Vec<Portal>, items: Vec<WorldItem>, doors: Vec<Door> },
+    About { name: String, here: u32, links: Vec<Link> },
+    Lobby { name: String, here: u32, friends: Vec<String>, mails: Vec<Mail> },
+    Whisper { from_key: String, from_name: String, data: String },
+    Mail { mails: Vec<Mail> },
+    Gave { id: String },
+    DropReady,
+    DropEnd { why: String },
+    /// A file you picked up off the ground, then its chunks.
+    GroundFile { name: String, size: u64 },
+    GroundChunk { data: String, last: bool },
+    Tiles { data: String },
+    Doors { doors: Vec<Door> },
     Join { player: Player },
     Leave { id: u32 },
     Move { id: u32, x: i32, y: i32 },
@@ -166,8 +275,7 @@ pub enum S2C {
     Tile { x: i32, y: i32, tile: u8 },
     Portals { portals: Vec<Portal> },
     Items { items: Vec<WorldItem> },
-    Whisper { from: String, to: String, text: String },
-    Look { id: u32, look: Look },
+    Look { id: u32, look: Look, sprite: Option<String> },
     Held { id: u32, held: Option<Held> },
     Grant { item: Item },
     Role { can_build: bool },
@@ -276,6 +384,117 @@ pub fn world_msg(client_nonce: &str, client_eph: &str, world_eph: &str) -> Vec<u
     format!("dialtone-world-v2|{client_nonce}|{client_eph}|{world_eph}").into_bytes()
 }
 
+// ---- sealed private messages and mail ----
+// Any two players share a secret without ever talking first: each turns
+// their identity key into an X25519 key and combines it with the other's
+// public key. Only those two can read what is sealed with it, and a message
+// that opens under it can only have come from one of them.
+
+fn pm_cipher(me: &Identity, their_pub_hex: &str) -> Option<ChaCha20Poly1305> {
+    use sha2::Sha512;
+    let theirs: [u8; 32] = unhex(their_pub_hex)?.try_into().ok()?;
+    let their_x = VerifyingKey::from_bytes(&theirs).ok()?.to_montgomery().to_bytes();
+    let mut scalar = [0u8; 32];
+    scalar.copy_from_slice(&Sha512::digest(me.key.to_bytes())[..32]);
+    let shared = x25519_dalek::x25519(scalar, their_x);
+    if shared == [0u8; 32] {
+        return None;
+    }
+    let mine = me.public_hex();
+    let (a, b) = if mine.as_str() < their_pub_hex { (mine.as_str(), their_pub_hex) } else { (their_pub_hex, mine.as_str()) };
+    let mut h = Sha256::new();
+    h.update(b"dialtone-pm-v1");
+    h.update(shared);
+    h.update(a.as_bytes());
+    h.update(b.as_bytes());
+    Some(ChaCha20Poly1305::new(Key::from_slice(&h.finalize())))
+}
+
+/// The sender's key and the time are part of what is sealed, so a world
+/// can't bounce your own message back at you as if the other person wrote
+/// it, or pass an old message off as new.
+pub fn pm_seal(me: &Identity, their_pub_hex: &str, text: &str) -> Option<String> {
+    let c = pm_cipher(me, their_pub_hex)?;
+    let mut n = [0u8; 12];
+    getrandom::getrandom(&mut n).ok()?;
+    let plain = format!("{}|{text}", now());
+    let from = me.public_hex();
+    let ct = c.encrypt(Nonce::from_slice(&n), Payload { msg: plain.as_bytes(), aad: from.as_bytes() }).ok()?;
+    Some(hex(&n) + &hex(&ct))
+}
+
+/// Returns (unix time it was written, text).
+pub fn pm_open(me: &Identity, their_pub_hex: &str, data: &str) -> Option<(u64, String)> {
+    let raw = unhex(data)?;
+    if raw.len() < 28 {
+        return None;
+    }
+    let plain = pm_cipher(me, their_pub_hex)?.decrypt(Nonce::from_slice(&raw[..12]), Payload { msg: &raw[12..], aad: their_pub_hex.as_bytes() }).ok()?;
+    let s = String::from_utf8(plain).ok()?;
+    let (t, text) = s.split_once('|')?;
+    Some((t.parse().ok()?, text.to_string()))
+}
+
+pub fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+pub fn sprite_ok(s: &str) -> bool {
+    s.len() == SPRITE_HEX && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+pub fn sha256_hex(b: &[u8]) -> String {
+    hex(&Sha256::digest(b))
+}
+
+// ---- key backup ----
+impl Identity {
+    /// Your key plus `extra` (items, friends...), locked with a passphrase,
+    /// as text you can keep anywhere.
+    pub fn export(&self, passphrase: &str, extra: &[u8]) -> String {
+        let (mut salt, mut n) = ([0u8; 16], [0u8; 12]);
+        getrandom::getrandom(&mut salt).expect("system randomness");
+        getrandom::getrandom(&mut n).expect("system randomness");
+        let c = ChaCha20Poly1305::new(Key::from_slice(&backup_key(passphrase, &salt)));
+        let mut plain = self.key.to_bytes().to_vec();
+        plain.extend_from_slice(extra);
+        let ct = c.encrypt(Nonce::from_slice(&n), plain.as_ref()).expect("seal");
+        format!("dialtone-key-v1\n{}\n{}\n{}\n", hex(&salt), hex(&n), hex(&ct))
+    }
+
+    pub fn import(text: &str, passphrase: &str) -> Option<(Identity, Vec<u8>)> {
+        let mut l = text.lines();
+        if l.next()?.trim() != "dialtone-key-v1" {
+            return None;
+        }
+        let (salt, n, ct) = (unhex(l.next()?.trim())?, unhex(l.next()?.trim())?, unhex(l.next()?.trim())?);
+        if n.len() != 12 {
+            return None;
+        }
+        let c = ChaCha20Poly1305::new(Key::from_slice(&backup_key(passphrase, &salt)));
+        let plain = c.decrypt(Nonce::from_slice(&n), ct.as_ref()).ok()?;
+        let seed: [u8; 32] = plain.get(..32)?.try_into().ok()?;
+        Some((Identity { key: SigningKey::from_bytes(&seed) }, plain[32..].to_vec()))
+    }
+
+    /// Write this key to `path`, replacing what is there (mode 0600).
+    pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        use std::os::unix::fs::OpenOptionsExt;
+        if let Some(d) = path.parent() {
+            std::fs::create_dir_all(d)?;
+        }
+        let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(path)?;
+        f.write_all(hex(&self.key.to_bytes()).as_bytes())
+    }
+}
+
+fn backup_key(passphrase: &str, salt: &[u8]) -> [u8; 32] {
+    let mut out = [0u8; 32];
+    let params = scrypt::Params::new(15, 8, 1, 32).expect("scrypt params");
+    scrypt::scrypt(passphrase.as_bytes(), salt, &params, &mut out).expect("scrypt");
+    out
+}
+
 // ---- player-to-player files ----
 pub const FILE_MAX: u64 = 16 << 20;
 pub const FILE_CHUNK: usize = 32 * 1024;
@@ -292,7 +511,7 @@ pub fn file_accept_msg(eph: &str, offer_eph: &str, from_key: &str, to_key: &str)
 }
 
 // ---- encrypted session ----
-use chacha20poly1305::aead::{Aead, KeyInit};
+use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
 use sha2::{Digest, Sha256};
 
@@ -420,12 +639,35 @@ mod tests {
         assert!(!verify(&id.public_hex(), &login_msg("abc", "other", "e1", "e2"), &sig));
         // items: valid only for the key they were issued to
         let w = id.public_hex();
-        let mut it = Item { kind: 2, name: "Pearl".into(), world: w.clone(), world_name: "W".into(), owner: "aa".into(), sig: String::new() };
-        it.sig = id.sign(&item_msg(2, "Pearl", &w, "W", "aa"));
+        let mut it = Item { kind: 2, name: "Pearl".into(), id: "01".into(), world: w.clone(), world_name: "W".into(), owner: "aa".into(), sig: String::new() };
+        it.sig = id.sign(&item_msg(2, "Pearl", "01", &w, "W", "aa"));
         assert!(item_valid(&it));
         it.owner = "bb".into();
         assert!(!item_valid(&it));
         std::fs::remove_file(p).ok();
+    }
+
+    #[test]
+    fn private_messages_and_backup() {
+        let d = std::env::temp_dir();
+        let (pa, pb, pc) = (d.join(format!("dt-a-{}", nonce())), d.join(format!("dt-b-{}", nonce())), d.join(format!("dt-c-{}", nonce())));
+        let (a, b, c) = (Identity::load_or_create(&pa).unwrap(), Identity::load_or_create(&pb).unwrap(), Identity::load_or_create(&pc).unwrap());
+        let sealed = pm_seal(&a, &b.public_hex(), "meet at the pond").unwrap();
+        assert!(!sealed.contains("pond"));
+        assert_eq!(pm_open(&b, &a.public_hex(), &sealed).unwrap().1, "meet at the pond");
+        // bounced back at its sender, it must not open
+        assert!(pm_open(&a, &b.public_hex(), &sealed).is_none());
+        // a third key can't read it, and b can't be told it came from c
+        assert!(pm_open(&c, &a.public_hex(), &sealed).is_none());
+        assert!(pm_open(&b, &c.public_hex(), &sealed).is_none());
+        let backup = a.export("correct horse", b"extra");
+        assert!(Identity::import(&backup, "wrong").is_none());
+        let (back, extra) = Identity::import(&backup, "correct horse").unwrap();
+        assert_eq!(back.public_hex(), a.public_hex());
+        assert_eq!(extra, b"extra");
+        for p in [pa, pb, pc] {
+            std::fs::remove_file(p).ok();
+        }
     }
 
     #[test]

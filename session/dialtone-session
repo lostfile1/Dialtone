@@ -4,6 +4,9 @@
 DIR="$(cd "$(dirname "$0")" && pwd)"
 PATH="$DIR:$PATH"; export PATH
 dtwm &
+WM=$!
 sleep 0.3
 dtworld &
-exec dtpanel
+WORLD=$!
+dtpanel
+kill $WORLD $WM 2>/dev/null

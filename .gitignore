@@ -1,3 +1,4 @@
 target/
 *.key
 world.json
+*.files/

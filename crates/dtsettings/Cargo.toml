@@ -7,3 +7,4 @@ license.workspace = true
 [dependencies]
 dtui = { path = "../dtui" }
 x11rb.workspace = true
+dtnet = { path = "../dtnet" }

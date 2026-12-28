@@ -1,0 +1,534 @@
+//! Everything the world browser draws.
+
+use super::*;
+
+const SKIN: [u32; 6] = [0xf6d3b0, 0xe8b98a, 0xc68e5e, 0x9a6740, 0x6e4628, 0x4a2e1a];
+const DYE: [u32; 8] = [0x2a2420, 0x6b4526, 0xd8b040, 0xb8402c, 0xe0408a, 0x4b2a8c, 0x18a0a0, 0xe8e8e8];
+const HAIR_NAMES: [&str; 5] = ["none", "short", "long", "spiky", "bob"];
+const HAT_NAMES: [&str; 5] = ["none", "cap", "top hat", "beanie", "crown"];
+const DYE_NAMES: [&str; 8] = ["black", "brown", "gold", "red", "pink", "violet", "teal", "white"];
+
+fn key_color(key: &str) -> u32 {
+    let b = unhex(key.get(0..6).unwrap_or("808080")).unwrap_or(vec![128, 128, 128]);
+    let f = |v: u8| 70 + (v as u32 * 150 / 255);
+    f(b[0]) << 16 | f(b[1]) << 8 | f(b[2])
+}
+
+fn hash(x: i32, y: i32) -> u32 {
+    let mut h = (x as u32).wrapping_mul(374761393) ^ (y as u32).wrapping_mul(668265263);
+    h = (h ^ (h >> 13)).wrapping_mul(1274126177);
+    h ^ (h >> 16)
+}
+
+
+impl App {
+    pub fn draw(&self) {
+        match &self.screen {
+            Screen::Menu => self.draw_menu(),
+            Screen::World(s) => self.draw_world(s),
+        }
+        match &self.overlay {
+            Overlay::None => {}
+            Overlay::Wardrobe(row) => self.draw_wardrobe(*row),
+            _ => self.draw_list(),
+        }
+        let _ = self.ui.conn.copy_area(self.buf, self.win, self.ui.gc, 0, 0, 0, 0, self.w.max(1) as u16, self.h.max(1) as u16);
+    }
+
+    fn draw_menu(&self) {
+        let ui = &self.ui;
+        let (b, w, h) = (self.buf, self.w, self.h);
+        let ch = ui.ch as i32;
+        let th = ui.theme;
+        ui.fill(b, pal::FACE, 0, 0, w, h);
+        ui.fill(b, th.title, 0, 0, w, 56);
+        for k in 0..24 {
+            ui.fill(b, th.title2, w - 240 + k * 10, 0, 1 + k / 3, 56);
+        }
+        ui.fill(b, th.accent, 0, 56, w, 3);
+        ui.fill(b, pal::HOT, 0, 59, w, 2);
+        ui.text(b, 16, 12, pal::WHITE, th.title, "D I A L T O N E");
+        ui.text(b, 16, 14 + ch, th.accent, th.title, "worlds without a centre");
+        ui.text(b, 16, 72, pal::BLACK, pal::FACE, &format!("You are {}#{}", self.nick, tag(&self.me)));
+        ui.text(b, 16, 74 + ch, pal::SHADE, pal::FACE, &format!("key {}", self.me));
+        for (i, (label, _)) in MENU_BUTTONS.iter().enumerate() {
+            let (x, bw) = self.menu_button(i);
+            ui.button(b, x, 110, bw, 24, label, false);
+        }
+        let (y0, row_h, vis, top) = self.menu_list();
+        ui.bevel(b, 12, y0 - 4, w - 24, vis * row_h + 8, false, pal::PAPER);
+        for (row, (i, (addr, name))) in self.bookmarks.iter().enumerate().skip(top).take(vis as usize).enumerate() {
+            let y = y0 + row as i32 * row_h;
+            let on = i == self.sel;
+            let (fg, bg) = if on { (pal::WHITE, th.title) } else { (pal::BLACK, pal::PAPER) };
+            if on {
+                ui.fill(b, bg, 14, y, w - 28, row_h);
+            }
+            let n: String = name.chars().take(28).collect();
+            ui.text(b, 22, y + 5, fg, bg, &n);
+            // friends who let us see they are there
+            let who: Vec<&str> = self.whereabouts.iter().filter(|(_, a)| a == addr).filter_map(|(k, _)| self.friends.iter().find(|f| f.key == *k)).map(|f| f.name.split('#').next().unwrap_or("")).collect();
+            let right = if who.is_empty() { addr.clone() } else { format!("{addr}  * {}", who.join(", ")) };
+            ui.text(b, 22 + 30 * ui.cw as i32, y + 5, if on { th.accent } else { pal::SHADE }, bg, &right);
+        }
+        let y = y0 + vis * row_h + 16;
+        ui.text(b, 16, y + 6, pal::BLACK, pal::FACE, "Go to address:");
+        let ix = 16 + 15 * ui.cw as i32;
+        ui.bevel(b, ix, y, w - ix - 12, ch + 12, false, pal::WHITE);
+        let room = ((w - ix - 40) / ui.cw as i32).max(8) as usize;
+        let n = self.input.chars().count();
+        let shown: String = self.input.chars().skip(n.saturating_sub(room)).collect();
+        ui.text(b, ix + 6, y + 6, pal::BLACK, pal::WHITE, &format!("{shown}_"));
+        ui.text(b, 16, y + ch + 22, pal::SHADE, pal::FACE, "Enter or click: go   Up/Down: choose   Delete a world: Ctrl+D");
+        let per = ((w - 32) / ui.cw as i32).max(10) as usize;
+        for (i, line) in dtui::wrap(&self.msg, per).iter().take(3).enumerate() {
+            ui.text(b, 16, y + 2 * ch + 28 + i as i32 * (ch + 2), pal::HOT, pal::FACE, line);
+        }
+    }
+
+    fn draw_tile(&self, t: u8, tx: i32, ty: i32, x: i32, y: i32) {
+        let ui = &self.ui;
+        let b = self.buf;
+        if let Some(sheet) = self.tileset {
+            let _ = ui.conn.copy_area(sheet, b, ui.gc, (t as i32 * TS) as i16, 0, x as i16, y as i16, TS as u16, TS as u16);
+            return;
+        }
+        let hsh = hash(tx, ty);
+        let grass = |ui: &Ui| {
+            ui.fill(b, 0x3c9a44, x, y, TS, TS);
+            for k in 0..4 {
+                let v = hsh >> (k * 6);
+                ui.fill(b, 0x2f8338, x + (v % 28) as i32, y + ((v >> 3) % 28) as i32, 2, 3);
+            }
+        };
+        match t {
+            T_WATER => {
+                ui.fill(b, 0x2a66c8, x, y, TS, TS);
+                let ph = ((self.frame + hsh) % 4) as i32 * 4;
+                ui.fill(b, 0x6fa8ee, x + 4 + ph, y + 8, 8, 2);
+                ui.fill(b, 0x6fa8ee, x + 18 - ph, y + 22, 8, 2);
+            }
+            T_WALL => {
+                ui.fill(b, 0x9a5a48, x, y, TS, TS);
+                for r in 0..4 {
+                    ui.fill(b, 0x5e3328, x, y + r * 8 + 7, TS, 1);
+                    ui.fill(b, 0x5e3328, x + if r % 2 == 0 { 8 } else { 24 }, y + r * 8, 1, 8);
+                }
+                ui.fill(b, 0xc07a64, x, y, TS, 2);
+            }
+            T_FLOOR => {
+                ui.fill(b, 0xcaa46c, x, y, TS, TS);
+                for r in 1..4 {
+                    ui.fill(b, 0xa9844f, x, y + r * 8, TS, 1);
+                }
+                ui.fill(b, 0xa9844f, x + (hsh % 24) as i32 + 4, y, 1, 8);
+            }
+            T_PATH => {
+                ui.fill(b, 0xb39a70, x, y, TS, TS);
+                for k in 0..3 {
+                    let v = hsh >> (k * 7);
+                    ui.fill(b, 0x94794f, x + (v % 26) as i32, y + ((v >> 4) % 26) as i32, 4, 3);
+                }
+            }
+            T_TREE => {
+                grass(ui);
+                ui.fill(b, 0x6b4526, x + 13, y + 20, 6, 10);
+                ui.fill(b, 0x1e5f2a, x + 4, y + 6, 24, 16);
+                ui.fill(b, 0x1e5f2a, x + 8, y + 2, 16, 24);
+                ui.fill(b, 0x2f8a3e, x + 8, y + 6, 10, 8);
+            }
+            T_SAND => {
+                ui.fill(b, 0xe4d48c, x, y, TS, TS);
+                ui.fill(b, 0xc9b76c, x + (hsh % 26) as i32, y + ((hsh >> 5) % 26) as i32, 3, 2);
+            }
+            T_FLOWERS => {
+                grass(ui);
+                for k in 0..3 {
+                    let v = hsh >> (k * 8);
+                    let col = [pal::HOT, pal::ACCENT, pal::WHITE][(v % 3) as usize];
+                    let (fx, fy) = (x + 3 + (v % 22) as i32, y + 3 + ((v >> 4) % 22) as i32);
+                    ui.fill(b, col, fx, fy + 1, 5, 3);
+                    ui.fill(b, col, fx + 1, fy, 3, 5);
+                }
+            }
+            _ => grass(ui),
+        }
+    }
+
+    /// A 12x12 item icon.
+    fn draw_icon(&self, kind: u8, x: i32, y: i32) {
+        let (ui, b) = (&self.ui, self.buf);
+        let f = |c: u32, dx: i32, dy: i32, w: i32, h: i32| ui.fill(b, c, x + dx, y + dy, w, h);
+        match kind {
+            0 => {
+                f(pal::DARK, 0, 2, 7, 7);
+                f(pal::ACCENT, 1, 3, 5, 5);
+                f(pal::DARK, 3, 5, 1, 1);
+                f(pal::DARK, 6, 4, 6, 3);
+                f(pal::ACCENT, 6, 5, 5, 1);
+                f(pal::DARK, 9, 6, 1, 3);
+                f(pal::DARK, 11, 6, 1, 2);
+            }
+            1 => {
+                f(0x1e5f2a, 5, 6, 2, 6);
+                f(pal::HOT, 3, 0, 6, 6);
+                f(pal::HOT, 2, 1, 8, 4);
+                f(pal::ACCENT, 5, 2, 2, 2);
+            }
+            2 => {
+                f(pal::DARK, 2, 1, 8, 1);
+                for r in 0..5 {
+                    f(pal::DARK, r, 2 + r * 2, 12 - 2 * r, 2);
+                    f(if r == 0 { 0xa0f0f0 } else { 0x30c8d0 }, r + 1, 2 + r * 2, 10 - 2 * r, 2);
+                }
+            }
+            3 => {
+                f(pal::DARK, 4, 0, 4, 12);
+                f(pal::DARK, 0, 4, 12, 4);
+                f(pal::DARK, 2, 2, 8, 8);
+                f(pal::ACCENT, 5, 1, 2, 10);
+                f(pal::ACCENT, 1, 5, 10, 2);
+                f(pal::ACCENT, 3, 3, 6, 6);
+            }
+            4 => {
+                f(pal::DARK, 1, 2, 8, 9);
+                f(pal::WHITE, 2, 3, 6, 7);
+                f(0x6b4526, 2, 3, 6, 2);
+                f(pal::DARK, 9, 4, 3, 1);
+                f(pal::DARK, 11, 4, 1, 4);
+                f(pal::DARK, 9, 8, 3, 1);
+            }
+            5 => {
+                f(pal::DARK, 1, 1, 10, 11);
+                f(pal::TITLE, 2, 2, 8, 9);
+                f(pal::WHITE, 9, 2, 1, 9);
+                f(pal::ACCENT, 4, 4, 4, 2);
+            }
+            6 => {
+                f(pal::DARK, 0, 0, 12, 12);
+                f(0x3a4658, 1, 1, 10, 10);
+                f(0xc8ccd0, 3, 1, 6, 4);
+                f(pal::DARK, 6, 2, 2, 2);
+                f(pal::WHITE, 2, 7, 8, 4);
+            }
+            KIND_FILE => {
+                f(pal::DARK, 1, 0, 10, 12);
+                f(pal::WHITE, 2, 1, 8, 10);
+                f(ui.theme.title2, 3, 3, 6, 1);
+                f(ui.theme.title2, 3, 5, 6, 1);
+                f(ui.theme.title2, 3, 7, 4, 1);
+            }
+            KIND_NOTE => {
+                f(pal::DARK, 0, 1, 12, 9);
+                f(0xf7e27a, 1, 2, 10, 7);
+                f(pal::DARK, 3, 4, 6, 1);
+                f(pal::DARK, 3, 6, 4, 1);
+                f(pal::HOT, 5, 0, 2, 2);
+            }
+            _ => {
+                f(pal::DARK, 3, 1, 6, 10);
+                f(pal::DARK, 1, 3, 10, 6);
+                f(pal::ACCENT, 3, 2, 6, 8);
+                f(pal::ACCENT, 2, 3, 8, 6);
+                f(0xb08810, 5, 4, 2, 4);
+            }
+        }
+    }
+
+    /// An avatar standing on the tile whose top-left corner is (x, y).
+    fn draw_avatar(&self, x: i32, y: i32, look: Look, sprite: Option<&str>, key: &str, dir: u8, stride: bool) {
+        let (ui, b) = (&self.ui, self.buf);
+        let f = |c: u32, dx: i32, dy: i32, w: i32, h: i32| ui.fill(b, c, x + dx, y + dy, w, h);
+        if let Some(px) = sprite.and_then(unhex).filter(|p| p.len() == 768) {
+            // a picture of the player's own: 16x16, drawn double size
+            f(0x1a3a22, 7, 28, 18, 3);
+            let lift = stride as i32;
+            for row in 0..16usize {
+                let mut c = 0;
+                while c < 16 {
+                    let at = |c: usize| { let i = (row * 16 + c) * 3; (px[i] as u32) << 16 | (px[i + 1] as u32) << 8 | px[i + 2] as u32 };
+                    let col = at(c);
+                    let mut e = c + 1;
+                    while e < 16 && at(e) == col {
+                        e += 1;
+                    }
+                    if col != 0xff00ff {
+                        f(col, c as i32 * 2, row as i32 * 2 - 2 - lift, (e - c) as i32 * 2, 2);
+                    }
+                    c = e;
+                }
+            }
+            return;
+        }
+        let look = look.clamped();
+        let skin = SKIN[look.skin as usize];
+        let shirt = if look.shirt == 0 { key_color(key) } else { DYE[look.shirt as usize - 1] };
+        let pants = DYE[look.pants as usize];
+        let hair = DYE[look.hair_col as usize];
+        f(0x1a3a22, 7, 28, 18, 3);
+        // legs: one lifts while walking
+        let (l, r) = if stride { (5, 8) } else { (8, 8) };
+        f(pal::DARK, 10, 21, 5, l + 1);
+        f(pants, 11, 21, 3, l);
+        f(pal::DARK, 17, 21, 5, r + 1);
+        f(pants, 18, 21, 3, r);
+        // body and hands
+        f(pal::DARK, 8, 10, 16, 12);
+        f(shirt, 9, 11, 14, 10);
+        f(skin, 7, 14, 2, 5);
+        f(skin, 23, 14, 2, 5);
+        // head
+        f(pal::DARK, 9, -2, 14, 13);
+        f(skin, 10, -1, 12, 11);
+        match dir {
+            0 => {
+                f(pal::DARK, 13, 4, 2, 2);
+                f(pal::DARK, 18, 4, 2, 2);
+            }
+            1 => f(pal::DARK, 11, 4, 2, 2),
+            2 => f(pal::DARK, 19, 4, 2, 2),
+            _ => {}
+        }
+        if look.hair > 0 {
+            if dir == 3 {
+                f(hair, 10, -1, 12, 9);
+            }
+            match look.hair {
+                1 => f(hair, 10, -1, 12, 3),
+                2 => {
+                    f(hair, 10, -1, 12, 3);
+                    f(hair, 9, 0, 2, 12);
+                    f(hair, 21, 0, 2, 12);
+                }
+                3 => {
+                    f(hair, 10, -1, 12, 2);
+                    for k in 0..3 {
+                        f(hair, 10 + k * 4, -4, 3, 3);
+                    }
+                }
+                _ => {
+                    f(hair, 10, -1, 12, 4);
+                    f(hair, 9, 0, 3, 8);
+                    f(hair, 20, 0, 3, 8);
+                }
+            }
+        }
+        match look.hat {
+            1 => {
+                f(pal::DARK, 9, -4, 14, 5);
+                f(pal::HOT, 10, -3, 12, 3);
+                let bx = if dir == 1 { 5 } else if dir == 2 { 21 } else { 10 };
+                f(pal::DARK, bx, 0, if dir == 0 || dir == 3 { 12 } else { 6 }, 2);
+            }
+            2 => {
+                f(pal::DARK, 11, -10, 10, 9);
+                f(pal::HOT, 11, -4, 10, 2);
+                f(pal::DARK, 7, -2, 18, 2);
+            }
+            3 => {
+                f(pal::DARK, 9, -5, 14, 6);
+                f(pal::TITLE2, 10, -4, 12, 4);
+                f(pal::WHITE, 14, -7, 4, 3);
+            }
+            4 => {
+                f(pal::ACCENT, 10, -4, 12, 4);
+                for k in 0..3 {
+                    f(pal::ACCENT, 10 + k * 5, -7, 2, 3);
+                }
+                f(pal::HOT, 15, -3, 2, 2);
+            }
+            _ => {}
+        }
+    }
+
+    /// A small dialog box in the middle of the window; returns its corner.
+    fn dialog(&self, w: i32, h: i32, title: &str) -> (i32, i32) {
+        let (ui, b) = (&self.ui, self.buf);
+        let (x, y) = ((self.w - w) / 2, (self.h - h) / 2);
+        ui.fill(b, pal::DARK, x + 4, y + 4, w, h);
+        ui.bevel(b, x, y, w, h, true, pal::FACE);
+        ui.fill(b, ui.theme.title, x + 4, y + 4, w - 8, ui.ch as i32 + 6);
+        ui.text(b, x + 10, y + 7, pal::WHITE, ui.theme.title, title);
+        (x, y + ui.ch as i32 + 14)
+    }
+
+    fn draw_wardrobe(&self, row: usize) {
+        let (ui, b) = (&self.ui, self.buf);
+        let ch = ui.ch as i32;
+        let rh = ch + 10;
+        let (x, y) = self.dialog(400, 7 * rh + 2 * ch + 60, "Wardrobe");
+        ui.bevel(b, x + 14, y + 6, 76, 76, false, 0x3c9a44);
+        self.draw_avatar(x + 36, y + 34, self.look, self.sprite.as_deref(), &self.me, 0, false);
+        let l = self.look;
+        let shirt = if l.shirt == 0 { "your key's colour" } else { DYE_NAMES[l.shirt as usize - 1] };
+        let skin = format!("tone {}", l.skin + 1);
+        let pic = if self.sprite.is_some() { "avatar.png" } else { "off" };
+        let rows: [(&str, &str); 7] = [("Skin", &skin), ("Hair", HAIR_NAMES[l.hair as usize]), ("Hair colour", DYE_NAMES[l.hair_col as usize]), ("Shirt", shirt), ("Trousers", DYE_NAMES[l.pants as usize]), ("Hat", HAT_NAMES[l.hat as usize]), ("Own picture", pic)];
+        for (i, (name, val)) in rows.iter().enumerate() {
+            let ry = y + 4 + i as i32 * rh;
+            let (fg, bg) = if i == row { (pal::WHITE, ui.theme.title) } else { (pal::BLACK, pal::FACE) };
+            ui.fill(b, bg, x + 104, ry, 282, rh - 2);
+            ui.text(b, x + 110, ry + 4, fg, bg, name);
+            ui.text(b, x + 110 + 13 * ui.cw as i32, ry + 4, fg, bg, &format!("< {val} >"));
+        }
+        ui.text(b, x + 14, y + 7 * rh + 14, pal::SHADE, pal::FACE, "Up/Down: choose  Left/Right: change  Esc: done");
+        let note = if self.picture_error.is_empty() { "Own picture: a 16x16 ~/Dialtone/avatar.png".to_string() } else { self.picture_error.clone() };
+        ui.text(b, x + 14, y + 7 * rh + 16 + ch, pal::SHADE, pal::FACE, &note.chars().take(46).collect::<String>());
+    }
+
+    fn draw_list(&self) {
+        let l = self.list();
+        let g = self.list_box(&l);
+        let (ui, b) = (&self.ui, self.buf);
+        let title: String = l.title.chars().take((g.w / ui.cw as i32 - 4).max(8) as usize).collect();
+        self.dialog(g.w, g.full_h, &title);
+        ui.bevel(b, g.x + 10, g.y - 3, g.w - 20, g.rows * g.row_h + 6, false, pal::PAPER);
+        if l.rows.is_empty() {
+            for (i, line) in dtui::wrap(l.empty, ((g.w - 48) / ui.cw as i32) as usize).iter().enumerate() {
+                ui.text(b, g.x + 20, g.y + 5 + i as i32 * (ui.ch as i32 + 2), pal::SHADE, pal::PAPER, line);
+            }
+        }
+        for (row, (i, r)) in l.rows.iter().enumerate().skip(g.top).take(g.rows as usize).enumerate() {
+            let y = g.y + row as i32 * g.row_h;
+            let on = i == l.sel;
+            let (fg, bg) = if on { (pal::WHITE, ui.theme.title) } else { (pal::BLACK, pal::PAPER) };
+            if on {
+                ui.fill(b, bg, g.x + 12, y, g.w - 24, g.row_h);
+            }
+            let mut tx = g.x + 18;
+            match r.icon {
+                Icon::None => {}
+                Icon::Thing(k) => {
+                    self.draw_icon(k, tx, y + (g.row_h - 12) / 2);
+                    tx += 20;
+                }
+                Icon::Folder => {
+                    let (fx, fy) = (tx, y + (g.row_h - 12) / 2);
+                    ui.fill(b, pal::DARK, fx, fy + 2, 13, 10);
+                    ui.fill(b, pal::DARK, fx, fy, 7, 3);
+                    ui.fill(b, ui.theme.accent, fx + 1, fy + 3, 11, 8);
+                    ui.fill(b, ui.theme.accent, fx + 1, fy + 1, 5, 2);
+                    tx += 20;
+                }
+            }
+            let rw = ui.text_w(&r.right);
+            let room = ((g.x + g.w - 26 - rw - tx) / ui.cw as i32).max(4) as usize;
+            ui.text(b, tx, y + 5, fg, bg, &r.left.chars().take(room).collect::<String>());
+            ui.text(b, g.x + g.w - 18 - rw, y + 5, if on { ui.theme.accent } else { pal::SHADE }, bg, &r.right);
+        }
+        for (i, line) in l.foot.iter().enumerate() {
+            ui.text(b, g.x + 12, g.y + g.rows * g.row_h + 8 + i as i32 * (ui.ch as i32 + 2), pal::SHADE, pal::FACE, line);
+        }
+    }
+
+    fn draw_world(&self, s: &Session) {
+        let ui = &self.ui;
+        let (b, w, h) = (self.buf, self.w, self.h);
+        let ch = ui.ch as i32;
+        let mh = self.map_h();
+        let (cx, cy) = self.camera(s);
+        ui.fill(b, 0x101820, 0, 0, w, mh);
+        let (x0, y0) = (cx.div_euclid(TS), cy.div_euclid(TS));
+        for ty in y0..=y0 + mh / TS + 1 {
+            for tx in x0..=x0 + w / TS + 1 {
+                if tx < 0 || ty < 0 || tx >= s.w || ty >= s.h {
+                    continue;
+                }
+                self.draw_tile(s.tiles[(ty * s.w + tx) as usize], tx, ty, tx * TS - cx, ty * TS - cy);
+            }
+        }
+        for (x, y) in &s.path {
+            ui.fill(b, ui.theme.accent, x * TS - cx + 14, y * TS - cy + 14, 4, 4);
+        }
+        // doors to other rooms, then portals to other worlds
+        for d in &s.doors {
+            let (x, y) = (d.x * TS - cx, d.y * TS - cy);
+            ui.fill(b, 0x3a2412, x + 3, y, TS - 6, TS);
+            ui.fill(b, 0x8a5a2c, x + 6, y + 3, TS - 12, TS - 3);
+            ui.fill(b, 0x5e3a1a, x + TS / 2 - 1, y + 3, 2, TS - 3);
+            ui.fill(b, ui.theme.accent, x + TS / 2 + 3, y + 17, 3, 3);
+            ui.text(b, x + TS / 2 - ui.text_w(&d.label) / 2, y - ch - 1, pal::BLACK, pal::FACE, &d.label);
+        }
+        for p in &s.portals {
+            let (x, y) = (p.x * TS - cx, p.y * TS - cy);
+            let cols = [pal::HOT, pal::ACCENT, pal::TITLE2, pal::TITLE];
+            for r in 0..4 {
+                ui.fill(b, cols[((r + self.frame) % 4) as usize], x + 2 + r as i32 * 4, y + 2 + r as i32 * 4, TS - 4 - r as i32 * 8, TS - 4 - r as i32 * 8);
+            }
+            ui.text(b, x + TS / 2 - ui.text_w(&p.label) / 2, y - ch - 2, pal::WHITE, pal::TITLE, &p.label);
+        }
+        let mine = s.players.get(&s.you).map(|p| (p.x, p.y));
+        for it in &s.items {
+            let (x, y) = (it.x * TS - cx, it.y * TS - cy);
+            let bob = if it.kind == KIND_NOTE { 0 } else { ((self.frame / 2 + hash(it.x, it.y)) % 2) as i32 };
+            ui.fill(b, 0x1a3a22, x + 10, y + 25, 12, 3);
+            self.draw_icon(it.kind, x + 10, y + 9 - bob);
+        }
+        // people, drawn back to front
+        let mut people: Vec<&Player> = s.players.values().collect();
+        people.sort_by_key(|p| (p.y, p.id));
+        for p in people {
+            let (x, y) = (p.x * TS - cx, p.y * TS - cy);
+            let (dir, at) = s.motion.get(&p.id).copied().unwrap_or((0, u32::MAX));
+            let walking = self.frame.wrapping_sub(at) < 2;
+            self.draw_avatar(x, y, p.look, p.sprite.as_deref(), &p.key, dir, walking && self.frame % 2 == 0);
+            if let Some(hd) = &p.held {
+                self.draw_icon(hd.kind, x + 21, y + 13);
+                if hd.kind == KIND_FILE {
+                    ui.text(b, x + 36, y + 12, pal::BLACK, pal::WHITE, &hd.name.chars().take(24).collect::<String>());
+                }
+            }
+            // a star marks a friend, matched on their whole key
+            let star = if self.friends.iter().any(|f| f.key == p.key) { "* " } else { "" };
+            let label = format!("{star}{}", p.name);
+            let (fg, bg) = if p.id == s.you { (pal::BLACK, pal::ACCENT) } else { (pal::WHITE, pal::DARK) };
+            ui.text(b, x + TS / 2 - ui.text_w(&label) / 2, y - ch - 11, fg, bg, &label);
+        }
+        // what you are standing on
+        if let Some(it) = s.items.iter().find(|i| Some((i.x, i.y)) == mine) {
+            let (x, y) = (it.x * TS - cx, it.y * TS - cy);
+            if let Some(note) = &it.note {
+                let lines = dtui::wrap(&clean_text(note, 400), 44);
+                let nw = 44 * ui.cw as i32 + 20;
+                let nh = (lines.len() as i32 + 1) * (ch + 2) + 14;
+                let nx = (x + TS / 2 - nw / 2).clamp(4, (w - nw - 4).max(4));
+                let ny = (y + TS + 4).min(mh - nh - 4).max(4);
+                ui.bevel(b, nx, ny, nw, nh, true, 0xf7e27a);
+                for (i, l) in lines.iter().enumerate() {
+                    ui.text(b, nx + 10, ny + 7 + i as i32 * (ch + 2), pal::BLACK, 0xf7e27a, l);
+                }
+                ui.text(b, nx + 10, ny + 7 + lines.len() as i32 * (ch + 2), 0x8a7420, 0xf7e27a, &clean_text(&it.name, 44));
+            } else {
+                let what = match &it.file {
+                    Some(f) => format!("{} ({}) - Space takes a copy", clean_text(&it.name, 40), human(f.size)),
+                    None => format!("{} - Space to take", it.name),
+                };
+                ui.text(b, x + TS / 2 - ui.text_w(&what) / 2, y + TS + 2, pal::BLACK, pal::ACCENT, &what);
+            }
+        }
+        if s.build {
+            ui.bevel(b, 4, 2, TILE_COUNT as i32 * 30 + 8 + 12 * ui.cw as i32, 30, true, pal::FACE);
+            for t in 0..TILE_COUNT {
+                let x = 8 + t as i32 * 30;
+                ui.fill(b, if t == s.brush { pal::HOT } else { pal::DARK }, x, 4, 28, 26);
+                if let Some(sheet) = self.tileset {
+                    let _ = ui.conn.copy_area(sheet, b, ui.gc, (t as i32 * TS + 5) as i16, 6, x as i16 + 3, 7, 22, 20);
+                } else {
+                    let col = [0x3c9a44, 0x2a66c8, 0x9a5a48, 0xcaa46c, 0xb39a70, 0x1e5f2a, 0xe4d48c, 0xe0408a][t as usize];
+                    ui.fill(b, col, x + 3, 7, 22, 20);
+                }
+            }
+            ui.text(b, 12 + TILE_COUNT as i32 * 30, 2 + (30 - ch) / 2, pal::BLACK, pal::FACE, TILE_NAMES[s.brush as usize]);
+        } else if s.room != "main" {
+            ui.text(b, 8, 6, pal::WHITE, pal::DARK, &format!(" {} ", s.room));
+        }
+        // one line under the world: the latest news for a moment, else hints
+        ui.bevel(b, 0, mh, w, h - mh, true, pal::FACE);
+        let per = ((w - 20) / ui.cw as i32).max(10) as usize;
+        let hint = if s.build { "BUILD: click to paint, 1-8 or the strip picks a tile, B to stop" } else if s.can_build { "Enter chat  B build  I inventory  F friends  M mail  E explore  Tab wardrobe" } else { "Enter chat  I inventory  F friends  M mail  E explore  Tab wardrobe" };
+        match self.log.last().filter(|_| self.heard.1.elapsed() < FRESH) {
+            Some((col, text)) => ui.text(b, 10, mh + 5, *col, pal::FACE, &text.chars().take(per).collect::<String>()),
+            None => ui.text(b, 10, mh + 5, pal::SHADE, pal::FACE, hint),
+        }
+    }
+}

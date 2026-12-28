@@ -1,25 +1,71 @@
 //! dialtoned - a self-hosted Dialtone world.
 //!
-//! Each world is its own authority: it has its own key, its own map and its
-//! own owner. Nothing here talks to any central service.
+//! Each world is its own authority: it has its own key, its own rooms and
+//! its own owner. Nothing here talks to any central service.
 
 use proto::*;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::BufReader;
-use std::net::{TcpListener, TcpStream};
+use std::net::{IpAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+const MAIN: &str = "main";
+const MAX_ROOMS: usize = 64;
+const MAX_CONNS: usize = 256;
+const MAX_PER_IP: usize = 12;
+const MAX_NEW_PER_MIN: usize = 40;
+const MAIL_PER_KEY: usize = 50;
+const MAIL_PER_SENDER: usize = 10;
+const MAIL_TOTAL: usize = 2000;
+const PM_HEX_MAX: usize = 8192;
+const QUEUE_MAX: usize = 80 << 20;
+/// how much a world will keep in dropped files
+const GROUND_MAX: u64 = 512 << 20;
+
+/// A doorway as stored: it leads to the door at (tx, ty) in room `to`.
+#[derive(Serialize, Deserialize, Clone)]
+struct DoorDef {
+    x: i32,
+    y: i32,
+    to: String,
+    tx: i32,
+    ty: i32,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Room {
+    w: i32,
+    h: i32,
+    /// hex on disk; the live copy is `map`
+    tiles: String,
+    #[serde(skip)]
+    map: Vec<u8>,
+    #[serde(default)]
+    portals: Vec<Portal>,
+    #[serde(default)]
+    items: Vec<WorldItem>,
+    #[serde(default)]
+    doors: Vec<DoorDef>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct StoredMail {
+    to: String,
+    mail: Mail,
+    #[serde(skip)]
+    delivered: bool,
+}
+
 #[derive(Serialize, Deserialize)]
 struct World {
     name: String,
-    w: i32,
-    h: i32,
-    tiles: String,
-    portals: Vec<Portal>,
+    #[serde(default)]
+    rooms: BTreeMap<String, Room>,
     owner: Option<String>,
     /// keys allowed to build besides the owner
     #[serde(default)]
@@ -28,25 +74,104 @@ struct World {
     #[serde(default)]
     bans: Vec<String>,
     #[serde(default)]
+    mail: Vec<StoredMail>,
+    /// ids of items that were given away, so the old copy is dead here
+    #[serde(default)]
+    retired: HashSet<String>,
+    /// may anyone drop files here, or only builders?
+    #[serde(default)]
+    open_drops: bool,
+    /// the world's own tile sheet, hex RGB
+    #[serde(default)]
+    tileset: Option<String>,
+    // --- single-room worlds written by the first versions ---
+    #[serde(default, skip_serializing)]
+    w: i32,
+    #[serde(default, skip_serializing)]
+    h: i32,
+    #[serde(default, skip_serializing)]
+    tiles: String,
+    #[serde(default, skip_serializing)]
+    portals: Vec<Portal>,
+    #[serde(default, skip_serializing)]
     items: Vec<WorldItem>,
 }
 
-struct Client {
-    tx: Sender<String>,
-    player: Player,
-    /// kept so an owner can kick: closing it ends the session
-    sock: TcpStream,
+impl Room {
+    fn new(w: i32, h: i32, map: Vec<u8>) -> Room {
+        Room { w, h, tiles: String::new(), map, portals: vec![], items: vec![], doors: vec![] }
+    }
+    fn tile(&self, x: i32, y: i32) -> Option<u8> {
+        if x < 0 || y < 0 || x >= self.w || y >= self.h {
+            return None;
+        }
+        Some(self.map[(y * self.w + x) as usize])
+    }
+    fn special(&self, x: i32, y: i32) -> bool {
+        self.portals.iter().any(|p| p.x == x && p.y == y) || self.doors.iter().any(|d| d.x == x && d.y == y)
+    }
+    fn free(&self, x: i32, y: i32) -> bool {
+        self.tile(x, y).is_some_and(walkable) && !self.special(x, y)
+    }
+    fn spawn_point(&self) -> (i32, i32) {
+        let (cx, cy) = (self.w / 2, self.h / 2);
+        for r in 0..self.w.max(self.h) {
+            for y in cy - r..=cy + r {
+                for x in cx - r..=cx + r {
+                    if self.free(x, y) {
+                        return (x, y);
+                    }
+                }
+            }
+        }
+        (cx, cy)
+    }
+    /// Where you stand after coming through the door at (x, y).
+    fn landing(&self, x: i32, y: i32) -> (i32, i32) {
+        [(0, 1), (0, -1), (1, 0), (-1, 0)].iter().map(|(dx, dy)| (x + dx, y + dy)).find(|(a, b)| self.free(*a, *b)).unwrap_or((x, y))
+    }
+    fn door_list(&self) -> Vec<Door> {
+        self.doors.iter().map(|d| Door { x: d.x, y: d.y, label: if d.to == MAIN { "outside".into() } else { d.to.clone() } }).collect()
+    }
 }
 
-struct State {
-    world: World,
-    tiles: Vec<u8>,
-    clients: HashMap<u32, Client>,
-    next_id: u32,
-    path: PathBuf,
-    ident: Arc<Identity>,
-    xfers: HashMap<u32, Xfer>,
-    next_xfer: u32,
+/// A player's outgoing queue, with a count of what is still waiting so one
+/// slow connection can't eat the server's memory.
+#[derive(Clone)]
+struct Queue {
+    tx: Sender<String>,
+    waiting: Arc<AtomicUsize>,
+}
+
+impl Queue {
+    fn send(&self, s: String) {
+        if self.waiting.load(Ordering::Relaxed) > QUEUE_MAX {
+            return;
+        }
+        self.waiting.fetch_add(s.len(), Ordering::Relaxed);
+        let _ = self.tx.send(s);
+    }
+}
+
+/// A file on its way onto the ground.
+struct Upload {
+    file: std::fs::File,
+    id: String,
+    room: String,
+    x: i32,
+    y: i32,
+    name: String,
+    size: u64,
+    got: u64,
+}
+
+struct Client {
+    tx: Queue,
+    player: Player,
+    room: String,
+    visible_to: Vec<String>,
+    /// kept so an owner can kick: closing it ends the session
+    sock: TcpStream,
 }
 
 /// A file being relayed between two players. The world only sees sealed
@@ -58,35 +183,60 @@ struct Xfer {
     accepted: bool,
 }
 
+struct State {
+    world: World,
+    clients: HashMap<u32, Client>,
+    next_id: u32,
+    path: PathBuf,
+    ident: Arc<Identity>,
+    xfers: HashMap<u32, Xfer>,
+    next_xfer: u32,
+    uploads: HashMap<u32, Upload>,
+    max_players: usize,
+}
+
 impl State {
-    fn tile(&self, x: i32, y: i32) -> Option<u8> {
-        if x < 0 || y < 0 || x >= self.world.w || y >= self.world.h {
-            return None;
-        }
-        Some(self.tiles[(y * self.world.w + x) as usize])
+    fn room(&self, id: u32) -> &Room {
+        &self.world.rooms[&self.clients[&id].room]
     }
-    fn broadcast(&self, m: &S2C) {
-        let s = serde_json::to_string(m).unwrap();
-        for c in self.clients.values() {
-            let _ = c.tx.send(s.clone());
-        }
+    fn room_mut(&mut self, id: u32) -> &mut Room {
+        let name = self.clients[&id].room.clone();
+        self.world.rooms.get_mut(&name).expect("room exists")
     }
     fn tell(&self, id: u32, m: &S2C) {
         if let Some(c) = self.clients.get(&id) {
-            let _ = c.tx.send(serde_json::to_string(m).unwrap());
+            c.tx.send(serde_json::to_string(m).unwrap());
         }
     }
+    fn info(&self, id: u32, t: &str) {
+        self.tell(id, &S2C::Info { text: t.into() });
+    }
+    /// Send to everyone in one room.
+    fn cast(&self, room: &str, m: &S2C) {
+        let s = serde_json::to_string(m).unwrap();
+        for c in self.clients.values().filter(|c| c.room == room) {
+            c.tx.send(s.clone());
+        }
+    }
+    fn cast_from(&self, id: u32, m: &S2C) {
+        self.cast(&self.clients[&id].room, m);
+    }
     fn save(&mut self) {
-        self.world.tiles = hex(&self.tiles);
+        for r in self.world.rooms.values_mut() {
+            r.tiles = hex(&r.map);
+        }
         let tmp = self.path.with_extension("tmp");
         if let Ok(s) = serde_json::to_string(&self.world) {
-            if std::fs::write(&tmp, s).is_ok() {
-                let _ = std::fs::rename(&tmp, &self.path);
+            if let Err(e) = std::fs::write(&tmp, s).and_then(|_| std::fs::rename(&tmp, &self.path)) {
+                eprintln!("could not save the world: {e}");
             }
         }
     }
+    fn is_owner(&self, key: &str) -> bool {
+        self.world.owner.as_deref() == Some(key)
+    }
     fn can_build(&self, key: &str) -> bool {
-        self.world.owner.as_deref() == Some(key) || self.world.builders.iter().any(|b| b == key)
+        self.is_owner(key) || self.world.builders.iter().any(|b| b == key)
     }
     /// Find one online player by the start of their name (case-insensitive).
     fn find(&self, pat: &str) -> Result<u32, String> {
@@ -101,20 +251,89 @@ impl State {
             _ => Err(format!("More than one person matches {pat}; add the #key part.")),
         }
     }
-    fn spawn_point(&self) -> (i32, i32) {
-        let (cx, cy) = (self.world.w / 2, self.world.h / 2);
-        for r in 0..self.world.w.max(self.world.h) {
-            for y in cy - r..=cy + r {
-                for x in cx - r..=cx + r {
-                    let free = self.tile(x, y).is_some_and(walkable)
-                        && !self.world.portals.iter().any(|p| p.x == x && p.y == y);
-                    if free {
-                        return (x, y);
-                    }
-                }
-            }
+    fn people_in(&self, room: &str) -> Vec<Player> {
+        self.clients.values().filter(|c| c.room == room).map(|c| c.player.clone()).collect()
+    }
+    fn file_path(&self, id: &str) -> PathBuf {
+        self.path.with_extension("files").join(id)
+    }
+    /// Remove whatever lies at a spot, and its stored file if it has one.
+    fn clear_spot(&mut self, room: &str, x: i32, y: i32) {
+        let Some(r) = self.world.rooms.get_mut(room) else { return };
+        let gone: Vec<WorldItem> = r.items.iter().filter(|i| i.x == x && i.y == y).cloned().collect();
+        r.items.retain(|i| !(i.x == x && i.y == y));
+        for f in gone.into_iter().filter_map(|i| i.file) {
+            let _ = std::fs::remove_file(self.file_path(&f.id));
         }
-        (cx, cy)
+    }
+    fn place(&mut self, room: &str, item: WorldItem) {
+        self.clear_spot(room, item.x, item.y);
+        if let Some(r) = self.world.rooms.get_mut(room) {
+            r.items.push(item);
+        }
+        self.show_items(room);
+    }
+    fn show_items(&mut self, room: &str) {
+        self.save();
+        if let Some(r) = self.world.rooms.get(room) {
+            self.cast(room, &S2C::Items { items: r.items.clone() });
+        }
+    }
+    fn stop_upload(&mut self, id: u32, why: &str) {
+        if let Some(u) = self.uploads.remove(&id) {
+            let _ = std::fs::remove_file(self.file_path(&u.id));
+            self.tell(id, &S2C::DropEnd { why: why.into() });
+        }
+    }
+    fn take_mail(&mut self, key: &str) -> Vec<Mail> {
+        self.world.mail.iter_mut().filter(|m| m.to == key).map(|m| { m.delivered = true; m.mail.clone() }).collect()
+    }
+    fn ack_mail(&mut self, key: &str) {
+        let n = self.world.mail.len();
+        self.world.mail.retain(|m| !(m.to == key && m.delivered));
+        if self.world.mail.len() != n {
+            self.save();
+        }
+    }
+    /// Store sealed mail; hand it over at once if its owner is in the world.
+    fn put_mail(&mut self, from_key: &str, from_name: &str, to_key: &str, data: String) -> Result<(), &'static str> {
+        if data.len() > PM_HEX_MAX || unhex(to_key).is_none_or(|k| k.len() != 32) {
+            return Err("That letter is too long.");
+        }
+        let mine = self.world.mail.iter().filter(|m| m.to == to_key && m.mail.from_key == from_key).count();
+        let theirs = self.world.mail.iter().filter(|m| m.to == to_key).count();
+        if mine >= MAIL_PER_SENDER || theirs >= MAIL_PER_KEY || self.world.mail.len() >= MAIL_TOTAL {
+            return Err("Their mailbox in this world is full.");
+        }
+        let mail = Mail { from_key: from_key.into(), from_name: from_name.into(), data, time: now() };
+        let online: Vec<u32> = self.clients.values().filter(|c| c.player.key == to_key).map(|c| c.player.id).collect();
+        for id in &online {
+            self.tell(*id, &S2C::Mail { mails: vec![mail.clone()] });
+        }
+        self.world.mail.push(StoredMail { to: to_key.into(), mail, delivered: !online.is_empty() });
+        self.save();
+        Ok(())
+    }
+    fn issue(&self, kind: u8, name: &str, owner: &str) -> Item {
+        let (wk, wn) = (self.ident.public_hex(), self.world.name.clone());
+        let id = nonce()[..32].to_string();
+        let sig = self.ident.sign(&item_msg(kind, name, &id, &wk, &wn, owner));
+        Item { kind, name: name.into(), id, world: wk, world_name: wn, owner: owner.into(), sig }
+    }
+    /// Move a player into a room and show it to them.
+    fn enter(&mut self, id: u32, room: &str, x: i32, y: i32) {
+        let old = self.clients[&id].room.clone();
+        let c = self.clients.get_mut(&id).unwrap();
+        c.room = room.to_string();
+        c.player.x = x;
+        c.player.y = y;
+        let player = c.player.clone();
+        self.cast(&old, &S2C::Leave { id });
+        let r = &self.world.rooms[room];
+        self.tell(id, &S2C::Room { room: room.into(), w: r.w, h: r.h, tiles: hex(&r.map), players: self.people_in(room), portals: r.portals.clone(), items: r.items.clone(), doors: r.door_list() });
+        for c in self.clients.values().filter(|c| c.room == room && c.player.id != id) {
+            c.tx.send(serde_json::to_string(&S2C::Join { player: player.clone() }).unwrap());
+        }
     }
 }
 
@@ -140,12 +359,11 @@ fn default_map(w: i32, h: i32) -> Vec<u8> {
             set(x, y, if edge { T_SAND } else { T_WATER });
         }
     }
-    // a small house
+    // a small house: solid from outside, its door leads to a room inside
     let (hx, hy) = (w - 14, 5);
     for y in hy..hy + 6 {
         for x in hx..hx + 8 {
-            let edge = y == hy || y == hy + 5 || x == hx || x == hx + 7;
-            set(x, y, if edge { T_WALL } else { T_FLOOR });
+            set(x, y, T_WALL);
         }
     }
     set(hx + 3, hy + 5, T_FLOOR);
@@ -169,16 +387,143 @@ fn default_map(w: i32, h: i32) -> Vec<u8> {
     t
 }
 
+/// A plain walled room with its doorway in the middle of the bottom wall.
+fn interior() -> Room {
+    let (w, h) = (16, 11);
+    let mut m = vec![T_FLOOR; (w * h) as usize];
+    for y in 0..h {
+        for x in 0..w {
+            if x == 0 || y == 0 || x == w - 1 || y == h - 1 {
+                m[(y * w + x) as usize] = T_WALL;
+            }
+        }
+    }
+    m[((h - 1) * w + w / 2) as usize] = T_FLOOR;
+    Room::new(w, h, m)
+}
+
+/// Build an interior called `name`, joined by a door at (x, y) in `from`.
+fn add_interior(world: &mut World, from: &str, x: i32, y: i32, name: &str) {
+    let mut r = interior();
+    let (dx, dy) = (r.w / 2, r.h - 1);
+    r.doors.push(DoorDef { x: dx, y: dy, to: from.into(), tx: x, ty: y });
+    world.rooms.insert(name.into(), r);
+    world.rooms.get_mut(from).unwrap().doors.push(DoorDef { x, y, to: name.into(), tx: dx, ty: dy });
+}
+
+fn new_world() -> World {
+    let (w, h) = (40, 30);
+    let mut world = World {
+        name: "A New World".into(), rooms: BTreeMap::new(), owner: None, builders: vec![], bans: vec![], mail: vec![], retired: HashSet::new(), open_drops: false,
+        tileset: None, w: 0, h: 0, tiles: String::new(), portals: vec![], items: vec![],
+    };
+    world.rooms.insert(MAIN.into(), Room::new(w, h, default_map(w, h)));
+    add_interior(&mut world, MAIN, w - 11, 10, "house");
+    world
+}
+
+fn load_world(text: &str) -> Result<World, String> {
+    let mut w: World = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    if w.rooms.is_empty() {
+        let mut r = Room::new(w.w, w.h, vec![]);
+        r.tiles = std::mem::take(&mut w.tiles);
+        r.portals = std::mem::take(&mut w.portals);
+        r.items = std::mem::take(&mut w.items);
+        w.rooms.insert(MAIN.into(), r);
+    }
+    for (n, r) in w.rooms.iter_mut() {
+        let ok = r.w > 0 && r.h > 0 && r.w <= 500 && r.h <= 500;
+        r.map = unhex(&r.tiles).filter(|t| ok && t.len() == (r.w * r.h) as usize).ok_or(format!("room {n} has a bad tile map"))?;
+    }
+    if !w.rooms.contains_key(MAIN) {
+        return Err("there is no main room".into());
+    }
+    Ok(w)
+}
+
+fn read_tileset(path: &str) -> Result<String, String> {
+    let f = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut d = png::Decoder::new(f);
+    d.set_transformations(png::Transformations::normalize_to_color8());
+    let mut r = d.read_info().map_err(|e| e.to_string())?;
+    let mut buf = vec![0; r.output_buffer_size()];
+    let i = r.next_frame(&mut buf).map_err(|e| e.to_string())?;
+    if (i.width, i.height) != (128, 16) {
+        return Err(format!("it is {}x{}; it must be 128x16 (8 tiles of 16x16)", i.width, i.height));
+    }
+    let n = i.color_type.samples();
+    let rgb: Vec<u8> = buf[..i.buffer_size()].chunks(n).flat_map(|p| if n >= 3 { [p[0], p[1], p[2]] } else { [p[0]; 3] }).collect();
+    Ok(hex(&rgb))
+}
+
 fn clean_nick(n: &str) -> String {
     let s: String = n.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-').take(16).collect();
     if s.is_empty() { "guest".into() } else { s }
 }
 
+/// Counts connections so no one address can hog the world.
+#[derive(Default)]
+struct Gate {
+    total: usize,
+    open: HashMap<IpAddr, usize>,
+    recent: HashMap<IpAddr, Vec<Instant>>,
+}
+
+impl Gate {
+    fn admit(&mut self, ip: IpAddr) -> bool {
+        let minute = Duration::from_secs(60);
+        self.recent.retain(|_, v| {
+            v.retain(|t| t.elapsed() < minute);
+            !v.is_empty()
+        });
+        let r = self.recent.entry(ip).or_default();
+        if self.total >= MAX_CONNS || r.len() >= MAX_NEW_PER_MIN || self.open.get(&ip).copied().unwrap_or(0) >= MAX_PER_IP {
+            return false;
+        }
+        r.push(Instant::now());
+        self.total += 1;
+        *self.open.entry(ip).or_default() += 1;
+        true
+    }
+    fn release(&mut self, ip: IpAddr) {
+        self.total -= 1;
+        if let Some(n) = self.open.get_mut(&ip) {
+            *n -= 1;
+            if *n == 0 {
+                self.open.remove(&ip);
+            }
+        }
+    }
+}
+
+/// Token bucket: `rate` per second with bursts up to `burst`.
+struct Bucket {
+    left: f64,
+    rate: f64,
+    burst: f64,
+    at: Instant,
+}
+
+impl Bucket {
+    fn new(rate: f64, burst: f64) -> Bucket {
+        Bucket { left: burst, rate, burst, at: Instant::now() }
+    }
+    fn take(&mut self) -> bool {
+        self.left = (self.left + self.at.elapsed().as_secs_f64() * self.rate).min(self.burst);
+        self.at = Instant::now();
+        if self.left < 1.0 {
+            return false;
+        }
+        self.left -= 1.0;
+        true
+    }
+}
+
 fn main() {
     let mut listen = format!("0.0.0.0:{DEFAULT_PORT}");
     let mut data = PathBuf::from("world.json");
-    let mut name: Option<String> = None;
-    let mut owner: Option<String> = None;
+    let (mut name, mut owner, mut tiles) = (None, None, None);
+    let mut max_players = 64;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -186,16 +531,23 @@ fn main() {
             "--data" => data = PathBuf::from(args.next().expect("--data FILE")),
             "--name" => name = args.next(),
             "--owner" => owner = args.next(),
+            "--tiles" => tiles = args.next(),
+            "--max" => max_players = args.next().and_then(|n| n.parse().ok()).expect("--max NUMBER"),
             _ => {
-                eprintln!("usage: dialtoned [--listen ADDR:PORT] [--data world.json] [--name NAME] [--owner PUBKEY]");
+                eprintln!("usage: dialtoned [--listen ADDR:PORT] [--data world.json] [--name NAME] [--owner PUBKEY]\n                 [--max PLAYERS] [--tiles SHEET.png | --tiles none]");
                 std::process::exit(2);
             }
         }
     }
+    let die = |m: String| -> ! {
+        eprintln!("dialtoned: {m}");
+        std::process::exit(1)
+    };
 
     let mut world = match std::fs::read_to_string(&data) {
-        Ok(s) => serde_json::from_str::<World>(&s).expect("world file is not valid"),
-        Err(_) => World { name: "A New World".into(), w: 40, h: 30, tiles: hex(&default_map(40, 30)), portals: vec![], owner: None, builders: vec![], bans: vec![], items: vec![] },
+        Ok(s) => load_world(&s).unwrap_or_else(|e| die(format!("{} is not a valid world: {e}", data.display()))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => new_world(),
+        Err(e) => die(format!("cannot read {}: {e}", data.display())),
     };
     if let Some(n) = name {
         world.name = clean_text(&n, 40);
@@ -203,23 +555,34 @@ fn main() {
     if owner.is_some() {
         world.owner = owner;
     }
-    let tiles = unhex(&world.tiles).filter(|t| t.len() == (world.w * world.h) as usize).expect("world file has a bad tile map");
-    let ident = Arc::new(Identity::load_or_create(&data.with_extension("key")).expect("world key"));
+    match tiles.as_deref() {
+        Some("none") => world.tileset = None,
+        Some(p) => world.tileset = Some(read_tileset(p).unwrap_or_else(|e| die(format!("can't use {p}: {e}")))),
+        None => {}
+    }
+    let ident = Arc::new(Identity::load_or_create(&data.with_extension("key")).unwrap_or_else(|e| die(format!("world key: {e}"))));
+    let listener = TcpListener::bind(&listen).unwrap_or_else(|e| die(format!("cannot listen on {listen}: {e}")));
 
-    println!("dialtoned: world \"{}\" on {listen}", world.name);
+    println!("dialtoned: world \"{}\" on {listen}, up to {max_players} players", world.name);
     println!("world key: {}", ident.public_hex());
+    println!("invite:    YOUR-HOST:{}/{}", listen.rsplit(':').next().unwrap_or(""), ident.public_hex());
     match &world.owner {
         Some(o) => println!("owner:     {o}"),
         None => println!("owner:     unclaimed - the first key to log in becomes the owner"),
     }
 
-    let state = Arc::new(Mutex::new(State { world, tiles, clients: HashMap::new(), next_id: 1, path: data, ident: ident.clone(), xfers: HashMap::new(), next_xfer: 1 }));
+    let state = Arc::new(Mutex::new(State { world, clients: HashMap::new(), next_id: 1, path: data, ident: ident.clone(), xfers: HashMap::new(), next_xfer: 1, uploads: HashMap::new(), max_players }));
     state.lock().unwrap().save();
-    let listener = TcpListener::bind(&listen).expect("cannot listen");
+    let gate = Arc::new(Mutex::new(Gate::default()));
     for s in listener.incoming().flatten() {
-        let (state, ident) = (state.clone(), ident.clone());
+        let Ok(ip) = s.peer_addr().map(|a| a.ip()) else { continue };
+        if !gate.lock().unwrap().admit(ip) {
+            continue;
+        }
+        let (state, ident, gate) = (state.clone(), ident.clone(), gate.clone());
         std::thread::spawn(move || {
             let _ = serve(s, state, ident);
+            gate.lock().unwrap().release(ip);
         });
     }
 }
@@ -227,6 +590,7 @@ fn main() {
 fn serve(stream: TcpStream, state: Arc<Mutex<State>>, ident: Arc<Identity>) -> std::io::Result<()> {
     stream.set_nodelay(true).ok();
     stream.set_read_timeout(Some(Duration::from_secs(15)))?;
+    stream.set_write_timeout(Some(Duration::from_secs(20)))?;
     let mut out = stream.try_clone()?;
     let mut rd = BufReader::new(stream.try_clone()?);
 
@@ -242,22 +606,63 @@ fn serve(stream: TcpStream, state: Arc<Mutex<State>>, ident: Arc<Identity>) -> s
     let world_eph = eph.public_hex();
     write_msg(&mut out, &S2C::Hello { world_key: world_key.clone(), nonce: my_nonce.clone(), eph: world_eph.clone(), sig: ident.sign(&world_msg(&client_nonce, &client_eph, &world_eph)) })?;
     let Some((mut sealer, mut opener)) = eph.session(&client_eph, &world_eph, false) else { return Ok(()) };
-    let C2S::Login { key, nick, sig, look } = opener.recv(&mut rd)? else { return Ok(()) };
+    let (key, nick, sig, look, sprite, visible_to, quiet) = match opener.recv(&mut rd)? {
+        C2S::Login { key, nick, sig, look, sprite, visible_to, quiet } => (key, nick, sig, look, sprite, visible_to, quiet),
+        C2S::Describe => {
+            let about = {
+                let st = state.lock().unwrap();
+                let links = st.world.rooms.values().flat_map(|r| &r.portals).take(100).map(|p| Link { addr: p.addr.clone(), label: p.label.clone(), key: p.key.clone() }).collect();
+                S2C::About { name: st.world.name.clone(), here: st.clients.len() as u32, links }
+            };
+            return sealer.send(&mut out, &about);
+        }
+        _ => return Ok(()),
+    };
     if !verify(&key, &login_msg(&my_nonce, &world_key, &client_eph, &world_eph), &sig) {
-        sealer.send(&mut out, &S2C::Error { text: "key signature did not verify".into() })?;
-        return Ok(());
+        return sealer.send(&mut out, &S2C::Error { text: "key signature did not verify".into() });
     }
+    // the same key can be written in upper or lower case; keep one form
+    let key = key.to_lowercase();
     if state.lock().unwrap().world.bans.contains(&key) {
-        sealer.send(&mut out, &S2C::Error { text: "This world's owner has banned your key.".into() })?;
+        return sealer.send(&mut out, &S2C::Error { text: "This world's owner has banned your key.".into() });
+    }
+    let name = format!("{}#{}", clean_nick(&nick), tag(&key));
+
+    if quiet {
+        let lobby = {
+            let mut st = state.lock().unwrap();
+            let friends = st.clients.values().filter(|c| c.visible_to.contains(&key)).map(|c| c.player.key.clone()).collect();
+            S2C::Lobby { name: st.world.name.clone(), here: st.clients.len() as u32, friends, mails: st.take_mail(&key) }
+        };
+        sealer.send(&mut out, &lobby)?;
+        for _ in 0..20 {
+            let reply = match opener.recv(&mut rd)? {
+                C2S::MailAck => {
+                    state.lock().unwrap().ack_mail(&key);
+                    continue;
+                }
+                C2S::MailSend { to_key, data } => match state.lock().unwrap().put_mail(&key, &name, &to_key, data) {
+                    Ok(()) => S2C::Info { text: "Mail left.".into() },
+                    Err(e) => S2C::Error { text: e.into() },
+                },
+                _ => return Ok(()),
+            };
+            sealer.send(&mut out, &reply)?;
+        }
         return Ok(());
     }
-    stream.set_read_timeout(Some(Duration::from_secs(600)))?;
 
     // --- join ---
-    let (tx, rx) = channel::<String>();
+    let (raw_tx, rx) = channel::<String>();
+    let waiting = Arc::new(AtomicUsize::new(0));
+    let tx = Queue { tx: raw_tx, waiting: waiting.clone() };
     let id;
     {
         let mut st = state.lock().unwrap();
+        if st.clients.len() >= st.max_players && !st.is_owner(&key) {
+            drop(st);
+            return sealer.send(&mut out, &S2C::Error { text: "This world is full right now.".into() });
+        }
         id = st.next_id;
         st.next_id += 1;
         if st.world.owner.is_none() {
@@ -265,30 +670,42 @@ fn serve(stream: TcpStream, state: Arc<Mutex<State>>, ident: Arc<Identity>) -> s
             st.save();
             println!("world claimed by {key}");
         }
-        let (x, y) = st.spawn_point();
-        let player = Player { id, name: format!("{}#{}", clean_nick(&nick), tag(&key)), key: key.clone(), x, y, look: look.clamped(), held: None };
-        let mut players: Vec<Player> = st.clients.values().map(|c| c.player.clone()).collect();
+        let (x, y) = st.world.rooms[MAIN].spawn_point();
+        let player = Player { id, name, key: key.clone(), x, y, look: look.clamped(), held: None, sprite: sprite.filter(|s| sprite_ok(s)) };
+        let mut players = st.people_in(MAIN);
         players.push(player.clone());
+        let r = &st.world.rooms[MAIN];
         let welcome = S2C::Welcome {
             you: id,
-            owner: st.world.owner.as_deref() == Some(&key),
+            owner: st.is_owner(&key),
             can_build: st.can_build(&key),
-            items: st.world.items.clone(),
+            items: r.items.clone(),
             name: st.world.name.clone(),
-            w: st.world.w,
-            h: st.world.h,
-            tiles: hex(&st.tiles),
+            w: r.w,
+            h: r.h,
+            tiles: hex(&r.map),
             players,
-            portals: st.world.portals.clone(),
+            portals: r.portals.clone(),
+            room: MAIN.into(),
+            doors: r.door_list(),
+            tileset: st.world.tileset.as_ref().and_then(|t| unhex(t)).map(|t| sha256_hex(&t)),
         };
-        let _ = tx.send(serde_json::to_string(&welcome).unwrap());
-        st.broadcast(&S2C::Join { player: player.clone() });
+        tx.send(serde_json::to_string(&welcome).unwrap());
+        st.cast(MAIN, &S2C::Join { player: player.clone() });
         println!("+ {}", player.name);
-        st.clients.insert(id, Client { tx, player, sock: stream.try_clone()? });
+        let visible_to = visible_to.into_iter().take(500).collect();
+        st.clients.insert(id, Client { tx, player, room: MAIN.into(), visible_to, sock: stream.try_clone()? });
+        let mails = st.take_mail(&key);
+        if !mails.is_empty() {
+            st.tell(id, &S2C::Mail { mails });
+        }
     }
+    stream.set_read_timeout(Some(Duration::from_secs(600)))?;
     std::thread::spawn(move || {
         for line in rx {
-            if sealer.send_raw(&mut out, line.as_bytes()).is_err() {
+            let sent = sealer.send_raw(&mut out, line.as_bytes());
+            waiting.fetch_sub(line.len(), Ordering::Relaxed);
+            if sent.is_err() {
                 break;
             }
         }
@@ -297,126 +714,36 @@ fn serve(stream: TcpStream, state: Arc<Mutex<State>>, ident: Arc<Identity>) -> s
 
     // --- main loop ---
     let mut last_move = Instant::now() - Duration::from_secs(1);
+    let mut actions = Bucket::new(40.0, 80.0);
+    let mut talk = Bucket::new(1.0, 8.0);
+    let mut warned = Instant::now() - Duration::from_secs(60);
     while let Ok(msg) = opener.recv::<C2S>(&mut rd) {
+        // file chunks are bounded by the size that was agreed instead
+        let ok = match &msg {
+            C2S::FileChunk { .. } | C2S::DropChunk { .. } => true,
+            C2S::Chat { .. } | C2S::Whisper { .. } | C2S::MailSend { .. } | C2S::FileOffer { .. } | C2S::SetPortal { .. } | C2S::DropFile { .. } => talk.take(),
+            _ => actions.take(),
+        };
         let mut st = state.lock().unwrap();
-        let is_owner = st.world.owner.as_deref() == Some(&key);
-        match msg {
-            C2S::Move { x, y } => {
-                let (px, py) = { let p = &st.clients[&id].player; (p.x, p.y) };
-                let step = (x - px).abs() + (y - py).abs() == 1;
-                if step && last_move.elapsed() >= Duration::from_millis(70) && st.tile(x, y).is_some_and(walkable) {
-                    last_move = Instant::now();
-                    let p = &mut st.clients.get_mut(&id).unwrap().player;
-                    p.x = x;
-                    p.y = y;
-                    st.broadcast(&S2C::Move { id, x, y });
-                }
-            }
-            C2S::Chat { text } => {
-                let text = clean_text(&text, 200);
-                if text.is_empty() {
-                    continue;
-                }
-                if let Some(cmd) = text.strip_prefix('/') {
-                    command(&mut st, id, is_owner, cmd);
-                } else {
-                    let from = st.clients[&id].player.name.clone();
-                    st.broadcast(&S2C::Chat { from, text });
-                }
-            }
-            C2S::SetTile { x, y, tile } => {
-                if !st.can_build(&key) {
-                    st.tell(id, &S2C::Info { text: "You are not a builder in this world.".into() });
-                } else if tile < TILE_COUNT && st.tile(x, y).is_some() {
-                    let blocked = !walkable(tile) && st.clients.values().any(|c| c.player.x == x && c.player.y == y);
-                    if !blocked {
-                        let i = (y * st.world.w + x) as usize;
-                        st.tiles[i] = tile;
-                        st.save();
-                        st.broadcast(&S2C::Tile { x, y, tile });
-                    }
-                }
-            }
-            C2S::FileOffer { to, name, size, eph, sig } => {
-                let busy = st.xfers.values().filter(|x| x.from == id).count() >= 2;
-                if size == 0 || size > FILE_MAX || to == id || !st.clients.contains_key(&to) || busy || eph.len() != 64 || sig.len() != 128 {
-                    st.tell(id, &S2C::Info { text: "That file can't be offered (too big, nobody to send to, or too many at once).".into() });
-                    continue;
-                }
-                let xfer = st.next_xfer;
-                st.next_xfer += 1;
-                // allow for the 16-byte tag on every chunk
-                let budget = size + 16 * (size / FILE_CHUNK as u64 + 2);
-                st.xfers.insert(xfer, Xfer { from: id, to, budget, accepted: false });
-                // the name must reach the receiver exactly as signed
-                st.tell(to, &S2C::FileOffer { xfer, from: id, name, size, eph, sig });
-                st.tell(id, &S2C::FileSent { xfer });
-            }
-            C2S::FileAnswer { xfer, accept, eph, sig } => {
-                let Some(x) = st.xfers.get_mut(&xfer).filter(|x| x.to == id && !x.accepted) else { continue };
-                x.accepted = accept;
-                let from = x.from;
-                if !accept {
-                    st.xfers.remove(&xfer);
-                }
-                st.tell(from, &S2C::FileAnswer { xfer, accept, eph, sig });
-            }
-            C2S::FileChunk { xfer, data, last } => {
-                let Some(x) = st.xfers.get_mut(&xfer).filter(|x| x.from == id && x.accepted) else { continue };
-                let n = data.len() as u64 / 2;
-                let to = x.to;
-                if n > x.budget || data.len() > 2 * (FILE_CHUNK + 16) {
-                    st.xfers.remove(&xfer);
-                    let end = S2C::FileEnd { xfer, why: "it was larger than offered".into() };
-                    st.tell(to, &end);
-                    st.tell(id, &end);
-                    continue;
-                }
-                x.budget -= n;
-                if last {
-                    st.xfers.remove(&xfer);
-                }
-                st.tell(to, &S2C::FileChunk { xfer, data, last });
-            }
-            C2S::SetLook { look } => {
-                let look = look.clamped();
-                st.clients.get_mut(&id).unwrap().player.look = look;
-                st.broadcast(&S2C::Look { id, look });
-            }
-            C2S::Take => {
-                let (px, py) = { let p = &st.clients[&id].player; (p.x, p.y) };
-                match st.world.items.iter().find(|i| i.x == px && i.y == py).cloned() {
-                    Some(wi) => {
-                        let (wk, wn) = (st.ident.public_hex(), st.world.name.clone());
-                        let sig = st.ident.sign(&item_msg(wi.kind, &wi.name, &wk, &wn, &key));
-                        st.tell(id, &S2C::Grant { item: Item { kind: wi.kind, name: wi.name, world: wk, world_name: wn, owner: key.clone(), sig } });
-                    }
-                    None => st.tell(id, &S2C::Info { text: "There is nothing here to take.".into() }),
-                }
-            }
-            C2S::Hold { item } => {
-                // an item from any world is fine, as long as that world's
-                // signature checks out and it was issued to this player's key
-                let held = match item {
-                    Some(i) if item_valid(&i) && i.owner == key => Some(Held { kind: i.kind, name: clean_text(&i.name, 40), from: clean_text(&i.world_name, 40) }),
-                    Some(_) => {
-                        st.tell(id, &S2C::Info { text: "That item's signature does not check out.".into() });
-                        continue;
-                    }
-                    None => None,
-                };
-                st.clients.get_mut(&id).unwrap().player.held = held.clone();
-                st.broadcast(&S2C::Held { id, held });
-            }
-            _ => {}
+        if !st.clients.contains_key(&id) {
+            break;
         }
+        if !ok {
+            if warned.elapsed() > Duration::from_secs(5) {
+                warned = Instant::now();
+                st.info(id, "Slow down a little: some of that was ignored.");
+            }
+            continue;
+        }
+        handle(&mut st, id, &key, msg, &mut last_move);
     }
 
     let mut st = state.lock().unwrap();
     if let Some(c) = st.clients.remove(&id) {
         println!("- {}", c.player.name);
+        st.cast(&c.room, &S2C::Leave { id });
     }
-    st.broadcast(&S2C::Leave { id });
+    st.stop_upload(id, "");
     // drop any file transfers this player was part of, and tell the other side
     let dead: Vec<(u32, u32)> = st.xfers.iter().filter(|(_, x)| x.from == id || x.to == id).map(|(k, x)| (*k, if x.from == id { x.to } else { x.from })).collect();
     for (xfer, other) in dead {
@@ -426,68 +753,337 @@ fn serve(stream: TcpStream, state: Arc<Mutex<State>>, ident: Arc<Identity>) -> s
     Ok(())
 }
 
+fn handle(st: &mut State, id: u32, key: &str, msg: C2S, last_move: &mut Instant) {
+    let (px, py) = { let p = &st.clients[&id].player; (p.x, p.y) };
+    match msg {
+        C2S::Move { x, y } => {
+            let step = x.abs_diff(px).saturating_add(y.abs_diff(py)) == 1;
+            if !step || last_move.elapsed() < Duration::from_millis(70) || !st.room(id).tile(x, y).is_some_and(walkable) {
+                return;
+            }
+            *last_move = Instant::now();
+            if let Some(d) = st.room(id).doors.iter().find(|d| d.x == x && d.y == y).cloned() {
+                if let Some(r) = st.world.rooms.get(&d.to) {
+                    let (lx, ly) = r.landing(d.tx, d.ty);
+                    return st.enter(id, &d.to, lx, ly);
+                }
+            }
+            let p = &mut st.clients.get_mut(&id).unwrap().player;
+            p.x = x;
+            p.y = y;
+            st.cast_from(id, &S2C::Move { id, x, y });
+        }
+        C2S::Chat { text } => {
+            let text = clean_text(&text, 200);
+            if let Some(cmd) = text.strip_prefix('/') {
+                command(st, id, st.is_owner(key), cmd);
+            } else if !text.is_empty() {
+                let from = st.clients[&id].player.name.clone();
+                st.cast_from(id, &S2C::Chat { from, text });
+            }
+        }
+        C2S::Whisper { to_key, data } => {
+            if data.len() > PM_HEX_MAX {
+                return;
+            }
+            let from_name = st.clients[&id].player.name.clone();
+            let to: Vec<u32> = st.clients.values().filter(|c| c.player.key == to_key).map(|c| c.player.id).collect();
+            for t in &to {
+                st.tell(*t, &S2C::Whisper { from_key: key.into(), from_name: from_name.clone(), data: data.clone() });
+            }
+            if to.is_empty() {
+                st.info(id, "They are not in this world now. /mail leaves them a letter.");
+            }
+        }
+        C2S::MailSend { to_key, data } => {
+            let from_name = st.clients[&id].player.name.clone();
+            match st.put_mail(key, &from_name, &to_key, data) {
+                Ok(()) => st.info(id, "Your letter is waiting for them in this world."),
+                Err(e) => st.info(id, e),
+            }
+        }
+        C2S::MailAck => st.ack_mail(key),
+        C2S::GetTiles => {
+            if let Some(t) = &st.world.tileset {
+                st.tell(id, &S2C::Tiles { data: t.clone() });
+            }
+        }
+        C2S::SetTile { x, y, tile } => {
+            if !st.can_build(key) {
+                return st.info(id, "You are not a builder in this world.");
+            }
+            let room = st.clients[&id].room.clone();
+            let occupied = st.clients.values().any(|c| c.room == room && c.player.x == x && c.player.y == y);
+            let r = st.room_mut(id);
+            if tile >= TILE_COUNT || r.tile(x, y).is_none() || r.tile(x, y) == Some(tile) || (!walkable(tile) && (occupied || r.special(x, y))) {
+                return;
+            }
+            let i = (y * r.w + x) as usize;
+            r.map[i] = tile;
+            st.save();
+            st.cast(&room, &S2C::Tile { x, y, tile });
+        }
+        C2S::SetPortal { addr, label, key: far_key } => {
+            if !st.is_owner(key) {
+                return st.info(id, "Only the world's owner can do that.");
+            }
+            let addr = clean_text(&addr, 100);
+            let far_key = far_key.filter(|k| unhex(k).is_some_and(|b| b.len() == 32));
+            if addr.is_empty() || st.room(id).doors.iter().any(|d| d.x == px && d.y == py) {
+                return st.info(id, "A portal can't go here.");
+            }
+            let r = st.room_mut(id);
+            r.portals.retain(|q| !(q.x == px && q.y == py));
+            r.portals.push(Portal { x: px, y: py, addr, label: clean_text(&label, 30), key: far_key });
+            let portals = r.portals.clone();
+            st.save();
+            st.cast_from(id, &S2C::Portals { portals });
+            st.info(id, "Portal placed. Step off and back on to travel.");
+        }
+        C2S::SetLook { look, sprite } => {
+            let (look, sprite) = (look.clamped(), sprite.filter(|s| sprite_ok(s)));
+            let p = &mut st.clients.get_mut(&id).unwrap().player;
+            p.look = look;
+            p.sprite = sprite.clone();
+            st.cast_from(id, &S2C::Look { id, look, sprite });
+        }
+        C2S::Take => match st.room(id).items.iter().find(|i| i.x == px && i.y == py).cloned() {
+            Some(WorldItem { note: Some(_), .. }) => st.info(id, "Notes stay where they are. Stand on one to read it."),
+            Some(WorldItem { file: Some(f), name, .. }) => {
+                if st.clients[&id].tx.waiting.load(Ordering::Relaxed) > 1 << 20 {
+                    return st.info(id, "Wait for the last file to arrive first.");
+                }
+                let Ok(data) = std::fs::read(st.file_path(&f.id)) else {
+                    return st.info(id, "That file is missing from this world's disk.");
+                };
+                st.tell(id, &S2C::GroundFile { name, size: data.len() as u64 });
+                let n = data.len().div_ceil(FILE_CHUNK);
+                for (i, c) in data.chunks(FILE_CHUNK).enumerate() {
+                    st.tell(id, &S2C::GroundChunk { data: hex(c), last: i + 1 == n });
+                }
+            }
+            Some(wi) => st.tell(id, &S2C::Grant { item: st.issue(wi.kind, &wi.name, key) }),
+            None => st.info(id, "There is nothing here to take."),
+        },
+        C2S::Give { to, item } => {
+            let here = st.clients[&id].room.clone();
+            let Some(them) = st.clients.get(&to).filter(|c| c.room == here && c.player.key != key).map(|c| c.player.clone()) else {
+                return st.info(id, "They are not in this room.");
+            };
+            if item.world != st.ident.public_hex() {
+                return st.info(id, &format!("Only {} can pass that on. Give it to them there.", clean_text(&item.world_name, 40)));
+            }
+            if !item_valid(&item) || item.owner != key || st.world.retired.contains(&item.id) {
+                return st.info(id, "That item is not yours to give.");
+            }
+            st.world.retired.insert(item.id.clone());
+            st.save();
+            let fresh = st.issue(item.kind, &item.name, &them.key);
+            st.tell(to, &S2C::Grant { item: fresh });
+            st.tell(id, &S2C::Gave { id: item.id });
+            // stop showing it in the giver's hand
+            st.clients.get_mut(&id).unwrap().player.held = None;
+            st.cast_from(id, &S2C::Held { id, held: None });
+            let me = st.clients[&id].player.name.clone();
+            st.info(to, &format!("{me} gave you {}.", item.name));
+            st.info(id, &format!("You gave {} to {}.", item.name, them.name));
+        }
+        C2S::Hold { item } => {
+            // an item from any world is fine, as long as that world's
+            // signature checks out and it was issued to this player's key
+            let held = match item {
+                Some(i) if item_valid(&i) && i.owner == key && !(i.world == st.ident.public_hex() && st.world.retired.contains(&i.id)) => {
+                    Some(Held { kind: i.kind, name: clean_text(&i.name, 40), from: clean_text(&i.world_name, 40) })
+                }
+                Some(_) => return st.info(id, "That item is not valid any more."),
+                None => None,
+            };
+            st.clients.get_mut(&id).unwrap().player.held = held.clone();
+            st.cast_from(id, &S2C::Held { id, held });
+        }
+        C2S::HoldFile { name } => {
+            let held = Some(Held { kind: KIND_FILE, name: clean_text(&name, 40), from: "their own computer".into() });
+            st.clients.get_mut(&id).unwrap().player.held = held.clone();
+            st.cast_from(id, &S2C::Held { id, held });
+        }
+        C2S::DropFile { name, size } => {
+            let no = |st: &State, why: &str| st.tell(id, &S2C::DropEnd { why: why.into() });
+            if !st.world.open_drops && !st.can_build(key) {
+                return no(st, "only builders may drop files in this world");
+            }
+            if st.uploads.contains_key(&id) {
+                return no(st, "one at a time, please");
+            }
+            let used: u64 = st.world.rooms.values().flat_map(|r| &r.items).filter_map(|i| i.file.as_ref()).map(|f| f.size).sum::<u64>() + st.uploads.values().map(|u| u.size).sum::<u64>();
+            if size == 0 || size > FILE_MAX || used + size > GROUND_MAX {
+                return no(st, "it is empty, too big, or this world has no space left");
+            }
+            if st.room(id).items.iter().any(|i| i.x == px && i.y == py) {
+                return no(st, "there is already something here; step to a clear spot");
+            }
+            let fid = nonce()[..32].to_string();
+            let path = st.file_path(&fid);
+            let made = path.parent().map(std::fs::create_dir_all).transpose().and_then(|_| std::fs::File::create(&path));
+            let Ok(file) = made else { return no(st, "this world could not store it") };
+            let room = st.clients[&id].room.clone();
+            st.uploads.insert(id, Upload { file, id: fid, room, x: px, y: py, name: clean_text(&name, 100), size, got: 0 });
+            st.tell(id, &S2C::DropReady);
+        }
+        C2S::DropChunk { data, last } => {
+            use std::io::Write;
+            let Some(u) = st.uploads.get_mut(&id) else { return };
+            let bytes = unhex(&data).unwrap_or_default();
+            u.got += bytes.len() as u64;
+            if bytes.is_empty() || u.got > u.size || u.file.write_all(&bytes).is_err() || (last && u.got != u.size) {
+                return st.stop_upload(id, "it did not arrive whole");
+            }
+            if last {
+                let u = st.uploads.remove(&id).unwrap();
+                let spot_free = st.world.rooms.get(&u.room).is_some_and(|r| !r.items.iter().any(|i| i.x == u.x && i.y == u.y));
+                if !spot_free {
+                    let _ = std::fs::remove_file(st.file_path(&u.id));
+                    return st.tell(id, &S2C::DropEnd { why: "the spot was taken meanwhile".into() });
+                }
+                st.info(id, &format!("{} is on the ground here. Anyone can take a copy.", u.name));
+                st.place(&u.room, WorldItem { x: u.x, y: u.y, kind: KIND_FILE, name: u.name, file: Some(GroundFile { id: u.id, size: u.size }), note: None, by: key.into() });
+            }
+        }
+        C2S::FileOffer { to, name, size, eph, sig } => {
+            let busy = st.xfers.values().filter(|x| x.from == id).count() >= 4;
+            let same_room = st.clients.get(&to).is_some_and(|c| c.room == st.clients[&id].room);
+            if size == 0 || size > FILE_MAX || to == id || !same_room || busy || name.len() > 400 || eph.len() != 64 || sig.len() != 128 {
+                return st.tell(id, &S2C::FileEnd { xfer: 0, why: "that can't be sent to them now".into() });
+            }
+            let xfer = st.next_xfer;
+            st.next_xfer += 1;
+            // allow for the 16-byte tag on every chunk
+            let budget = size + 16 * (size / FILE_CHUNK as u64 + 2);
+            st.xfers.insert(xfer, Xfer { from: id, to, budget, accepted: false });
+            // the sender must learn the number before any answer can come;
+            // the name must reach the receiver exactly as signed
+            st.tell(id, &S2C::FileSent { xfer });
+            st.tell(to, &S2C::FileOffer { xfer, from: id, name, size, eph, sig });
+        }
+        C2S::FileAnswer { xfer, accept, eph, sig } => {
+            let Some(x) = st.xfers.get_mut(&xfer).filter(|x| x.to == id) else { return };
+            if accept && x.accepted {
+                return;
+            }
+            let (from, was) = (x.from, x.accepted);
+            x.accepted = accept;
+            if !accept {
+                st.xfers.remove(&xfer);
+            }
+            if was {
+                st.tell(from, &S2C::FileEnd { xfer, why: "they cancelled it".into() });
+            } else {
+                st.tell(from, &S2C::FileAnswer { xfer, accept, eph, sig });
+            }
+        }
+        C2S::FileChunk { xfer, data, last } => {
+            let Some(x) = st.xfers.get_mut(&xfer).filter(|x| x.from == id && x.accepted) else { return };
+            let n = data.len() as u64 / 2;
+            let to = x.to;
+            if n > x.budget || data.len() > 2 * (FILE_CHUNK + 16) {
+                st.xfers.remove(&xfer);
+                let end = S2C::FileEnd { xfer, why: "it was larger than offered".into() };
+                st.tell(to, &end);
+                return st.tell(id, &end);
+            }
+            // every chunk costs something, so empty ones can't flood
+            x.budget -= n.max(16).min(x.budget);
+            if last {
+                st.xfers.remove(&xfer);
+            }
+            st.tell(to, &S2C::FileChunk { xfer, data, last });
+        }
+        C2S::Ping | C2S::Hello { .. } | C2S::Login { .. } | C2S::Describe => {}
+    }
+}
+
 fn command(st: &mut State, id: u32, is_owner: bool, cmd: &str) {
     let mut parts = cmd.splitn(2, ' ');
     let verb = parts.next().unwrap_or("");
     let rest = parts.next().unwrap_or("").trim();
-    let info = |st: &State, t: &str| st.tell(id, &S2C::Info { text: t.into() });
     let (px, py) = { let p = &st.clients[&id].player; (p.x, p.y) };
-    const OWNER_ONLY: [&str; 11] = ["portal", "unportal", "name", "builder", "builders", "kick", "ban", "unban", "bans", "item", "unitem"];
+    const OWNER_ONLY: [&str; 13] = ["drops", "unportal", "name", "builder", "builders", "kick", "ban", "unban", "bans", "item", "door", "undoor", "rooms"];
     if OWNER_ONLY.contains(&verb) && !is_owner {
-        return info(st, "Only the world's owner can do that.");
+        return st.info(id, "Only the world's owner can do that.");
     }
     match verb {
         "who" => {
-            let names: Vec<String> = st.clients.values().map(|c| c.player.name.clone()).collect();
-            info(st, &format!("Here now: {}", names.join(", ")));
+            let names: Vec<String> = st.clients.values().map(|c| if c.room == MAIN { c.player.name.clone() } else { format!("{} ({})", c.player.name, c.room) }).collect();
+            st.info(id, &format!("Here now: {}", names.join(", ")));
         }
         "help" => {
-            info(st, "Anyone: /who  /msg NAME TEXT  /send NAME FILE  /accept  /decline");
+            st.info(id, "Anyone: /who  /msg NAME TEXT  /mail NAME TEXT  /friend NAME  /send NAME FILE  /accept  /decline  /pickup");
+            st.info(id, "Builders: /note TEXT");
             if is_owner {
-                info(st, "Owner: /portal ADDR LABEL  /unportal  /name NAME  /item KIND NAME  /unitem");
-                info(st, "Owner: /builder NAME  /builders  /kick NAME  /ban NAME  /unban KEY  /bans");
+                st.info(id, "Owner: /door ROOM  /undoor  /rooms  /portal ADDR LABEL  /unportal  /name NAME  /item KIND NAME  /drops");
+                st.info(id, "Owner: /builder NAME  /builders  /kick NAME  /ban NAME  /unban KEY  /bans");
             }
         }
-        "msg" => {
-            let mut p = rest.splitn(2, ' ');
-            let (who, text) = (p.next().unwrap_or(""), p.next().unwrap_or("").trim());
-            if text.is_empty() {
-                return info(st, "Usage: /msg NAME TEXT");
+        "door" => {
+            let name = clean_text(rest, 24);
+            if name.is_empty() || name == "outside" {
+                return st.info(id, "Usage: /door ROOM NAME - stand where the doorway should go.");
             }
-            match st.find(who) {
-                Ok(to) => {
-                    let m = S2C::Whisper { from: st.clients[&id].player.name.clone(), to: st.clients[&to].player.name.clone(), text: text.into() };
-                    st.tell(to, &m);
-                    if to != id {
-                        st.tell(id, &m);
-                    }
-                }
-                Err(e) => info(st, &e),
+            if st.world.rooms.contains_key(&name) {
+                return st.info(id, "There is already a room with that name.");
             }
-        }
-        "portal" => {
-            let mut p = rest.splitn(2, ' ');
-            let addr = p.next().unwrap_or("");
-            if addr.is_empty() || addr.len() > 100 {
-                return info(st, "Usage: /portal ADDR[:PORT] LABEL - stand where the portal should go.");
+            if st.world.rooms.len() >= MAX_ROOMS {
+                return st.info(id, "This world has as many rooms as it can hold.");
             }
-            let label = clean_text(p.next().unwrap_or(addr), 30);
-            st.world.portals.retain(|q| !(q.x == px && q.y == py));
-            st.world.portals.push(Portal { x: px, y: py, addr: addr.into(), label });
+            if st.room(id).special(px, py) {
+                return st.info(id, "There is already a door or portal here.");
+            }
+            let here = st.clients[&id].room.clone();
+            add_interior(&mut st.world, &here, px, py, &name);
             st.save();
-            st.broadcast(&S2C::Portals { portals: st.world.portals.clone() });
-            info(st, "Portal placed. Step off and back on to travel.");
+            st.cast(&here, &S2C::Doors { doors: st.world.rooms[&here].door_list() });
+            st.info(id, &format!("Built {name}. Step off and back on to go in; B builds inside it too."));
+        }
+        "undoor" => {
+            // you can't stand on a door (it moves you), so use the nearest one
+            let here = st.clients[&id].room.clone();
+            let Some(d) = st.room(id).doors.iter().filter(|d| (d.x - px).abs() + (d.y - py).abs() <= 1).cloned().next() else {
+                return st.info(id, "Stand next to the door you want to remove.");
+            };
+            if d.to == MAIN || st.clients.values().any(|c| c.room == d.to) {
+                return st.info(id, "Remove a room from outside it, when nobody is in it.");
+            }
+            if st.world.rooms.get(&d.to).is_some_and(|r| r.doors.len() > 1) {
+                return st.info(id, "That room has other doors in it. Remove those rooms first.");
+            }
+            if d.to == here || st.world.rooms.get(&here).is_some_and(|r| here != MAIN && r.doors.first().is_some_and(|f| f.x == d.x && f.y == d.y)) {
+                return st.info(id, "That is the way out.");
+            }
+            let spots: Vec<(i32, i32)> = st.world.rooms.get(&d.to).map(|r| r.items.iter().map(|i| (i.x, i.y)).collect()).unwrap_or_default();
+            for (x, y) in spots {
+                st.clear_spot(&d.to, x, y);
+            }
+            st.world.rooms.remove(&d.to);
+            st.room_mut(id).doors.retain(|q| q.to != d.to);
+            st.save();
+            st.cast(&here, &S2C::Doors { doors: st.world.rooms[&here].door_list() });
+            st.info(id, &format!("Removed {}.", d.to));
+        }
+        "rooms" => {
+            let l: Vec<String> = st.world.rooms.keys().cloned().collect();
+            st.info(id, &format!("Rooms: {}", l.join(", ")));
         }
         "unportal" => {
-            st.world.portals.retain(|q| !(q.x == px && q.y == py));
+            let r = st.room_mut(id);
+            r.portals.retain(|q| !(q.x == px && q.y == py));
+            let portals = r.portals.clone();
             st.save();
-            st.broadcast(&S2C::Portals { portals: st.world.portals.clone() });
+            st.cast_from(id, &S2C::Portals { portals });
         }
         "name" => {
             if !rest.is_empty() {
                 st.world.name = clean_text(rest, 40);
                 st.save();
-                info(st, "World renamed. Visitors see it when they next arrive.");
+                st.info(id, "World renamed. Visitors see it when they next arrive.");
             }
         }
         "item" => {
@@ -496,17 +1092,42 @@ fn command(st: &mut State, id: u32, is_owner: bool, cmd: &str) {
             let kind = ITEM_NAMES.iter().position(|k| *k == want);
             let name = clean_text(p.next().unwrap_or("").trim(), 30);
             let (Some(kind), false) = (kind, name.is_empty()) else {
-                return info(st, &format!("Usage: /item KIND NAME - kinds: {}", ITEM_NAMES.join(" ")));
+                return st.info(id, &format!("Usage: /item KIND NAME - kinds: {}", ITEM_NAMES.join(" ")));
             };
-            st.world.items.retain(|i| !(i.x == px && i.y == py));
-            st.world.items.push(WorldItem { x: px, y: py, kind: kind as u8, name });
-            st.save();
-            st.broadcast(&S2C::Items { items: st.world.items.clone() });
+            let (room, by) = { let c = &st.clients[&id]; (c.room.clone(), c.player.key.clone()) };
+            st.place(&room, WorldItem { x: px, y: py, kind: kind as u8, name, file: None, note: None, by });
         }
-        "unitem" => {
-            st.world.items.retain(|i| !(i.x == px && i.y == py));
+        "note" => {
+            let (room, by) = { let c = &st.clients[&id]; (c.room.clone(), c.player.key.clone()) };
+            if !st.can_build(&by) {
+                return st.info(id, "Only builders can leave notes here.");
+            }
+            if rest.is_empty() {
+                return st.info(id, "Usage: /note TEXT - stand where the note should go.");
+            }
+            if st.room(id).items.iter().any(|i| i.x == px && i.y == py && i.by != by) && !is_owner {
+                return st.info(id, "Someone else's thing is here.");
+            }
+            let name = format!("Note from {}", st.clients[&id].player.name);
+            st.place(&room, WorldItem { x: px, y: py, kind: KIND_NOTE, name, file: None, note: Some(rest.into()), by });
+        }
+        "pickup" => {
+            // clear away something you put down (the owner can clear anything)
+            let (room, by) = { let c = &st.clients[&id]; (c.room.clone(), c.player.key.clone()) };
+            match st.room(id).items.iter().find(|i| i.x == px && i.y == py) {
+                Some(i) if is_owner || i.by == by => {
+                    st.clear_spot(&room, px, py);
+                    st.show_items(&room);
+                    st.info(id, "Cleared away.");
+                }
+                Some(_) => st.info(id, "You didn't put that there."),
+                None => st.info(id, "There is nothing here."),
+            }
+        }
+        "drops" => {
+            st.world.open_drops = !st.world.open_drops;
             st.save();
-            st.broadcast(&S2C::Items { items: st.world.items.clone() });
+            st.info(id, if st.world.open_drops { "Anyone can drop files here now." } else { "Only builders can drop files here now." });
         }
         "builder" => match st.find(rest) {
             Ok(who) => {
@@ -520,16 +1141,16 @@ fn command(st: &mut State, id: u32, is_owner: bool, cmd: &str) {
                 };
                 st.save();
                 st.tell(who, &S2C::Role { can_build: st.can_build(&k) });
-                info(st, &format!("{n} {} build here.", if now { "can now" } else { "can no longer" }));
+                st.info(id, &format!("{n} {} build here.", if now { "can now" } else { "can no longer" }));
             }
-            Err(e) => info(st, &e),
+            Err(e) => st.info(id, &e),
         },
         "builders" => {
             let l: Vec<String> = st.world.builders.iter().map(|k| tag(k)).collect();
-            info(st, &format!("Builder keys: {}", if l.is_empty() { "none".into() } else { l.join(" ") }));
+            st.info(id, &format!("Builder keys: {}", if l.is_empty() { "none".into() } else { l.join(" ") }));
         }
         "kick" | "ban" => match st.find(rest) {
-            Ok(who) if who == id => info(st, "That's you."),
+            Ok(who) if who == id => st.info(id, "That's you."),
             Ok(who) => {
                 let (k, n) = { let p = &st.clients[&who].player; (p.key.clone(), p.name.clone()) };
                 if verb == "ban" && !st.world.bans.contains(&k) {
@@ -538,12 +1159,12 @@ fn command(st: &mut State, id: u32, is_owner: bool, cmd: &str) {
                     st.save();
                 }
                 // a ban is on the key, so close every session that key has open
-                for c in st.clients.values().filter(|c| c.player.key == k || c.player.id == who) {
+                for c in st.clients.values().filter(|c| c.player.key == k) {
                     let _ = c.sock.shutdown(std::net::Shutdown::Both);
                 }
-                info(st, &format!("{n} was {}.", if verb == "ban" { "banned" } else { "kicked" }));
+                st.info(id, &format!("{n} was {}.", if verb == "ban" { "banned" } else { "kicked" }));
             }
-            Err(e) => info(st, &e),
+            Err(e) => st.info(id, &e),
         },
         "unban" => {
             let before = st.world.bans.len();
@@ -551,12 +1172,12 @@ fn command(st: &mut State, id: u32, is_owner: bool, cmd: &str) {
                 st.world.bans.retain(|b| !b.starts_with(rest));
             }
             st.save();
-            info(st, &format!("Removed {} ban(s).", before - st.world.bans.len()));
+            st.info(id, &format!("Removed {} ban(s).", before - st.world.bans.len()));
         }
         "bans" => {
             let l: Vec<String> = st.world.bans.iter().map(|k| tag(k)).collect();
-            info(st, &format!("Banned keys: {}", if l.is_empty() { "none".into() } else { l.join(" ") }));
+            st.info(id, &format!("Banned keys: {}", if l.is_empty() { "none".into() } else { l.join(" ") }));
         }
-        _ => info(st, "Unknown command. Try /help"),
+        _ => st.info(id, "Unknown command. Try /help"),
     }
 }

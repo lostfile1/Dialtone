@@ -7,8 +7,9 @@ use x11rb::connection::Connection;
 use x11rb::protocol::xproto::*;
 use x11rb::protocol::Event;
 
-const MENU: [(&str, &str); 7] = [
+const MENU: [(&str, &str); 8] = [
     ("World Browser", "dtworld"),
+    ("Mail", "dtmail"),
     ("Files", "dtfiles"),
     ("Terminal", "xterm -bg '#fbf8ee' -fg black || x-terminal-emulator"),
     ("", ""),

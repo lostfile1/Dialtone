@@ -6,30 +6,34 @@ to live in it from.
 ![screenshot](screenshot.png)
 
 - **No centre.** Anyone runs a world with `dialtoned`. There is no login
-  server, no account system and no world directory. You keep your own list
-  of worlds; worlds link to each other with portals.
+  server, no accounts and no directory. Worlds link to each other with
+  portals, and Explore finds new ones by following them.
 - **Keys are identity.** You are an ed25519 key, created on first run. Every
-  name is shown as `nick#keytag`, so a nickname can't be impersonated. Worlds
-  have keys too, and your client remembers each one (trust on first use) and
-  refuses to connect if a world's key changes.
+  name is shown as `nick#keytag`, and the tag is worked out from the key by
+  your own client, so neither a player nor a host can borrow a name.
 - **The client is a desktop.** A real X11 session you pick at the login
-  screen: its own window manager, panel and world browser.
+  screen: window manager, panel, world browser, chat, mail, files, settings.
+- **A tool and a toy.** Your inventory is your real hard drive. Hold up a
+  file, hand it to someone, drop it on the ground for a team, pin notes to a
+  room - in a place you also decorate, wander and collect things in.
+
+![inventory](screenshot-inventory.png)
 
 ## Parts
 
 | Program      | What it is |
 |--------------|------------|
-| `dialtoned`  | World server: tile map, players, chat, building, items, portals, file relay |
-| `dtwm`       | Window manager: bevelled frames, move, resize, minimise, maximise, close, shortcuts |
+| `dialtoned`  | World server |
+| `dtworld`    | World browser, with a separate chat window |
+| `dtmail`     | Mail: sealed letters, collected from every world you visit |
+| `dtwm`       | Window manager |
 | `dtpanel`    | Panel: Dial menu, window buttons, clock |
-| `dtworld`    | World browser: your key, your worlds, wardrobe, your things, and the world itself |
 | `dtfiles`    | File manager |
-| `dtsettings` | Desktop colours, clock, nickname |
-| `proto`      | Protocol, keys and encryption (library) |
-| `dtui`       | Shared drawing code and themes (library) |
+| `dtsettings` | Colours, clock, nickname, key backup |
+| `proto`, `dtnet`, `dtui` | Libraries: protocol and crypto, client networking and records, drawing |
 
-Everything is Rust. The desktop draws with plain X11 requests (`x11rb`),
-so there is no toolkit to install.
+Everything is Rust. The desktop draws with plain X11 requests (`x11rb`), so
+there is no toolkit to install.
 
 ## Build and run
 
@@ -39,85 +43,131 @@ so there is no toolkit to install.
 
 Host a world:
 
-    dialtoned --name "My Place" --listen 0.0.0.0:4040 --data world.json
+    dialtoned --name "My Place" --owner YOUR_PUBLIC_KEY
 
-The first key to log in becomes the owner (or pass `--owner PUBKEY`;
-`dtworld --whoami` prints yours). The world's own key is saved next to the
-data file as `world.key`.
+`dtworld --whoami` prints your key. Without `--owner`, the first key to log
+in becomes the owner, so on a public address always pass it.
+
+| Option | Does |
+|--------|------|
+| `--listen ADDR:PORT` | default `0.0.0.0:4040` |
+| `--data FILE` | the world, default `world.json`; its key goes beside it as `.key`, dropped files in `.files/` |
+| `--max N` | most players at once, default 64 (the owner always gets in) |
+| `--tiles SHEET.png` | the world's own tiles: 128x16, eight 16x16 tiles in the order grass, water, wall, floor, path, tree, sand, flowers. `--tiles none` goes back. See `examples/night-tiles.png` |
+
+It prints an invite, `HOST:PORT/KEY`. Someone who types the whole thing is
+certain to reach your world and nobody else's.
 
 ## In a world
 
 | Key | Does |
 |-----|------|
-| Arrows | walk |
-| Enter | chat (`/` starts a command) |
-| Tab | wardrobe: skin, hair, colours, hat |
-| Space | take the item you are standing on |
-| I | your things; Enter holds one up or puts it away |
-| B | build mode, if you may build: click to paint, `1`-`8` pick a tile |
+| Arrows, or click | walk |
+| Click a person | message, letter, give, befriend |
+| Enter or `/` | go to the chat window (Esc comes back) |
+| I | inventory |
+| Space | take what you are standing on |
+| F, M, E | friends, mail, explore |
+| Tab | wardrobe, including your own 16x16 `~/Dialtone/avatar.png` |
+| B | build, if you may: click to paint, `1`-`8` pick a tile |
 | Esc | back to your list of worlds |
 
-Commands for anyone: `/who`, `/msg NAME TEXT` (private message),
-`/send NAME FILE`, `/accept`, `/decline`.
+On the start screen the same things are on F2-F6.
 
-Commands for the owner: `/portal HOST[:PORT] LABEL`, `/unportal`,
-`/name NEW NAME`, `/item KIND NAME`, `/unitem`, `/builder NAME` (toggle),
-`/builders`, `/kick NAME`, `/ban NAME`, `/unban KEY`, `/bans`.
-`NAME` is the start of someone's name; item kinds are
-key, flower, gem, star, cup, book, disk, coin.
+Anyone: `/who`, `/msg NAME TEXT`, `/r TEXT` (answer the last message),
+`/mail NAME TEXT`, `/friend NAME`, `/send NAME FILE`, `/accept`, `/decline`,
+`/pickup` (clear away something you put down).
 
-### Items
+Builders: `/note TEXT`.
 
-An item is a certificate. When you take one, the world signs
-(kind, name, itself, your key). Your client keeps it in `items.json`, and
-any other world can check that signature on its own, so your things travel
-with you, show where they came from, and can't be forged or copied onto
-someone else's key. No world has to trust any other.
+Owner: `/door ROOM`, `/undoor`, `/rooms`, `/portal ADDRESS LABEL`,
+`/unportal`, `/name NAME`, `/item KIND NAME`, `/drops` (let everyone drop
+files, not just builders), `/builder NAME`, `/builders`, `/kick NAME`,
+`/ban NAME`, `/unban KEY`, `/bans`. Item kinds: key, flower, gem, star, cup,
+book, disk, coin.
 
-### Sending files
+### Rooms
 
-`/send NAME FILE` offers a file (up to 16 MB) to someone in the same world.
-Nothing moves until they type `/accept`. The two players agree on a key of
-their own, signed with their identity keys, so the world relays the file
-but cannot read it. Received files go to `~/Downloads`, never overwrite
-anything, and are never opened automatically.
+`/door Workshop` puts a door where you stand and a new room behind it. Rooms
+can have doors to more rooms. Chat, notes and files stay in their room.
+
+### Inventory
+
+The inventory opens on your home folder and can go anywhere on the disk.
+World items come first; they are ordinary files in `~/Dialtone/Items`.
+
+- **Enter** holds something up. For a file, others see its name only.
+- **G** gives it to someone in the room. Files are sealed between the two of
+  you and wait for their `/accept`.
+- **D** drops a copy of a file on the ground for anyone to take.
+- **O** opens it with your usual program.
+
+Nothing on your disk leaves it until you press G or D. What you receive
+goes to `~/Downloads`, never overwrites anything and is never opened for you.
+
+An item is a certificate signed by the world that gave it, naming your key.
+Any world can check it. Giving one away happens in the world that issued it:
+that world cancels yours and signs a new one to the other person.
+
+### Friends
+
+Friends are saved by key, on your computer only, and marked with a star.
+Nobody can see where you are unless you turn that on (S in the friends
+list); then the world you are in may tell the friends on your list, and
+nobody else.
+
+### Mail
+
+Leave a letter at any world you both visit. It is sealed so the world can't
+read it, and is collected the next time they check that world.
 
 ## The desktop
-
-Dial menu: World Browser, Files, Terminal, Settings, Log Out. Click a
-window's button in the panel to bring it back, or to tuck it away if it is
-already in front.
 
 | Shortcut | Does |
 |----------|------|
 | Alt+Tab | next window |
-| Alt+F4 | close |
-| Alt+F9 / Alt+F10 | minimise / maximise |
-| Ctrl+Alt+T / W / F | terminal / world browser / files |
+| Alt+F4 / F9 / F10 | close / minimise / maximise |
+| Ctrl+Alt+T / W / F / M | terminal / world browser / files / mail |
 
-Your files live in `~/.config/dialtone/`: `identity.key` (keep it safe; it
-is you), `worlds` (bookmarks), `known_worlds` (pinned world keys), `nick`,
-`look`, `items.json`, `desktop` (theme and clock).
+## Backup
+
+Settings > Back up locks your key, items, friends, worlds and letters with a
+passphrase into `~/Dialtone/backup.txt`. Copy it somewhere else. Restore
+reads it from the same place and keeps the key it replaces. In a terminal:
+`dtworld --backup FILE`, `dtworld --restore FILE`.
+
+Everything else about you is in `~/.config/dialtone/`.
 
 ## Protocol
 
 TCP, one message per line; see `crates/proto/src/lib.rs`.
 
-1. Client sends `Hello {nonce, eph}` (a one-session X25519 key).
-2. World replies `Hello {world_key, nonce, eph, sig}`, signing the client's
-   nonce and both session keys.
-3. Both derive ChaCha20-Poly1305 keys; every later line is encrypted and
-   authenticated, with a counter so nothing can be replayed or reordered.
-4. Client sends `Login {key, nick, sig, look}`, signing the world's nonce,
-   the world's key and both session keys.
-5. World sends `Welcome` with the map, players, portals and items.
+1. Both sides send `Hello` with a nonce and a one-session X25519 key; the
+   world signs its own.
+2. All later lines are ChaCha20-Poly1305 with a counter, so nothing can be
+   read, changed, replayed or reordered on the way.
+3. The client sends `Login`, signed over the world's key and both session
+   keys. A `quiet` login only collects and leaves mail. `Describe` instead of
+   `Login` asks a world's name, headcount and portals without saying who asks.
+
+Private messages and letters are sealed with a key only the two people can
+derive, and carry the sender and time inside the seal.
 
 ## Limits to know about
 
-- Private messages are hidden from the network and other players, but the
-  world's host relays them and could read them. Files are the exception:
-  those are sealed between the two players.
-- A world's key is trusted the first time you visit. Compare keys out of
-  band if it matters.
-- One file transfer in each direction at a time, and both people must be
-  in the same world.
+- A host can read room chat, notes and files dropped on the ground, and can
+  see who writes to whom and when. It can't read private messages, letters
+  or files handed over directly. If you turn on friend sharing, the host
+  sees your list of friends' keys.
+- A plain address is trusted the first time you visit. Invites and portals
+  carry the key, so they are not.
+- The name tag is 8 digits of the key. Someone patient could make a key with
+  the same tag, so trust the friend star, which checks all of it.
+- An item given away is cancelled only in the world that issued it. A cheat
+  who kept the old file could still show it off elsewhere.
+- Private messages use long-term keys: someone who steals your key and has
+  recorded the traffic could read old ones.
+- Files are up to 16 MB; four on their way out at once. A world keeps up to
+  512 MB of dropped files.
+- Both people must be in the same room to hand things over.
+- X11 only.

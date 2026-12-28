@@ -1,5 +1,5 @@
 PREFIX ?= /usr/local
-BINS = dialtoned dtwm dtpanel dtworld dtfiles dtsettings
+BINS = dialtoned dtwm dtpanel dtworld dtfiles dtsettings dtmail
 
 all:
 	cargo build --release
@@ -12,6 +12,6 @@ install: all
 
 # Try the whole desktop in a window without logging out (needs Xephyr)
 try: all
-	Xephyr :9 -screen 1024x768 & sleep 1; \
+	Xephyr :9 -screen 1024x768 & X=$$!; sleep 1; \
 	cp session/dialtone-session target/release/; \
-	DISPLAY=:9 target/release/dialtone-session; kill %1
+	DISPLAY=:9 target/release/dialtone-session; kill $$X

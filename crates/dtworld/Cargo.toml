@@ -9,3 +9,4 @@ dtui = { path = "../dtui" }
 proto = { path = "../proto" }
 x11rb.workspace = true
 serde_json.workspace = true
+dtnet = { path = "../dtnet" }

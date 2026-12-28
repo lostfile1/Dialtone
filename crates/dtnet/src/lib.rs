@@ -1,0 +1,474 @@
+//! What every Dialtone client program shares: connecting to worlds, and the
+//! user's own records (known worlds, bookmarks, friends, letters, items).
+//! All of it is plain files on the user's disk.
+
+use proto::*;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::io::BufReader;
+use std::net::{IpAddr, TcpStream, ToSocketAddrs};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::Sender;
+use std::time::Duration;
+
+pub fn home() -> PathBuf {
+    PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".into()))
+}
+
+/// Replace a file in one step, so a crash can't leave half of it.
+/// Only the user can read it: these are keys, letters and friends.
+pub fn write_file(path: &Path, text: &str) -> std::io::Result<()> {
+    if let Some(d) = path.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    let tmp = path.with_extension(format!("tmp{}", std::process::id()));
+    {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
+        f.write_all(text.as_bytes())?;
+    }
+    std::fs::rename(&tmp, path)
+}
+
+pub fn identity() -> std::io::Result<Identity> {
+    Identity::load_or_create(&config_dir().join("identity.key"))
+}
+
+pub fn nick() -> String {
+    std::fs::read_to_string(config_dir().join("nick")).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).unwrap_or_else(|| std::env::var("USER").unwrap_or_else(|_| "guest".into()))
+}
+
+/// A name as we show it. The tag always comes from the key itself, so not
+/// even a world's host can make one person look like another.
+pub fn true_name(name: &str, key: &str) -> String {
+    let nick = clean_text(name.split('#').next().unwrap_or(""), 16);
+    format!("{}#{}", if nick.is_empty() { "guest" } else { &nick }, tag(key))
+}
+
+// ---- addresses ----
+
+/// Split `host[:port][/key]`. The key may be shortened to 16 digits or more.
+pub fn parse_addr(s: &str) -> (String, Option<String>) {
+    let (a, k) = match s.trim().split_once('/') {
+        Some((a, k)) => (a, Some(k.trim().to_lowercase())),
+        None => (s.trim(), None),
+    };
+    let has_port = a.rsplit_once(':').is_some_and(|(h, p)| p.parse::<u16>().is_ok() && (!h.contains(':') || h.ends_with(']')));
+    let a = if has_port {
+        a.to_string()
+    } else if a.contains(':') && !a.starts_with('[') {
+        format!("[{a}]:{DEFAULT_PORT}")
+    } else {
+        format!("{a}:{DEFAULT_PORT}")
+    };
+    (a, k.filter(|k| !k.is_empty()))
+}
+
+pub fn known_key(addr: &str) -> Option<String> {
+    let text = std::fs::read_to_string(config_dir().join("known_worlds")).unwrap_or_default();
+    text.lines().filter_map(|l| l.split_once(' ')).find(|(a, _)| *a == addr).map(|(_, k)| k.trim().to_string())
+}
+
+fn remember_key(addr: &str, key: &str) {
+    if known_key(addr).is_none() {
+        let p = config_dir().join("known_worlds");
+        let text = std::fs::read_to_string(&p).unwrap_or_default();
+        let _ = write_file(&p, &format!("{text}{addr} {key}\n"));
+    }
+}
+
+/// (address, name)
+pub fn bookmarks() -> Vec<(String, String)> {
+    match std::fs::read_to_string(config_dir().join("worlds")) {
+        Ok(s) => s.lines().filter_map(|l| l.split_once('\t').map(|(a, n)| (a.to_string(), n.to_string()))).collect(),
+        Err(_) => vec![(format!("localhost:{DEFAULT_PORT}"), "World on this computer".to_string())],
+    }
+}
+
+pub fn save_bookmarks(b: &[(String, String)]) {
+    let text: String = b.iter().map(|(a, n)| format!("{a}\t{n}\n")).collect();
+    let _ = write_file(&config_dir().join("worlds"), &text);
+}
+
+// ---- friends ----
+#[derive(Clone, PartialEq, Debug)]
+pub struct Friend {
+    pub key: String,
+    pub name: String,
+}
+
+pub fn friends() -> Vec<Friend> {
+    let s = std::fs::read_to_string(config_dir().join("friends")).unwrap_or_default();
+    s.lines().filter_map(|l| l.split_once('\t')).map(|(k, n)| Friend { key: k.into(), name: true_name(n, k) }).collect()
+}
+
+pub fn save_friends(f: &[Friend]) {
+    let text: String = f.iter().map(|f| format!("{}\t{}\n", f.key, f.name)).collect();
+    let _ = write_file(&config_dir().join("friends"), &text);
+}
+
+// ---- items: one real file each ----
+pub fn items_dir() -> PathBuf {
+    home().join("Dialtone").join("Items")
+}
+
+pub fn safe_name(name: &str) -> String {
+    let base = name.rsplit(['/', '\\']).next().unwrap_or("");
+    let s: String = base.chars().map(|c| if c.is_alphanumeric() || "._- ()".contains(c) { c } else { '_' }).take(80).collect();
+    let s = s.trim_start_matches('.').trim().to_string();
+    if s.is_empty() { "file".into() } else { s }
+}
+
+/// A path in `dir` that does not exist yet.
+pub fn fresh_path(dir: &Path, name: &str) -> PathBuf {
+    let _ = std::fs::create_dir_all(dir);
+    let safe = safe_name(name);
+    let mut p = dir.join(&safe);
+    let mut n = 1;
+    while p.symlink_metadata().is_ok() {
+        n += 1;
+        p = dir.join(format!("{n}-{safe}"));
+    }
+    p
+}
+
+pub fn read_item(path: &Path) -> Option<Item> {
+    if std::fs::metadata(path).ok()?.len() > 8192 {
+        return None;
+    }
+    serde_json::from_str::<Item>(&std::fs::read_to_string(path).ok()?).ok().filter(item_valid)
+}
+
+/// The items in the Items folder that are really `me`'s.
+pub fn items(me: &str) -> Vec<(PathBuf, Item)> {
+    let Ok(rd) = std::fs::read_dir(items_dir()) else { return vec![] };
+    let mut v: Vec<(PathBuf, Item)> = rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "item")).filter_map(|p| read_item(&p).map(|i| (p, i))).filter(|(_, i)| i.owner == me).collect();
+    v.sort_by(|a, b| a.1.name.cmp(&b.1.name).then(a.1.id.cmp(&b.1.id)));
+    v
+}
+
+pub fn save_item(i: &Item) -> std::io::Result<()> {
+    let p = fresh_path(&items_dir(), &format!("{}.item", i.name));
+    write_file(&p, &serde_json::to_string_pretty(i).map_err(std::io::Error::other)?)
+}
+
+// ---- letters ----
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Letter {
+    /// the other person, whichever way it went
+    pub key: String,
+    pub name: String,
+    pub text: String,
+    pub time: u64,
+    pub world: String,
+    pub sent: bool,
+    pub read: bool,
+}
+
+pub fn letters() -> Vec<Letter> {
+    std::fs::read_to_string(config_dir().join("mail.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+}
+
+pub fn save_letters(l: &[Letter]) -> std::io::Result<()> {
+    write_file(&config_dir().join("mail.json"), &serde_json::to_string(l).map_err(std::io::Error::other)?)
+}
+
+/// Open sealed mail and file it. Returns who each new letter is from, or an
+/// error if it couldn't be saved (then the world must keep its copy).
+pub fn keep_mail(me: &Identity, world: &str, mails: &[Mail]) -> std::io::Result<Vec<String>> {
+    let mut all = letters();
+    let mut new = vec![];
+    for m in mails {
+        let Some((time, text)) = pm_open(me, &m.from_key, &m.data) else { continue };
+        let l = Letter { key: m.from_key.clone(), name: true_name(&m.from_name, &m.from_key), text, time, world: world.into(), sent: false, read: false };
+        if !all.iter().any(|o| !o.sent && o.key == l.key && o.time == l.time && o.text == l.text) {
+            new.push(l.name.clone());
+            all.push(l);
+        }
+    }
+    if !new.is_empty() {
+        save_letters(&all)?;
+    }
+    Ok(new)
+}
+
+// ---- connecting ----
+pub struct Wire {
+    pub stream: TcpStream,
+    pub rd: BufReader<TcpStream>,
+    pub sealer: Sealer,
+    pub opener: Opener,
+    pub world_key: String,
+    their_nonce: String,
+    my_eph: String,
+    world_eph: String,
+}
+
+impl Wire {
+    pub fn send(&mut self, m: &C2S) -> Result<(), String> {
+        self.sealer.send(&mut self.stream, m).map_err(|e| e.to_string())
+    }
+    pub fn recv(&mut self) -> Result<S2C, String> {
+        self.opener.recv(&mut self.rd).map_err(|e| e.to_string())
+    }
+}
+
+/// Shake hands with a world and check its key: against `expect` if we were
+/// told what it should be, and against what we saw on earlier visits.
+pub fn dial(addr: &str, expect: Option<&str>, wait: Duration) -> Result<Wire, String> {
+    let e = |x: std::io::Error| x.to_string();
+    let sock = addr.to_socket_addrs().map_err(e)?.next().ok_or("address not found")?;
+    let mut stream = TcpStream::connect_timeout(&sock, wait).map_err(e)?;
+    stream.set_nodelay(true).ok();
+    stream.set_read_timeout(Some(wait + Duration::from_secs(3))).map_err(e)?;
+    stream.set_write_timeout(Some(Duration::from_secs(15))).map_err(e)?;
+    let mut rd = BufReader::new(stream.try_clone().map_err(e)?);
+    let my_nonce = nonce();
+    let eph = EphKey::new();
+    let my_eph = eph.public_hex();
+    write_msg(&mut stream, &C2S::Hello { nonce: my_nonce.clone(), eph: my_eph.clone() }).map_err(e)?;
+    let S2C::Hello { world_key, nonce: their_nonce, eph: world_eph, sig } = read_msg(&mut rd).map_err(e)? else { return Err("unexpected reply".into()) };
+    if !verify(&world_key, &world_msg(&my_nonce, &my_eph, &world_eph), &sig) {
+        return Err("the world could not prove it holds its key".into());
+    }
+    if let Some(k) = expect {
+        if k.len() < 16 || !world_key.starts_with(k) {
+            return Err("that is NOT the world you were sent to (its key is different). Refusing.".into());
+        }
+    }
+    if known_key(addr).is_some_and(|k| k != world_key) {
+        return Err(format!("{addr} now shows a DIFFERENT world key. Refusing. (Edit known_worlds if this is expected.)"));
+    }
+    let (sealer, opener) = eph.session(&my_eph, &world_eph, true).ok_or("could not agree on session keys")?;
+    Ok(Wire { stream, rd, sealer, opener, world_key, their_nonce, my_eph, world_eph })
+}
+
+#[derive(Clone, Default)]
+pub struct Me {
+    pub nick: String,
+    pub look: Look,
+    pub sprite: Option<String>,
+    pub visible_to: Vec<String>,
+}
+
+/// Log in on a fresh wire, and from now on remember this world's key.
+pub fn login(w: &mut Wire, addr: &str, id: &Identity, me: &Me, quiet: bool) -> Result<S2C, String> {
+    remember_key(addr, &w.world_key);
+    let sig = id.sign(&login_msg(&w.their_nonce, &w.world_key, &w.my_eph, &w.world_eph));
+    w.send(&C2S::Login { key: id.public_hex(), nick: me.nick.clone(), sig, look: me.look, sprite: me.sprite.clone(), visible_to: me.visible_to.clone(), quiet })?;
+    match w.recv()? {
+        S2C::Error { text } => Err(text),
+        m => Ok(m),
+    }
+}
+
+/// What a look through a world's letterbox found.
+pub struct Peek {
+    pub name: String,
+    pub here: u32,
+    pub friends: Vec<String>,
+    pub new_mail: Vec<String>,
+}
+
+/// Collect our mail from a world, optionally leaving a letter, without
+/// going in.
+pub fn lobby(addr: &str, id: &Identity, letter: Option<(&str, &str)>) -> Result<Peek, String> {
+    let mut w = dial(addr, None, Duration::from_secs(4))?;
+    let me = Me { nick: nick(), ..Me::default() };
+    let S2C::Lobby { name, here, friends, mails } = login(&mut w, addr, id, &me, true)? else { return Err("unexpected reply".into()) };
+    let name = clean_text(&name, 40);
+    let new_mail = keep_mail(id, &name, &mails).map_err(|e| format!("could not save mail: {e}"))?;
+    if !mails.is_empty() {
+        w.send(&C2S::MailAck)?;
+    }
+    if let Some((to, text)) = letter {
+        let data = pm_seal(id, to, text).ok_or("that person's key is not usable")?;
+        w.send(&C2S::MailSend { to_key: to.into(), data })?;
+        if let S2C::Error { text } = w.recv()? {
+            return Err(text);
+        }
+    }
+    Ok(Peek { name, here, friends, new_mail })
+}
+
+pub struct About {
+    pub key: String,
+    pub name: String,
+    pub here: u32,
+    pub links: Vec<Link>,
+}
+
+/// Ask a world what it is. Says nothing about who is asking.
+pub fn describe(addr: &str, expect: Option<&str>) -> Result<About, String> {
+    let mut w = dial(addr, expect, Duration::from_secs(3))?;
+    w.send(&C2S::Describe)?;
+    match w.recv()? {
+        S2C::About { name, here, links } => Ok(About { key: w.world_key, name: clean_text(&name, 40), here, links }),
+        _ => Err("unexpected reply".into()),
+    }
+}
+
+// ---- discovery ----
+#[derive(Clone, Debug)]
+pub struct Found {
+    pub addr: String,
+    pub key: String,
+    pub name: String,
+    pub here: u32,
+    /// "bookmark", or the world whose portal led here
+    pub via: String,
+}
+
+fn local(addr: &str) -> bool {
+    let Some(ip) = addr.to_socket_addrs().ok().and_then(|mut a| a.next()).map(|a| a.ip()) else { return false };
+    match ip {
+        IpAddr::V4(v) => v.is_loopback() || v.is_private() || v.is_link_local() || v.is_unspecified(),
+        IpAddr::V6(v) => v.is_loopback() || v.is_unspecified() || (v.segments()[0] & 0xfe00) == 0xfc00 || (v.segments()[0] & 0xffc0) == 0xfe80,
+    }
+}
+
+const EXPLORE_MAX: usize = 60;
+const EXPLORE_DEPTH: u32 = 4;
+
+/// Walk outward from the bookmarks along portals, reporting each world as
+/// it answers. There is no list anywhere; this is the list.
+pub fn explore(tx: Sender<Found>) {
+    let mut seen_addr = HashSet::new();
+    let mut seen_key = HashSet::new();
+    let mut queue: VecDeque<(String, Option<String>, String, u32)> = bookmarks().into_iter().map(|(a, _)| (a, None, "bookmark".to_string(), 0)).collect();
+    let mut tried = 0;
+    while let Some((addr, key, via, depth)) = queue.pop_front() {
+        if tried >= EXPLORE_MAX || !seen_addr.insert(addr.clone()) {
+            continue;
+        }
+        tried += 1;
+        let Ok(a) = describe(&addr, key.as_deref()) else { continue };
+        if !seen_key.insert(a.key.clone()) {
+            continue;
+        }
+        if depth < EXPLORE_DEPTH {
+            let here_local = local(&addr);
+            for l in a.links.iter().take(30) {
+                let (next, _) = parse_addr(&l.addr);
+                // a world on the internet has no business pointing us at
+                // machines on our own network
+                if !here_local && local(&next) {
+                    continue;
+                }
+                queue.push_back((next, l.key.clone(), a.name.clone(), depth + 1));
+            }
+        }
+        if tx.send(Found { addr, key: a.key, name: a.name, here: a.here, via }).is_err() {
+            return;
+        }
+    }
+}
+
+// ---- backup ----
+const BACKED_UP: [&str; 7] = ["nick", "look", "friends", "worlds", "known_worlds", "mail.json", "desktop"];
+
+pub fn backup_path() -> PathBuf {
+    home().join("Dialtone").join("backup.txt")
+}
+
+/// Everything that is you: key, items, friends, worlds and letters, locked
+/// with a passphrase.
+pub fn backup(id: &Identity, passphrase: &str, to: &Path) -> std::io::Result<()> {
+    let mut files: BTreeMap<String, String> = BTreeMap::new();
+    for n in BACKED_UP {
+        if let Ok(s) = std::fs::read_to_string(config_dir().join(n)) {
+            files.insert(n.into(), s);
+        }
+    }
+    let its: Vec<Item> = items(&id.public_hex()).into_iter().map(|(_, i)| i).collect();
+    files.insert("items".into(), serde_json::to_string(&its).map_err(std::io::Error::other)?);
+    let extra = serde_json::to_vec(&files).map_err(std::io::Error::other)?;
+    write_file(to, &id.export(passphrase, &extra))
+}
+
+/// Become the person in the backup. The key that was here before is kept
+/// next to it, never overwritten.
+pub fn restore(from: &Path, passphrase: &str) -> Result<Identity, String> {
+    let text = std::fs::read_to_string(from).map_err(|e| format!("can't read {}: {e}", from.display()))?;
+    let (id, extra) = Identity::import(&text, passphrase).ok_or("wrong passphrase, or not a Dialtone backup")?;
+    let keyfile = config_dir().join("identity.key");
+    if keyfile.exists() {
+        let old = config_dir().join(format!("identity-before-restore-{}.key", now()));
+        std::fs::rename(&keyfile, old).map_err(|e| e.to_string())?;
+    }
+    id.save(&keyfile).map_err(|e| e.to_string())?;
+    let files: BTreeMap<String, String> = serde_json::from_slice(&extra).unwrap_or_default();
+    for (n, body) in &files {
+        if BACKED_UP.contains(&n.as_str()) {
+            write_file(&config_dir().join(n), body).map_err(|e| e.to_string())?;
+        }
+    }
+    let have: HashSet<String> = items(&id.public_hex()).into_iter().map(|(_, i)| i.id).collect();
+    let its: Vec<Item> = files.get("items").and_then(|s| serde_json::from_str(s).ok()).unwrap_or_default();
+    for i in its.iter().filter(|i| item_valid(i) && !have.contains(&i.id)) {
+        save_item(i).map_err(|e| e.to_string())?;
+    }
+    Ok(id)
+}
+
+// ---- pictures ----
+
+/// Load a 16x16 PNG as an avatar picture.
+pub fn load_sprite(path: &Path) -> Result<String, String> {
+    let f = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut d = png::Decoder::new(f);
+    d.set_transformations(png::Transformations::normalize_to_color8());
+    let mut r = d.read_info().map_err(|e| e.to_string())?;
+    if (r.info().width, r.info().height) != (16, 16) {
+        return Err("it must be 16x16 pixels".into());
+    }
+    let mut buf = vec![0; r.output_buffer_size()];
+    let i = r.next_frame(&mut buf).map_err(|e| e.to_string())?;
+    let n = i.color_type.samples();
+    let px: Vec<u8> = buf[..i.buffer_size()]
+        .chunks(n)
+        .flat_map(|p| {
+            let alpha = if n == 2 || n == 4 { p[n - 1] } else { 255 };
+            if alpha < 128 { [255, 0, 255] } else if n >= 3 { [p[0], p[1], p[2]] } else { [p[0]; 3] }
+        })
+        .collect();
+    Ok(hex(&px))
+}
+
+pub fn cached_tiles(hash: &str) -> Option<Vec<u8>> {
+    let b = std::fs::read(tiles_path(hash)).ok()?;
+    (b.len() == TILESET_BYTES && sha256_hex(&b) == hash).then_some(b)
+}
+
+/// Keep a downloaded tile sheet, but only if it is the one announced.
+pub fn cache_tiles(hash: &str, data: &str) -> Option<Vec<u8>> {
+    let b = unhex(data).filter(|b| b.len() == TILESET_BYTES && sha256_hex(b) == hash)?;
+    let p = tiles_path(hash);
+    let _ = std::fs::create_dir_all(p.parent()?);
+    let _ = std::fs::write(p, &b);
+    Some(b)
+}
+
+fn tiles_path(hash: &str) -> PathBuf {
+    let ok = hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit());
+    home().join(".cache/dialtone/tiles").join(if ok { hash } else { "bad" })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn addresses() {
+        assert_eq!(parse_addr("example.org"), ("example.org:4040".into(), None));
+        assert_eq!(parse_addr("example.org:99/ABCD"), ("example.org:99".into(), Some("abcd".into())));
+        assert_eq!(parse_addr("::1"), ("[::1]:4040".into(), None));
+        assert_eq!(parse_addr("[::1]:5"), ("[::1]:5".into(), None));
+    }
+    #[test]
+    fn names() {
+        assert_eq!(safe_name("../../etc/passwd"), "passwd");
+        assert_eq!(safe_name(".bashrc"), "bashrc");
+        assert_eq!(true_name("zed#ffffffff", "0123456789"), "zed#01234567");
+    }
+}

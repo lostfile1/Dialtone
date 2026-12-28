@@ -75,6 +75,31 @@ impl Theme {
     }
 }
 
+/// Break text into lines of at most `cols` characters, at spaces if it can.
+pub fn wrap(text: &str, cols: usize) -> Vec<String> {
+    let cols = cols.max(4);
+    let mut out = vec![];
+    for para in text.split('\n') {
+        let mut line = String::new();
+        for word in para.split(' ') {
+            let mut word: Vec<char> = word.chars().collect();
+            if !line.is_empty() && line.chars().count() + 1 + word.len() > cols {
+                out.push(std::mem::take(&mut line));
+            } else if !line.is_empty() {
+                line.push(' ');
+            }
+            while word.len() > cols {
+                let rest = word.split_off(cols);
+                out.push(word.into_iter().collect());
+                word = rest;
+            }
+            line.extend(word);
+        }
+        out.push(line);
+    }
+    out
+}
+
 /// Start a program in the background, detached from us.
 pub fn spawn(cmd: &str) {
     let _ = std::process::Command::new("sh").arg("-c").arg(format!("({cmd}) >/dev/null 2>&1 &")).status();
@@ -235,6 +260,9 @@ pub enum Key {
     Right,
     Up,
     Down,
+    PageUp,
+    PageDown,
+    F(u8),
     Other,
 }
 
@@ -271,6 +299,9 @@ impl Keymap {
             0xff54 => Key::Down,
             0xffb0..=0xffb9 => Key::Char((b'0' + (sym - 0xffb0) as u8) as char),
             0xffae => Key::Char('.'),
+            0xff55 => Key::PageUp,
+            0xff56 => Key::PageDown,
+            0xffbe..=0xffc9 => Key::F((sym - 0xffbd) as u8),
             _ => Key::Other,
         }
     }

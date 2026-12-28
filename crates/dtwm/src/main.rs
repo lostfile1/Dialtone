@@ -6,7 +6,7 @@
 //!
 //! Shortcuts: Alt+Tab next window, Alt+F4 close, Alt+F9 minimise,
 //! Alt+F10 maximise, Ctrl+Alt+T terminal, Ctrl+Alt+W world browser,
-//! Ctrl+Alt+F files.
+//! Ctrl+Alt+F files, Ctrl+Alt+M mail.
 
 use dtui::{pal, Res, Theme, Ui, PANEL_H};
 use x11rb::connection::Connection;
@@ -92,6 +92,7 @@ fn main() -> Res<()> {
         (0x74, true, Action::Run(TERMINAL)),
         (0x77, true, Action::Run("dtworld")),
         (0x66, true, Action::Run("dtfiles")),
+        (0x6d, true, Action::Run("dtmail")),
     ] {
         let Some(code) = km.keycode_for(sym) else { continue };
         let base = if ctrl { ModMask::M1 | ModMask::CONTROL } else { ModMask::M1 };

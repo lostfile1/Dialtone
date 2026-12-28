@@ -1,0 +1,389 @@
+//! The pop-up lists: inventory, person menu, friends, explore.
+
+use super::*;
+
+#[derive(Clone, PartialEq)]
+pub enum Overlay {
+    None,
+    Wardrobe(usize),
+    Bag,
+    /// choosing who gets the selected thing
+    GiveTo(usize),
+    /// a player's id, and the selected action
+    Person(u32, usize),
+    Friends(usize),
+    Explore(usize),
+}
+
+pub enum Icon {
+    None,
+    Thing(u8),
+    Folder,
+}
+
+pub struct Row {
+    pub left: String,
+    pub right: String,
+    pub icon: Icon,
+}
+
+pub struct List {
+    pub title: String,
+    pub rows: Vec<Row>,
+    pub sel: usize,
+    pub empty: &'static str,
+    pub foot: Vec<&'static str>,
+}
+
+pub struct Boxed {
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub full_h: i32,
+    pub row_h: i32,
+    pub rows: i32,
+    pub top: usize,
+}
+
+#[derive(Clone, PartialEq)]
+pub enum BagRow {
+    Item(PathBuf, Item),
+    Up,
+    Dir(PathBuf),
+    File(PathBuf, u64),
+}
+
+/// The inventory: a view of the user's own disk. At home it starts with the
+/// items worlds have given you; below them are your folders and files.
+#[derive(Default)]
+pub struct Bag {
+    pub dir: PathBuf,
+    pub rows: Vec<BagRow>,
+    pub sel: usize,
+    pub note: String,
+}
+
+const PERSON: [&str; 5] = ["Private message", "Leave a letter", "Give or send something...", "Add as friend", "Show their full key in chat"];
+
+fn file_name(p: &std::path::Path) -> String {
+    p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "/".into())
+}
+
+impl App {
+    // ---- inventory ----
+    pub fn open_bag(&mut self) {
+        if self.bag.dir.as_os_str().is_empty() {
+            self.bag.dir = dtnet::home();
+        }
+        self.fill_bag();
+        self.overlay = Overlay::Bag;
+    }
+
+    fn fill_bag(&mut self) {
+        let home = dtnet::home();
+        let mut rows: Vec<BagRow> = vec![];
+        if self.bag.dir == home || self.bag.dir == dtnet::items_dir() {
+            rows.extend(dtnet::items(&self.me).into_iter().map(|(p, i)| BagRow::Item(p, i)));
+        }
+        if self.bag.dir.parent().is_some() {
+            rows.push(BagRow::Up);
+        }
+        self.bag.note.clear();
+        match std::fs::read_dir(&self.bag.dir) {
+            Ok(rd) => {
+                let (mut dirs, mut files) = (vec![], vec![]);
+                for p in rd.flatten().map(|e| e.path()).filter(|p| !file_name(p).starts_with('.')) {
+                    match std::fs::metadata(&p) {
+                        Ok(m) if m.is_dir() => dirs.push(p),
+                        Ok(m) if m.is_file() && !rows.iter().any(|r| matches!(r, BagRow::Item(q, _) if *q == p)) => files.push((p, m.len())),
+                        _ => {}
+                    }
+                }
+                dirs.sort_by_key(|p| file_name(p).to_lowercase());
+                files.sort_by_key(|(p, _)| file_name(p).to_lowercase());
+                rows.extend(dirs.into_iter().map(BagRow::Dir));
+                rows.extend(files.into_iter().map(|(p, n)| BagRow::File(p, n)));
+            }
+            Err(e) => self.bag.note = format!(" - can't open: {e}"),
+        }
+        self.bag.rows = rows;
+        self.bag.sel = self.bag.sel.min(self.bag.rows.len().saturating_sub(1));
+    }
+
+    fn cd(&mut self, to: PathBuf) {
+        let from = std::mem::replace(&mut self.bag.dir, to);
+        self.bag.sel = 0;
+        self.fill_bag();
+        // coming back up, stay on the folder we were in
+        if let Some(i) = self.bag.rows.iter().position(|r| *r == BagRow::Dir(from.clone())) {
+            self.bag.sel = i;
+        }
+    }
+
+    pub fn hold(&mut self, h: Holding) {
+        let m = match &h {
+            Holding::Nothing => C2S::Hold { item: None },
+            Holding::Item(id) => C2S::Hold { item: dtnet::items(&self.me).into_iter().map(|(_, i)| i).find(|i| i.id == *id) },
+            // only the name goes out; the file stays here
+            Holding::File(p) => C2S::HoldFile { name: file_name(p) },
+        };
+        self.holding = h;
+        self.send(m);
+    }
+
+    // ---- what each list shows ----
+    pub fn list(&self) -> List {
+        let row = |left: String, right: String, icon: Icon| Row { left, right, icon };
+        match &self.overlay {
+            Overlay::Bag => List {
+                title: format!("Inventory: {}{}", self.bag.dir.display(), self.bag.note),
+                rows: self
+                    .bag
+                    .rows
+                    .iter()
+                    .map(|r| match r {
+                        BagRow::Item(_, i) => {
+                            let held = if self.holding == Holding::Item(i.id.clone()) { " (holding)" } else { "" };
+                            row(format!("{}{held}", i.name), format!("from {}", i.world_name), Icon::Thing(i.kind))
+                        }
+                        BagRow::Up => row("..".into(), "up".into(), Icon::Folder),
+                        BagRow::Dir(p) => row(file_name(p), String::new(), Icon::Folder),
+                        BagRow::File(p, n) => {
+                            let held = if self.holding == Holding::File(p.clone()) { " (holding)" } else { "" };
+                            row(format!("{}{held}", file_name(p)), human(*n), Icon::Thing(KIND_FILE))
+                        }
+                    })
+                    .collect(),
+                sel: self.bag.sel,
+                empty: "Nothing here.",
+                foot: vec!["Enter: hold up / open folder   Backspace: up   Esc: close", "G: give to someone   D: drop a copy here   O: open file"],
+            },
+            Overlay::GiveTo(sel) => List {
+                title: format!("Give {} to...", self.bag_name()),
+                rows: self.others().into_iter().map(|(_, n)| row(n, String::new(), Icon::None)).collect(),
+                sel: *sel,
+                empty: "Nobody else is in this room.",
+                foot: vec!["Enter: give   Esc: back"],
+            },
+            Overlay::Person(id, sel) => {
+                let name = match &self.screen {
+                    Screen::World(s) => s.players.get(id).map(|p| p.name.clone()),
+                    Screen::Menu => None,
+                };
+                List {
+                    title: name.unwrap_or_else(|| "They have left".into()),
+                    rows: PERSON.iter().map(|p| row(p.to_string(), String::new(), Icon::None)).collect(),
+                    sel: *sel,
+                    empty: "",
+                    foot: vec!["Enter or click: do it   Esc: close"],
+                }
+            }
+            Overlay::Friends(sel) => List {
+                title: if self.peeking { "Friends (looking...)".into() } else { "Friends".into() },
+                rows: self
+                    .friends
+                    .iter()
+                    .map(|f| {
+                        let at = self.whereabouts.iter().find(|(k, _)| *k == f.key).map(|(_, a)| self.bookmarks.iter().find(|b| b.0 == *a).map(|b| b.1.clone()).unwrap_or_else(|| a.clone()));
+                        row(f.name.clone(), at.map(|w| format!("in {w}")).unwrap_or_default(), Icon::None)
+                    })
+                    .collect(),
+                sel: *sel,
+                empty: "No friends yet. Click someone in a world, then Add as friend.",
+                foot: vec!["Enter: go to them   L: letter   X: remove   R: look again", if self.share { "S: friends CAN see where you are (from your next visit)" } else { "S: friends can NOT see where you are" }],
+            },
+            Overlay::Explore(sel) => List {
+                title: if self.exploring { "Explore (following portals...)".into() } else { format!("Explore: {} worlds", self.found.len()) },
+                rows: self.found.iter().map(|f| row(f.name.clone(), format!("{} here  via {}", f.here, f.via.chars().take(16).collect::<String>()), Icon::None)).collect(),
+                sel: *sel,
+                empty: "Worlds your bookmarks lead to will show up here.",
+                foot: vec!["Enter: go there   R: look again   Esc: close"],
+            },
+            Overlay::None | Overlay::Wardrobe(_) => List { title: String::new(), rows: vec![], sel: 0, empty: "", foot: vec![] },
+        }
+    }
+
+    pub fn list_box(&self, l: &List) -> Boxed {
+        let ch = self.ui.ch as i32;
+        let row_h = ch + 10;
+        let w = 540.min(self.w - 16);
+        let chrome = ch + 14 + 14 + l.foot.len() as i32 * (ch + 2) + 6;
+        let max = ((self.h - chrome - 20) / row_h).clamp(3, 12);
+        let rows = (l.rows.len() as i32).clamp(3, max);
+        let full_h = chrome + rows * row_h;
+        let (x, y) = ((self.w - w) / 2, (self.h - full_h) / 2);
+        Boxed { x, y: y + ch + 14, w, full_h, row_h, rows, top: (l.sel + 1).saturating_sub(rows as usize) }
+    }
+
+    fn others(&self) -> Vec<(u32, String)> {
+        let Screen::World(s) = &self.screen else { return vec![] };
+        let mut v: Vec<(u32, String)> = s.players.values().filter(|p| p.id != s.you).map(|p| (p.id, p.name.clone())).collect();
+        v.sort_by(|a, b| a.1.cmp(&b.1));
+        v
+    }
+
+    fn bag_name(&self) -> String {
+        match self.bag.rows.get(self.bag.sel) {
+            Some(BagRow::Item(_, i)) => i.name.clone(),
+            Some(BagRow::File(p, _)) => file_name(p),
+            _ => String::new(),
+        }
+    }
+
+    // ---- input ----
+    fn set_sel(&mut self, i: usize) {
+        match &mut self.overlay {
+            Overlay::Bag => self.bag.sel = i,
+            Overlay::GiveTo(s) | Overlay::Person(_, s) | Overlay::Friends(s) | Overlay::Explore(s) => *s = i,
+            Overlay::None | Overlay::Wardrobe(_) => {}
+        }
+    }
+
+    pub fn list_click(&mut self, x: i32, y: i32) {
+        let l = self.list();
+        let g = self.list_box(&l);
+        let top_y = g.y - self.ui.ch as i32 - 14;
+        if x < g.x || x >= g.x + g.w || y < top_y || y >= top_y + g.full_h {
+            self.overlay = Overlay::None;
+            return;
+        }
+        let i = g.top + ((y - g.y).max(0) / g.row_h) as usize;
+        if y >= g.y && y < g.y + g.rows * g.row_h && i < l.rows.len() {
+            // first click selects, a click on the selection does it; short
+            // menus of actions do it straight away
+            if i == l.sel || matches!(self.overlay, Overlay::Person(..) | Overlay::GiveTo(_)) {
+                self.set_sel(i);
+                self.choose();
+            } else {
+                self.set_sel(i);
+            }
+        }
+    }
+
+    pub fn list_key(&mut self, k: Key) {
+        let l = self.list();
+        let n = l.rows.len();
+        match k {
+            Key::Up => self.set_sel(l.sel.saturating_sub(1)),
+            Key::Down => self.set_sel((l.sel + 1).min(n.saturating_sub(1))),
+            Key::Enter if n > 0 => self.choose(),
+            Key::Escape => self.overlay = if matches!(self.overlay, Overlay::GiveTo(_)) { Overlay::Bag } else { Overlay::None },
+            Key::Backspace if self.overlay == Overlay::Bag => {
+                if let Some(p) = self.bag.dir.parent().map(|p| p.to_path_buf()) {
+                    self.cd(p);
+                }
+            }
+            Key::Char(c) => self.list_char(c.to_ascii_lowercase(), l.sel),
+            _ => {}
+        }
+    }
+
+    fn list_char(&mut self, c: char, sel: usize) {
+        match (&self.overlay, c) {
+            (Overlay::Bag, 'g') => {
+                if matches!(self.bag.rows.get(sel), Some(BagRow::Item(..) | BagRow::File(..))) {
+                    self.overlay = Overlay::GiveTo(0);
+                }
+            }
+            (Overlay::Bag, 'd') => {
+                self.overlay = Overlay::None;
+                match self.bag.rows.get(sel) {
+                    Some(BagRow::File(p, _)) => {
+                        let p = p.clone();
+                        self.drop_file(&p);
+                    }
+                    _ => self.say(pal::HOT, "Only files can be dropped. Items can be given (G).".into()),
+                }
+            }
+            (Overlay::Bag, 'o') => {
+                if let Some(BagRow::File(p, _) | BagRow::Dir(p)) = self.bag.rows.get(sel) {
+                    let quoted = p.display().to_string().replace('\'', "'\\''");
+                    dtui::spawn(&if p.is_dir() { format!("dtfiles '{quoted}'") } else { format!("xdg-open '{quoted}'") });
+                }
+            }
+            (Overlay::Bag, 'i') => self.overlay = Overlay::None,
+            (Overlay::Friends(_), 's') => {
+                self.share = !self.share;
+                dtui::set_setting("share", if self.share { "on" } else { "off" });
+            }
+            (Overlay::Friends(_), 'x') if sel < self.friends.len() => {
+                self.friends.remove(sel);
+                dtnet::save_friends(&self.friends);
+                self.set_sel(sel.saturating_sub(1));
+            }
+            (Overlay::Friends(_), 'l') if sel < self.friends.len() => {
+                let key = self.friends[sel].key.clone();
+                self.overlay = Overlay::None;
+                dtui::spawn(&format!("dtmail --to {key}"));
+            }
+            (Overlay::Friends(_), 'r') => self.peek(),
+            (Overlay::Explore(_), 'r') => self.explore(),
+            _ => {}
+        }
+    }
+
+    /// Do the selected thing.
+    fn choose(&mut self) {
+        match self.overlay.clone() {
+            Overlay::Bag => match self.bag.rows.get(self.bag.sel).cloned() {
+                Some(BagRow::Up) => {
+                    if let Some(p) = self.bag.dir.parent().map(|p| p.to_path_buf()) {
+                        self.cd(p);
+                    }
+                }
+                Some(BagRow::Dir(p)) => self.cd(p),
+                Some(r) => {
+                    let h = match r {
+                        BagRow::Item(_, i) => Holding::Item(i.id),
+                        BagRow::File(p, _) => Holding::File(p),
+                        _ => Holding::Nothing,
+                    };
+                    let h = if h == self.holding { Holding::Nothing } else { h };
+                    self.hold(h);
+                    self.overlay = Overlay::None;
+                }
+                None => {}
+            },
+            Overlay::GiveTo(sel) => {
+                let Some((id, _)) = self.others().get(sel).cloned() else { return };
+                self.overlay = Overlay::None;
+                match self.bag.rows.get(self.bag.sel).cloned() {
+                    Some(BagRow::Item(_, item)) => self.send(C2S::Give { to: id, item }),
+                    Some(BagRow::File(p, _)) => self.offer_file(id, &p),
+                    _ => {}
+                }
+            }
+            Overlay::Person(id, sel) => {
+                self.overlay = Overlay::None;
+                let Screen::World(s) = &self.screen else { return };
+                let Some((key, name)) = s.players.get(&id).map(|p| (p.key.clone(), p.name.clone())) else { return };
+                match sel {
+                    0 | 1 => {
+                        self.chat.input = format!("/{} {name} ", if sel == 0 { "msg" } else { "mail" });
+                        self.open_chat(true);
+                    }
+                    2 => self.open_bag(),
+                    3 => self.befriend(key, name),
+                    _ => self.say(pal::TITLE, format!("{name} is {key}")),
+                }
+            }
+            Overlay::Friends(sel) => {
+                let Some(f) = self.friends.get(sel) else { return };
+                match self.whereabouts.iter().find(|(k, _)| *k == f.key).map(|(_, a)| a.clone()) {
+                    Some(a) => self.go(&a, None),
+                    None => {
+                        self.overlay = Overlay::None;
+                        let n = f.name.clone();
+                        self.say(pal::TITLE, format!("{n} isn't showing up in any of your worlds. L in the friends list writes them a letter."));
+                    }
+                }
+            }
+            Overlay::Explore(sel) => {
+                if let Some(f) = self.found.get(sel).cloned() {
+                    self.go(&f.addr, Some(&f.key));
+                }
+            }
+            Overlay::None | Overlay::Wardrobe(_) => {}
+        }
+    }
+}
