@@ -11,6 +11,8 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 
+pub mod doc;
+
 pub const DEFAULT_PORT: u16 = 4040;
 pub const MAX_LINE: usize = 1 << 20;
 
@@ -104,6 +106,9 @@ pub struct WorldItem {
     /// the text of a note
     #[serde(default)]
     pub note: Option<String>,
+    /// id of the whiteboard or document this is
+    #[serde(default)]
+    pub thing: Option<String>,
     /// key of whoever put it there
     #[serde(default)]
     pub by: String,
@@ -119,6 +124,36 @@ pub struct GroundFile {
 
 pub const KIND_FILE: u8 = 8;
 pub const KIND_NOTE: u8 = 9;
+pub const KIND_BOARD: u8 = 10;
+pub const KIND_DOC: u8 = 11;
+
+// ---- whiteboards ----
+/// Boards have their own fixed size; every window scales it to fit.
+pub const BOARD_W: i32 = 960;
+pub const BOARD_H: i32 = 600;
+pub const STROKES_MAX: usize = 4000;
+pub const POINTS_MAX: usize = 600;
+
+/// One line drawn in one go, or a piece of text at its first point.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Stroke {
+    #[serde(default)]
+    pub id: u32,
+    #[serde(default)]
+    pub by: String,
+    pub color: u8,
+    pub width: u8,
+    pub pts: Vec<(i16, i16)>,
+    #[serde(default)]
+    pub text: Option<String>,
+}
+
+impl Stroke {
+    pub fn ok(&self) -> bool {
+        let inside = |p: &(i16, i16)| (0..=BOARD_W as i16).contains(&p.0) && (0..=BOARD_H as i16).contains(&p.1);
+        self.color < COLORS && (1..=24).contains(&self.width) && (1..=POINTS_MAX).contains(&self.pts.len()) && self.pts.iter().all(inside) && self.text.as_ref().is_none_or(|t| t.len() <= 300 && !t.is_empty())
+    }
+}
 
 // ---- messages ----
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -209,6 +244,15 @@ pub enum C2S {
     /// Give one of this world's items to someone here.
     Give { to: u32, item: Item },
     GetTiles,
+    /// Open the board or document you are standing on.
+    Open,
+    CloseThing,
+    // these act on whatever you have open
+    Draw { stroke: Stroke },
+    Erase { stroke: u32 },
+    Wipe,
+    Edit { rev: u64, splice: doc::Splice },
+    Cursor { pos: usize },
     /// Sent now and then so an idle visitor is not taken for a dead one.
     Ping,
     /// Hold up one of your own files; only its name is sent.
@@ -262,6 +306,17 @@ pub enum S2C {
     Mail { mails: Vec<Mail> },
     Gave { id: String },
     DropReady,
+    Board { id: String, name: String, can_edit: bool, strokes: Vec<Stroke> },
+    Drawn { id: String, stroke: Stroke },
+    Erased { id: String, stroke: u32 },
+    Wiped { id: String },
+    Doc { id: String, name: String, can_edit: bool, rev: u64, text: String },
+    Edited { id: String, splice: doc::Splice, mine: bool },
+    /// where someone else's cursor is
+    Cursor { id: String, who: u32, pos: usize },
+    /// who has it open, and whether you may change it
+    Seats { id: String, people: Vec<(u32, String)>, can_edit: bool },
+    ThingGone { id: String },
     DropEnd { why: String },
     /// A file you picked up off the ground, then its chunks.
     GroundFile { name: String, size: u64 },

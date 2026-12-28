@@ -218,6 +218,23 @@ impl App {
                 f(ui.theme.title2, 3, 5, 6, 1);
                 f(ui.theme.title2, 3, 7, 4, 1);
             }
+            KIND_BOARD => {
+                f(pal::DARK, 0, 0, 12, 9);
+                f(pal::WHITE, 1, 1, 10, 7);
+                f(0x2050c0, 2, 5, 3, 1);
+                f(0x2050c0, 5, 3, 2, 2);
+                f(0xc03028, 8, 2, 2, 4);
+                f(pal::DARK, 2, 9, 1, 3);
+                f(pal::DARK, 9, 9, 1, 3);
+            }
+            KIND_DOC => {
+                f(pal::DARK, 1, 0, 10, 12);
+                f(pal::WHITE, 2, 1, 8, 10);
+                for r in 0..4 {
+                    f(0x2050c0, 3, 2 + r * 2, if r == 3 { 3 } else { 6 }, 1);
+                }
+                f(pal::ACCENT, 7, 7, 4, 4);
+            }
             KIND_NOTE => {
                 f(pal::DARK, 0, 1, 12, 9);
                 f(0xf7e27a, 1, 2, 10, 7);
@@ -460,7 +477,7 @@ impl App {
         let mine = s.players.get(&s.you).map(|p| (p.x, p.y));
         for it in &s.items {
             let (x, y) = (it.x * TS - cx, it.y * TS - cy);
-            let bob = if it.kind == KIND_NOTE { 0 } else { ((self.frame / 2 + hash(it.x, it.y)) % 2) as i32 };
+            let bob = if it.kind >= KIND_NOTE { 0 } else { ((self.frame / 2 + hash(it.x, it.y)) % 2) as i32 };
             ui.fill(b, 0x1a3a22, x + 10, y + 25, 12, 3);
             self.draw_icon(it.kind, x + 10, y + 9 - bob);
         }
@@ -501,6 +518,7 @@ impl App {
             } else {
                 let what = match &it.file {
                     Some(f) => format!("{} ({}) - Space takes a copy", clean_text(&it.name, 40), human(f.size)),
+                    None if it.thing.is_some() => format!("{} - Space opens it", clean_text(&it.name, 40)),
                     None => format!("{} - Space to take", it.name),
                 };
                 ui.text(b, x + TS / 2 - ui.text_w(&what) / 2, y + TS + 2, pal::BLACK, pal::ACCENT, &what);

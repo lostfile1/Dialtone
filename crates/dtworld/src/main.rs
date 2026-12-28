@@ -6,6 +6,7 @@
 //! gave you kept in it as ordinary files.
 
 mod chat;
+mod desk;
 mod draw;
 mod files;
 mod lists;
@@ -98,6 +99,7 @@ enum News {
 
 struct App {
     chat: chat::Chat,
+    desk: desk::Desk,
     log: Vec<(u32, String)>,
     /// how much of the log we had seen, and when it last grew
     heard: (usize, Instant),
@@ -263,9 +265,10 @@ fn main() -> Res<()> {
     ui.conn.map_window(win)?;
     let keys = ui.keymap()?;
     let chat = chat::Chat::new(&ui, h)?;
+    let desk = desk::Desk::new(&ui)?;
     let (news_tx, news_rx) = channel();
     let mut app = App {
-        chat, log: vec![], heard: (0, Instant::now()), pos: (44, 58),
+        chat, desk, log: vec![], heard: (0, Instant::now()), pos: (44, 58),
         ui, win, buf, w, h, ident, me, nick: dtnet::nick(), screen: Screen::Menu, bookmarks: dtnet::bookmarks(), friends: dtnet::friends(), whereabouts: vec![],
         share: dtui::setting("share").as_deref() == Some("on"), sel: 0, input: String::new(), msg: String::new(), frame: 0, look: Look::default(), sprite: None,
         picture_error: String::new(), tileset: None, holding: Holding::Nothing, overlay: Overlay::None, bag: Bag::default(), found: vec![], exploring: false, peeking: false,
@@ -291,8 +294,15 @@ fn main() -> Res<()> {
                 Event::KeyPress(e) => {
                     let st = u16::from(e.state);
                     let k = keys.lookup(e.detail, st & 1 != 0);
-                    if e.event == app.chat.win { app.chat_key(k, st & 4 != 0) } else { app.key(k, st & 4 != 0) }
+                    if e.event == app.desk.win {
+                        app.desk_key(k, st & 4 != 0, e.time)
+                    } else if e.event == app.chat.win { app.chat_key(k, st & 4 != 0) } else { app.key(k, st & 4 != 0) }
                 }
+                Event::ButtonPress(e) if e.event == app.desk.win => app.desk_press(e.event_x as i32, e.event_y as i32, e.detail),
+                Event::MotionNotify(e) if e.event == app.desk.win => app.desk_drag(e.event_x as i32, e.event_y as i32),
+                Event::ButtonRelease(e) if e.event == app.desk.win => app.lift_pen(),
+                Event::Expose(e) if e.window == app.desk.win => app.desk.dirty = true,
+                Event::SelectionNotify(e) => app.pasted(e.property),
                 Event::ButtonPress(e) if e.event == app.chat.win => match e.detail {
                     4 => app.scroll_chat(3),
                     5 => app.scroll_chat(-3),
@@ -303,6 +313,7 @@ fn main() -> Res<()> {
                     4 | 5 if app.overlay != Overlay::None => app.key(if e.detail == 4 { Key::Up } else { Key::Down }, false),
                     _ => {}
                 },
+                Event::ConfigureNotify(e) if e.window == app.desk.win => app.resize_desk(e.width as i32, e.height as i32)?,
                 Event::ConfigureNotify(e) if e.window == app.chat.win => app.resize_chat(e.width as i32, e.height as i32)?,
                 Event::ConfigureNotify(e) => {
                     // the window manager's own notices carry screen positions
@@ -318,10 +329,13 @@ fn main() -> Res<()> {
                     }
                 }
                 Event::ClientMessage(e) if e.data.as_data32()[0] == del => {
-                    if e.window != app.chat.win {
+                    if e.window == app.chat.win {
+                        app.close_chat();
+                    } else if e.window == app.desk.win {
+                        app.close_desk();
+                    } else {
                         return Ok(());
                     }
-                    app.close_chat();
                 }
                 _ => {}
             }
@@ -329,6 +343,8 @@ fn main() -> Res<()> {
         dirty |= app.pump();
         dirty |= app.hear();
         app.walk();
+        app.pump_desk();
+        app.draw_desk();
         if app.log.len() != app.heard.0 {
             let n = app.log.len();
             if n > 1000 {
@@ -390,6 +406,7 @@ impl App {
                 self.msg.clear();
                 self.input.clear();
                 self.overlay = Overlay::None;
+                self.close_desk();
                 self.drop_transfers();
                 // coming from the start screen, bring chat up beside the
                 // world; if you closed it while travelling, leave it closed
@@ -422,6 +439,7 @@ impl App {
     }
 
     fn leave(&mut self, why: &str) {
+        self.close_desk();
         self.drop_transfers();
         self.screen = Screen::Menu;
         self.overlay = Overlay::None;
@@ -707,6 +725,7 @@ impl App {
                     self.holding = Holding::Nothing;
                 }
             }
+            m @ (S2C::Board { .. } | S2C::Drawn { .. } | S2C::Erased { .. } | S2C::Wiped { .. } | S2C::Doc { .. } | S2C::Edited { .. } | S2C::Cursor { .. } | S2C::Seats { .. } | S2C::ThingGone { .. }) => self.desk_msg(m),
             m => self.file_msg(m),
         }
         None
@@ -924,6 +943,9 @@ impl App {
     fn take(&mut self) {
         if let Screen::World(s) = &self.screen {
             let spot = s.players.get(&s.you).map(|p| (p.x, p.y));
+            if s.items.iter().any(|i| Some((i.x, i.y)) == spot && i.thing.is_some()) {
+                return self.send(C2S::Open);
+            }
             if let Some(i) = s.items.iter().find(|i| Some((i.x, i.y)) == spot && i.file.is_none() && i.note.is_none()) {
                 if dtnet::items(&self.me).iter().any(|(_, m)| m.world == s.world_key && m.name == i.name && m.kind == i.kind) {
                     return self.say(pal::TITLE, format!("You already have {}.", i.name));

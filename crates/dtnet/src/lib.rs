@@ -436,6 +436,14 @@ pub fn load_sprite(path: &Path) -> Result<String, String> {
     Ok(hex(&px))
 }
 
+pub fn save_png(path: &Path, w: u32, h: u32, rgb: &[u8]) -> Result<(), String> {
+    let f = std::fs::File::create(path).map_err(|e| e.to_string())?;
+    let mut e = png::Encoder::new(std::io::BufWriter::new(f), w, h);
+    e.set_color(png::ColorType::Rgb);
+    e.set_depth(png::BitDepth::Eight);
+    e.write_header().and_then(|mut w| w.write_image_data(rgb)).map_err(|e| e.to_string())
+}
+
 pub fn cached_tiles(hash: &str) -> Option<Vec<u8>> {
     let b = std::fs::read(tiles_path(hash)).ok()?;
     (b.len() == TILESET_BYTES && sha256_hex(&b) == hash).then_some(b)

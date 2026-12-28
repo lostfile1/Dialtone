@@ -78,7 +78,7 @@ Anyone: `/who`, `/msg NAME TEXT`, `/r TEXT` (answer the last message),
 `/mail NAME TEXT`, `/friend NAME`, `/send NAME FILE`, `/accept`, `/decline`,
 `/pickup` (clear away something you put down).
 
-Builders: `/note TEXT`.
+Builders: `/note TEXT`, `/board NAME`, `/doc NAME`, `/share`.
 
 Owner: `/door ROOM`, `/undoor`, `/rooms`, `/portal ADDRESS LABEL`,
 `/unportal`, `/name NAME`, `/item KIND NAME`, `/drops` (let everyone drop
@@ -90,6 +90,23 @@ book, disk, coin.
 
 `/door Workshop` puts a door where you stand and a new room behind it. Rooms
 can have doors to more rooms. Chat, notes and files stay in their room.
+
+### Whiteboards and documents
+
+`/board NAME` or `/doc NAME` puts one where you stand; Space opens it in its
+own window, which stays open while you walk about. Everyone who has it open
+sees changes as they happen.
+
+- **Whiteboard:** pen, text, rubber, eight colours, three widths. Undo takes
+  back your own last mark. Wipe asks first.
+- **Document:** several people can type at once; you see their cursors.
+  Ctrl+V pastes, Ctrl+S saves a copy, Ctrl+Home/End jump.
+- **Save** puts a `.png` or `.txt` in `~/Dialtone/Saved`.
+
+Builders can edit; `/share` while standing on one lets everyone. Anyone can
+read. `/pickup yes` erases one for good, by whoever placed it or the owner.
+
+![document](screenshot-document.png)
 
 ### Inventory
 
@@ -155,7 +172,7 @@ derive, and carry the sender and time inside the seal.
 
 ## Limits to know about
 
-- A host can read room chat, notes and files dropped on the ground, and can
+- A host can read room chat, notes, boards, documents and files dropped on the ground, and can
   see who writes to whom and when. It can't read private messages, letters
   or files handed over directly. If you turn on friend sharing, the host
   sees your list of friends' keys.
@@ -170,4 +187,9 @@ derive, and carry the sender and time inside the seal.
 - Files are up to 16 MB; four on their way out at once. A world keeps up to
   512 MB of dropped files.
 - Both people must be in the same room to hand things over.
+- Boards hold 4,000 marks and documents 100,000 characters; a world holds
+  100 of them. Drawing and typing are saved every 3 seconds, so a crash can
+  lose that much. There is no version history: save copies of what matters.
+- Documents are plain text, and text can't be selected or copied out except
+  by saving. Letters outside basic English are kept but show as `?`.
 - X11 only.
