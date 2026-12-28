@@ -3,6 +3,7 @@
 //! All of it is plain files on the user's disk.
 
 pub mod furniture;
+pub mod own;
 pub mod shared;
 
 use proto::*;
@@ -227,10 +228,25 @@ impl Wire {
     }
 }
 
+/// What went wrong, for someone who has never heard of a socket.
+fn in_words(e: &std::io::Error) -> String {
+    use std::io::ErrorKind::*;
+    let s = e.to_string();
+    match e.kind() {
+        ConnectionRefused => "nobody answers there. Is that world running?".into(),
+        TimedOut | WouldBlock => "there was no answer. It may be switched off, or behind a firewall".into(),
+        UnexpectedEof | ConnectionReset | BrokenPipe => "it hung up".into(),
+        HostUnreachable | NetworkUnreachable | NetworkDown => "it can't be reached. Are you online?".into(),
+        _ if s.contains("lookup address") => "there is no such address".into(),
+        InvalidData => "whatever answers there is not a Dialtone world".into(),
+        _ => s,
+    }
+}
+
 /// Shake hands with a world and check its key: against `expect` if we were
 /// told what it should be, and against what we saw on earlier visits.
 pub fn dial(addr: &str, expect: Option<&str>, wait: Duration) -> Result<Wire, String> {
-    let e = |x: std::io::Error| x.to_string();
+    let e = |x: std::io::Error| in_words(&x);
     let sock = addr.to_socket_addrs().map_err(e)?.next().ok_or("address not found")?;
     let mut stream = TcpStream::connect_timeout(&sock, wait).map_err(e)?;
     stream.set_nodelay(true).ok();

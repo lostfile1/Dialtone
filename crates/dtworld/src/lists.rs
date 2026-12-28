@@ -14,6 +14,10 @@ pub enum Overlay {
     Friends(usize),
     Explore(usize),
     Jukebox(usize),
+    /// the first thing a newcomer sees
+    Welcome,
+    /// our own world, and who can come
+    Mine(usize),
     /// a filing cabinet; the earlier versions of a file in it; who shares
     /// it; and choosing whom to add
     Cabinet(usize),
@@ -202,6 +206,7 @@ impl App {
                 foot: vec!["Enter: go to them   L: letter   X: remove   R: look again", if self.share { "S: friends CAN see where you are (from your next visit)" } else { "S: friends can NOT see where you are" }],
             },
             Overlay::Jukebox(sel) => self.jukebox_list(*sel),
+            Overlay::Mine(sel) => self.mine_list(*sel),
             Overlay::Cabinet(sel) => self.cabinet_list(*sel),
             Overlay::CabOld(path, sel) => self.cab_old_list(path, *sel),
             Overlay::CabPeople(sel) => self.cab_people_list(*sel),
@@ -213,7 +218,7 @@ impl App {
                 empty: "Worlds your bookmarks lead to will show up here.",
                 foot: vec!["Enter: go there   R: look again   Esc: close"],
             },
-            Overlay::None | Overlay::Wardrobe(_) | Overlay::Furnish => List { title: String::new(), rows: vec![], sel: 0, empty: "", foot: vec![] },
+            Overlay::None | Overlay::Wardrobe(_) | Overlay::Furnish | Overlay::Welcome => List { title: String::new(), rows: vec![], sel: 0, empty: "", foot: vec![] },
         }
     }
 
@@ -221,12 +226,37 @@ impl App {
         let ch = self.ui.ch as i32;
         let row_h = ch + 10;
         let w = 540.min(self.w - 16);
-        let chrome = ch + 14 + 14 + l.foot.len() as i32 * (ch + 2) + 6;
+        let chrome = ch + 14 + 14 + self.list_foot(l, w).len() as i32 * (ch + 2) + 6;
         let max = ((self.h - chrome - 20) / row_h).clamp(3, 12);
         let rows = (l.rows.len() as i32).clamp(3, max);
         let full_h = chrome + rows * row_h;
         let (x, y) = ((self.w - w) / 2, (self.h - full_h) / 2);
         Boxed { x, y: y + ch + 14, w, full_h, row_h, rows, top: (l.sel + 1).saturating_sub(rows as usize) }
+    }
+
+    /// The hints under a list, broken where they don't fit its width; a
+    /// hint itself stays whole.
+    pub fn list_foot(&self, l: &List, w: i32) -> Vec<String> {
+        let cols = ((w - 24) / self.ui.cw as i32).max(10) as usize;
+        let mut out: Vec<String> = vec![];
+        for line in &l.foot {
+            if !line.contains("   ") {
+                out.extend(dtui::wrap(line, cols));
+                continue;
+            }
+            let mut cur = String::new();
+            for h in line.split("   ").filter(|h| !h.is_empty()) {
+                if !cur.is_empty() && cur.chars().count() + 3 + h.chars().count() > cols {
+                    out.push(std::mem::take(&mut cur));
+                }
+                if !cur.is_empty() {
+                    cur.push_str("   ");
+                }
+                cur.push_str(h);
+            }
+            out.push(cur);
+        }
+        out
     }
 
     pub fn others(&self) -> Vec<(u32, String)> {
@@ -248,8 +278,8 @@ impl App {
     fn set_sel(&mut self, i: usize) {
         match &mut self.overlay {
             Overlay::Bag => self.bag.sel = i,
-            Overlay::GiveTo(s) | Overlay::Person(_, s) | Overlay::Friends(s) | Overlay::Explore(s) | Overlay::Jukebox(s) | Overlay::Cabinet(s) | Overlay::CabOld(_, s) | Overlay::CabPeople(s) | Overlay::CabAdd(s) => *s = i,
-            Overlay::None | Overlay::Wardrobe(_) | Overlay::Furnish => {}
+            Overlay::GiveTo(s) | Overlay::Person(_, s) | Overlay::Friends(s) | Overlay::Explore(s) | Overlay::Jukebox(s) | Overlay::Mine(s) | Overlay::Cabinet(s) | Overlay::CabOld(_, s) | Overlay::CabPeople(s) | Overlay::CabAdd(s) => *s = i,
+            Overlay::None | Overlay::Wardrobe(_) | Overlay::Furnish | Overlay::Welcome => {}
         }
     }
 
@@ -412,13 +442,14 @@ impl App {
                 }
             }
             Overlay::Jukebox(sel) => self.jukebox_choose(sel),
+            Overlay::Mine(sel) => self.mine_choose(sel),
             Overlay::Cabinet(_) | Overlay::CabOld(..) | Overlay::CabPeople(_) | Overlay::CabAdd(_) => self.cabinet_choose(),
             Overlay::Explore(sel) => {
                 if let Some(f) = self.found.get(sel).cloned() {
                     self.go(&f.addr, Some(&f.key));
                 }
             }
-            Overlay::None | Overlay::Wardrobe(_) | Overlay::Furnish => {}
+            Overlay::None | Overlay::Wardrobe(_) | Overlay::Furnish | Overlay::Welcome => {}
         }
     }
 }

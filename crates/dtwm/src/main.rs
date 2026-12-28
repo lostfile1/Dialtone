@@ -505,8 +505,11 @@ impl Wm {
         let (tx, ty, tw, th) = (B, B, fw - 2 * B, T - 2);
         let (main, second) = if on { (ui.theme.title, ui.theme.title2) } else { (pal::TITLE_OFF, pal::SHADE) };
         ui.fill(f, main, tx, ty, tw, th);
-        let stripes_w = (tw / 3).min(160);
-        let sx0 = tx + tw - stripes_w - 3 * BTN - 12;
+        // the stripes give way to a long title
+        let room = tw - 3 * BTN - 12;
+        let want = 14 + ui.text_w(&c.title);
+        let stripes_w = (tw / 3).min(160).min(room - want).max(24);
+        let sx0 = tx + room - stripes_w;
         let mut k = 0;
         while k * 6 < stripes_w {
             ui.fill(f, second, sx0 + k * 6, ty, 1 + k / 4, th);

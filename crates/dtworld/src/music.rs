@@ -263,6 +263,7 @@ impl App {
         if self.jukebox().is_none() {
             return self.say(pal::TITLE, "There is no jukebox in this room. It is in the furniture list.".into());
         }
+        self.tried(tour::PLAY);
         self.overlay = Overlay::Jukebox(0);
         self.send(C2S::Tracks);
     }

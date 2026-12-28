@@ -93,6 +93,7 @@ impl App {
     }
 
     pub fn open_game(&mut self, kind: &str, piece: u32) {
+        self.tried(tour::PLAY);
         if kind == "checkers" {
             self.close_game();
             self.games.want = Some(piece);

@@ -76,6 +76,7 @@ impl App {
 
     pub fn chat_key(&mut self, k: Key, ctrl: bool) {
         match k {
+            Key::Char('v' | 'V') if ctrl => self.ask_paste(self.chat.win),
             Key::Char(c) if !ctrl && self.chat.input.len() < 900 => self.chat.input.push(c),
             Key::Backspace => {
                 self.chat.input.pop();

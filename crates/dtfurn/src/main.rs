@@ -91,7 +91,7 @@ fn main() -> Res<()> {
             match ev {
                 Event::KeyPress(e) => {
                     let st = u16::from(e.state);
-                    m.key(keys.lookup(e.detail, st & 1 != 0), st & 4 != 0);
+                    m.key(keys.lookup(e.detail, st), st & 4 != 0);
                 }
                 Event::ButtonPress(e) => m.press(e.event_x as i32, e.event_y as i32, e.detail),
                 Event::MotionNotify(e) if m.drawing => m.paint(e.event_x as i32, e.event_y as i32, u16::from(e.state) & 0x400 != 0),
@@ -99,11 +99,10 @@ fn main() -> Res<()> {
                     m.drawing = false;
                     m.last = None;
                 }
-                Event::ClientMessage(e) if e.data.as_data32()[0] == del => {
-                    if m.may_drop("Close again to throw it away, or Save first.") {
+                Event::ClientMessage(e) if e.data.as_data32()[0] == del
+                    && m.may_drop("Close again to throw it away, or Save first.") => {
                         return Ok(());
                     }
-                }
                 _ => {}
             }
             next = m.ui.conn.poll_for_event()?;

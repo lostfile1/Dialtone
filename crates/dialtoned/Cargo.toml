@@ -9,3 +9,4 @@ proto = { path = "../proto" }
 serde.workspace = true
 serde_json.workspace = true
 png.workspace = true
+libc.workspace = true

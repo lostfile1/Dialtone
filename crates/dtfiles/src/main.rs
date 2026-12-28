@@ -66,7 +66,7 @@ fn main() -> Res<()> {
         let mut next = Some(ev);
         while let Some(ev) = next {
             match ev {
-                Event::KeyPress(e) => f.key(keys.lookup(e.detail, u16::from(e.state) & 1 != 0)),
+                Event::KeyPress(e) => f.key(keys.lookup(e.detail, u16::from(e.state))),
                 Event::ButtonPress(e) => f.click(e),
                 Event::ConfigureNotify(e) => {
                     let (nw, nh) = (e.width as i32, e.height as i32);
@@ -186,7 +186,7 @@ impl Files {
     fn click(&mut self, e: ButtonPressEvent) {
         let (x, y) = (e.event_x as i32, e.event_y as i32);
         let rows = self.rows();
-        match u8::from(e.detail) {
+        match e.detail {
             4 => self.top = self.top.saturating_sub(3),
             5 => self.top = (self.top + 3).min(self.entries.len().saturating_sub(rows)),
             1 => {
@@ -261,7 +261,7 @@ impl Files {
         if self.entries.is_empty() {
             ui.text(b, 20, HEAD + 12, pal::SHADE, pal::PAPER, "This folder is empty.");
         }
-        let foot = if self.note.is_empty() { format!("{} items", self.entries.len()) } else { self.note.clone() };
+        let foot = if self.note.is_empty() { format!("{} item{}", self.entries.len(), if self.entries.len() == 1 { "" } else { "s" }) } else { self.note.clone() };
         ui.text(b, 10, h - FOOT + (FOOT - ch) / 2, pal::BLACK, pal::FACE, &foot);
         let _ = ui.conn.copy_area(b, self.win, ui.gc, 0, 0, 0, 0, w.max(1) as u16, h.max(1) as u16);
     }

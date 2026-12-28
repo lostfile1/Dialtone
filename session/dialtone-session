@@ -9,9 +9,11 @@ WM=$!
 sleep 0.3
 dtdesk &
 DESK=$!
+dtworld --start-own
 dtworld &
 WORLD=$!
 dtsync &
 SYNC=$!
 dtpanel
+dtworld --stop-own
 kill $SYNC $WORLD $DESK $WM 2>/dev/null

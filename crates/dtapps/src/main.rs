@@ -48,7 +48,7 @@ fn main() -> Res<()> {
             match ev {
                 Event::KeyPress(e) => {
                     let st = u16::from(e.state);
-                    if !a.key(keys.lookup(e.detail, st & 1 != 0), st & 4 != 0) {
+                    if !a.key(keys.lookup(e.detail, st), st & 4 != 0) {
                         return Ok(());
                     }
                 }

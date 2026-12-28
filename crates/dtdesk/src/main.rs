@@ -165,7 +165,7 @@ impl Desk {
     fn menu_row(&self, x: i32, y: i32) -> Option<usize> {
         let m = self.menu.as_ref()?;
         let i = (y - 4).div_euclid(self.row_h());
-        (x >= 0 && x < MENU_W && i >= 0 && (i as usize) < m.items.len()).then_some(i as usize)
+        ((0..MENU_W).contains(&x) && i >= 0 && (i as usize) < m.items.len()).then_some(i as usize)
     }
 
     fn choose(&mut self, about: Option<usize>, row: usize) {

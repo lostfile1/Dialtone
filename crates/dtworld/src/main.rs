@@ -14,6 +14,7 @@ mod furnish;
 mod games;
 mod lists;
 mod music;
+mod tour;
 
 use dtnet::{Friend, Me};
 use dtui::{pal, Key, Res, Ui};
@@ -34,7 +35,7 @@ const TS: i32 = 32; // tile size in pixels
 const FRESH: Duration = Duration::from_secs(7);
 
 /// Buttons on the start screen, and the function key that does the same.
-const MENU_BUTTONS: [(&str, u8); 5] = [("Explore F2", 2), ("Friends F3", 3), ("Mail F4", 4), ("Inventory F5", 5), ("Wardrobe F6", 6)];
+const MENU_BUTTONS: [(&str, u8); 6] = [("Explore F2", 2), ("Friends F3", 3), ("Mail F4", 4), ("Inventory F5", 5), ("Look F6", 6), ("My World F7", 7)];
 
 /// Everything we are allowed to say to a world, encrypted on the way out.
 struct Outbox {
@@ -105,6 +106,9 @@ enum News {
 }
 
 struct App {
+    /// when Esc was pressed with nothing left to close
+    leaving: Option<Instant>,
+    tour: tour::Tour,
     cab: cabinet::Cab,
     /// where the world we are in is
     addr: String,
@@ -234,12 +238,28 @@ fn ask(prompt: &str) -> String {
 
 fn main() -> Res<()> {
     let mut start: Option<String> = None;
+    let mut tour = false;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--nick" => {
                 let n = args.next().unwrap_or_else(|| usage());
                 dtnet::write_file(&config_dir().join("nick"), &n)?;
+            }
+            "--tour" => {
+                dtui::set_setting("tour", "again");
+                tour = true;
+            }
+            "--start-own" => {
+                // only if there is one
+                if dtnet::own::exists() {
+                    dtnet::own::start()?;
+                }
+                return Ok(());
+            }
+            "--stop-own" => {
+                dtnet::own::stop();
+                return Ok(());
             }
             "--whoami" => {
                 let id = dtnet::identity()?;
@@ -266,6 +286,8 @@ fn main() -> Res<()> {
             _ => start = Some(a),
         }
     }
+    // someone who has never been here before
+    let new = !config_dir().join("identity.key").exists() && dtui::setting("tour").is_none();
     dtui::add_own_dir_to_path();
     let ident = Arc::new(dtnet::identity()?);
     let me = ident.public_hex();
@@ -273,10 +295,23 @@ fn main() -> Res<()> {
     let _ = std::fs::create_dir_all(dtnet::items_dir());
 
     let ui = Ui::new()?;
+    // the tour goes to the world browser that is open, if one is
+    let open = ui.atom("_DIALTONE_WORLD");
+    let other = ui.conn.get_selection_owner(open)?.reply()?.owner;
+    if tour && other != 0 {
+        ui.announce_settings();
+        let m = ClientMessageEvent::new(32, other, ui.atom("_NET_ACTIVE_WINDOW"), [1, 0, 0, 0, 0]);
+        ui.conn.send_event(false, ui.root, EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY, m)?;
+        ui.conn.get_input_focus()?.reply()?;
+        return Ok(());
+    }
     let (w, h) = (20 * TS, 13 * TS + ui.ch as i32 + 10);
     let mask = EventMask::EXPOSURE | EventMask::KEY_PRESS | EventMask::BUTTON_PRESS | EventMask::POINTER_MOTION | EventMask::STRUCTURE_NOTIFY;
     let win = ui.window(0, 0, w as u16, h as u16, pal::FACE, mask, false)?;
     let del = ui.setup_app(win, "Dialtone World Browser");
+    if other == 0 {
+        ui.conn.set_selection_owner(win, open, x11rb::CURRENT_TIME)?;
+    }
     let buf = ui.conn.generate_id()?;
     ui.conn.create_pixmap(ui.depth, buf, win, w as u16, h as u16)?;
     ui.conn.map_window(win)?;
@@ -287,7 +322,7 @@ fn main() -> Res<()> {
     let furnish = furnish::Furnish::new(&ui, win)?;
     let (news_tx, news_rx) = channel();
     let mut app = App {
-        cab: cabinet::Cab::default(), addr: String::new(),
+        leaving: None, tour: tour::Tour::default(), cab: cabinet::Cab::default(), addr: String::new(),
         games: games::Games::new(&ui, &keys)?, sound: music::Sound::new(), a_reload: ui.atom("_DT_RELOAD"), chat, desk, furnish, log: vec![], alerts: vec![], heard: (0, Instant::now()), pos: (44, 58),
         ui, win, buf, w, h, ident, me, nick: dtnet::nick(), screen: Screen::Menu, bookmarks: dtnet::bookmarks(), friends: dtnet::friends(), whereabouts: vec![],
         share: dtui::setting("share").as_deref() == Some("on"), sel: 0, input: String::new(), msg: String::new(), frame: 0, look: Look::default(), sprite: None,
@@ -299,6 +334,10 @@ fn main() -> Res<()> {
         app.set_picture(true);
     }
     app.peek();
+    app.tour.resume();
+    if tour || (new && start.is_none()) {
+        app.welcome();
+    }
     if let Some(a) = start {
         app.visit(&a);
     }
@@ -313,7 +352,7 @@ fn main() -> Res<()> {
             match ev {
                 Event::KeyPress(e) => {
                     let st = u16::from(e.state);
-                    let k = keys.lookup(e.detail, st & 1 != 0);
+                    let k = keys.lookup(e.detail, st);
                     if e.event == app.games.win {
                         app.game_key(k)
                     } else if e.event == app.desk.win {
@@ -337,10 +376,17 @@ fn main() -> Res<()> {
                 Event::PropertyNotify(e) if e.atom == app.a_reload => {
                     app.ui.theme = dtui::Theme::load();
                     app.sound.settings();
+                    if dtui::setting("tour").as_deref() == Some("again") {
+                        app.welcome();
+                    }
                     app.tune_in();
                     app.mind_volume();
                 }
-                Event::SelectionNotify(e) => app.pasted(e.property),
+                Event::SelectionNotify(e) => {
+                    if !app.paste_line(e.requestor, e.property) {
+                        app.pasted(e.property)
+                    }
+                }
                 Event::SelectionRequest(e) => app.lend_clipboard(e),
                 Event::ButtonPress(e) if e.event == app.chat.win => match e.detail {
                     4 => app.scroll_chat(3),
@@ -387,6 +433,7 @@ fn main() -> Res<()> {
         app.walk();
         app.raise_alerts();
         app.mind_volume();
+        app.mind_tour();
         app.pump_desk();
         dirty |= app.pump_cabinet();
         app.pump_game();
@@ -436,13 +483,25 @@ impl App {
     fn go(&mut self, addr: &str, expect: Option<&str>) {
         self.nick = dtnet::nick();
         let me = Me { nick: self.nick.clone(), look: self.look, sprite: self.sprite.clone(), visible_to: if self.share { self.friends.iter().map(|f| f.key.clone()).collect() } else { vec![] } };
-        match connect(addr, expect, &self.ident, &me) {
+        let mut met = connect(addr, expect, &self.ident, &me);
+        // our own world is asleep, or was never made
+        if met.is_err() && addr == dtnet::own::ADDR && !dtnet::own::running() {
+            self.msg = "Starting your own world...".into();
+            self.draw();
+            self.ui.flush();
+            met = match dtnet::own::start() {
+                Ok(()) => connect(addr, expect, &self.ident, &me),
+                Err(e) if e.starts_with("another") => met,
+                Err(e) => Err(e),
+            };
+        }
+        match met {
             Ok((s, owner)) => {
                 self.ui.set_title(self.win, &format!("{} - Dialtone", s.name));
                 self.ui.set_title(self.chat.win, &format!("Chat - {}", s.name));
-                self.log.push((pal::TITLE, format!("Arrived in {}. Arrows or click to walk; click a person to talk, give or befriend.", s.name)));
+                self.log.push((pal::TITLE, format!("Arrived in {}.", s.name)));
                 if owner {
-                    self.log.push((pal::TITLE, "This is your world: B builds, /door makes rooms, /help lists the rest.".into()));
+                    self.log.push((pal::TITLE, "This is your world. /help lists what you can do in it.".into()));
                 }
                 // re-read: another window may have added some
                 self.bookmarks = dtnet::bookmarks();
@@ -476,7 +535,7 @@ impl App {
                 self.hold(h);
             }
             Err(e) => {
-                let note = format!("Could not go to {addr}: {e}");
+                let note = format!("Could not go to {addr}: {e}.").replace("..", ".");
                 self.say(pal::HOT, note);
             }
         }
@@ -496,6 +555,7 @@ impl App {
     }
 
     fn leave(&mut self, why: &str) {
+        self.leaving = None;
         self.close_game();
         self.close_desk();
         self.drop_transfers();
@@ -730,11 +790,14 @@ impl App {
                 let mine = id == s.you;
                 let portal = if mine { s.portals.iter().find(|p| p.x == x && p.y == y).cloned() } else { None };
                 self.footstep(x, y, mine);
+                if mine {
+                    self.tried(tour::WALK);
+                }
                 return portal;
             }
             S2C::Room { room, w, h, tiles, players, portals, items, doors, furniture, can_build } => {
                 if let Some(t) = read_map(w, h, &tiles) {
-                    self.log.push((pal::SHADE, if room == "main" { format!("Back outside in {}.", s.name) } else { format!("You are in {}.", clean_text(&room, 30)) }));
+                    self.log.push((pal::SHADE, if room == "main" { format!("Back outside in {}.", s.name) } else { format!("You went into {}.", clean_text(&room, 30)) }));
                     (s.room, s.w, s.h, s.tiles, s.players, s.portals, s.items, s.doors) = (room, w, h, t, people(players), portals, items, doors);
                     s.furniture = furniture;
                     s.can_build = can_build;
@@ -944,7 +1007,12 @@ impl App {
             }
             "/accept" => self.accept_file(),
             "/decline" => self.decline_file(),
-            _ => self.send(C2S::Chat { text: line.to_string() }),
+            _ => {
+                if !line.starts_with('/') {
+                    self.tried(tour::TALK);
+                }
+                self.send(C2S::Chat { text: line.to_string() })
+            }
         }
     }
 
@@ -968,7 +1036,11 @@ impl App {
             }
             4 => dtui::spawn("dtmail"),
             5 => self.open_bag(),
-            6 => self.overlay = Overlay::Wardrobe(0),
+            6 => {
+                self.tried(tour::LOOK);
+                self.overlay = Overlay::Wardrobe(0)
+            }
+            7 => self.my_world(),
             _ => {}
         }
     }
@@ -979,6 +1051,9 @@ impl App {
         }
         if self.overlay == Overlay::Furnish {
             return self.furnish_key(k);
+        }
+        if self.overlay == Overlay::Welcome {
+            return self.welcome_key(k);
         }
         if self.overlay != Overlay::None {
             return self.list_key(k);
@@ -995,6 +1070,7 @@ impl App {
                         dtnet::save_bookmarks(&self.bookmarks);
                     }
                 }
+                Key::Char('v' | 'V') if ctrl => self.ask_paste(self.win),
                 Key::Char(c) if !ctrl && self.input.len() < 200 => self.input.push(c),
                 Key::Backspace => {
                     self.input.pop();
@@ -1036,7 +1112,12 @@ impl App {
                     // then building, then the world
                     Key::Escape if self.furnish.carry.is_some() => self.furnish.carry = None,
                     Key::Escape if s.build => s.build = false,
-                    Key::Escape => self.leave(""),
+                    // and that only if it is meant
+                    Key::Escape if self.leaving.is_some_and(|l| l.elapsed() < Duration::from_secs(4)) => self.leave(""),
+                    Key::Escape => {
+                        self.leaving = Some(Instant::now());
+                        self.say(pal::TITLE, "Press Esc again to leave this world.".into());
+                    }
                     Key::Tab => self.function(6),
                     Key::Char(c) => match c.to_ascii_lowercase() {
                         'b' if s.can_build => {
@@ -1125,13 +1206,16 @@ impl App {
 
     fn camera(&self, s: &Session) -> (i32, i32) {
         let (px, py) = s.players.get(&s.you).map(|p| (p.x, p.y)).unwrap_or((s.w / 2, s.h / 2));
-        (px * TS + TS / 2 - self.w / 2, py * TS + TS / 2 - self.map_h() / 2)
+        // follow us, but don't show what lies beyond the edges; a room that
+        // fits sits still in the middle
+        let along = |at: i32, size: i32, view: i32| if size <= view { (size - view) / 2 } else { (at * TS + TS / 2 - view / 2).clamp(0, size - view) };
+        (along(px, s.w * TS, self.w), along(py, s.h * TS, self.map_h() - self.tour_room()))
     }
 
     /// x and width of a start-screen button.
     fn menu_button(&self, i: usize) -> (i32, i32) {
-        let w = |i: usize| self.ui.text_w(MENU_BUTTONS[i].0) + 16;
-        (14 + (0..i).map(|j| w(j) + 6).sum::<i32>(), w(i))
+        let w = |i: usize| self.ui.text_w(MENU_BUTTONS[i].0) + 10;
+        (14 + (0..i).map(|j| w(j) + 5).sum::<i32>(), w(i))
     }
 
     /// First row's y, row height, rows shown and first bookmark shown.
@@ -1146,6 +1230,7 @@ impl App {
             Overlay::None => {}
             Overlay::Wardrobe(_) => return,
             Overlay::Furnish => return self.furnish_click(x, y),
+            Overlay::Welcome => return self.click_welcome(x, y),
             _ => return self.list_click(x, y),
         }
         if matches!(self.screen, Screen::Menu) {
@@ -1163,6 +1248,9 @@ impl App {
                 let a = self.bookmarks[i].0.clone();
                 self.visit(&a);
             }
+            return;
+        }
+        if self.click_tour(x, y) {
             return;
         }
         let mh = self.map_h();

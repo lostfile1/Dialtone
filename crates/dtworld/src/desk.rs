@@ -103,7 +103,7 @@ pub struct Desk {
     /// we pressed Space on something, so its window should come forward
     pub asked: bool,
     /// what we last copied, for whoever pastes it
-    clip: String,
+    pub clip: String,
 }
 
 impl Desk {
@@ -770,7 +770,7 @@ impl App {
         }
         let img = c.get_image(ImageFormat::Z_PIXMAP, p, 0, 0, BOARD_W as u16, BOARD_H as u16, !0).map_err(|x| e(&x))?.reply().map_err(|x| e(&x));
         let _ = c.free_pixmap(p);
-        Ok(img?.data.chunks_exact(4).flat_map(|q| [q[2], q[1], q[0]]).collect())
+        Ok(img?.data.as_chunks::<4>().0.iter().flat_map(|q| [q[2], q[1], q[0]]).collect())
     }
 
     // ---- drawing ----

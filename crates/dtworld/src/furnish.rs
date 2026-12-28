@@ -43,8 +43,8 @@ pub struct Furnish {
     pub mouse: (i32, i32),
 }
 
-const CW: i32 = 90;
-const CH: i32 = 90;
+const CW: i32 = 100;
+const CH: i32 = 96;
 const COLS: usize = 6;
 const TABS: [&str; 4] = ["Standard", "This world", "My own", "Make one..."];
 
@@ -373,10 +373,14 @@ impl App {
                 ui.fill(b, ui.theme.accent, cx + 1, cy + 1, CW - 2, CH - 2);
             }
             if let Some(s) = self.furnish.stamps.get(&(kind.clone(), false, true)) {
-                self.stamp(kind, false, true, cx + (CW - s.w) / 2, cy + 4 + (64 - s.h) / 2);
+                self.stamp(kind, false, true, cx + (CW - s.w) / 2, cy + 2 + (64 - s.h) / 2);
             }
-            let l: String = name.chars().take(((CW - 6) / ui.cw as i32) as usize).collect();
-            ui.text(b, cx + (CW - ui.text_w(&l)) / 2, cy + CH - ch - 4, pal::BLACK, if on { ui.theme.accent } else { 0xcaa46c }, &l);
+            // a long name takes two lines, under a picture that leaves room
+            let mut lines = dtui::wrap(name, ((CW - 4) / ui.cw as i32) as usize);
+            lines.truncate(2);
+            for (k, l) in lines.iter().enumerate() {
+                ui.text(b, cx + (CW - ui.text_w(l)) / 2, cy + CH - 2 - (lines.len() - k) as i32 * (ch - 1), pal::BLACK, if on { ui.theme.accent } else { 0xcaa46c }, l);
+            }
         }
         let fy = gy + rows * CH + 8;
         let what = cells.get(self.furnish.sel).map(|(k, n, by)| {
@@ -390,10 +394,10 @@ impl App {
         let line = if self.furnish.note.is_empty() { what.unwrap_or_default() } else { self.furnish.note.clone() };
         ui.text(b, x + 14, fy, pal::BLACK, pal::FACE, &line.chars().take(((w - 28) / ui.cw as i32) as usize).collect::<String>());
         let hint = match self.furnish.tab {
-            Tab::World => "Click or Enter: take it   Tab: next page   X: remove from world   Esc: close",
-            _ => "Click or Enter: take it   Tab: next page   Esc: close",
+            Tab::World => dtui::hints(&["Enter: take it", "Tab: next page", "X: remove from world", "Esc: close"], ((w - 28) / ui.cw as i32) as usize),
+            _ => "Click or Enter: take it   Tab: next page   Esc: close".into(),
         };
-        ui.text(b, x + 14, fy + ch + 2, pal::SHADE, pal::FACE, hint);
+        ui.text(b, x + 14, fy + ch + 2, pal::SHADE, pal::FACE, &hint);
     }
 
     fn turn_to(&mut self, i: usize) {
@@ -481,6 +485,7 @@ impl App {
         if let Some(d) = self.furnish.def(&c.kind) {
             let (x, y) = self.aim(&d);
             self.send(C2S::Place { kind: c.kind, x, y, flip: c.flip });
+            self.tried(tour::BUILD);
         }
         true
     }

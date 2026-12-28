@@ -83,6 +83,7 @@ impl App {
     }
     /// Look into a cabinet, once we are close enough for the world to agree.
     pub fn open_cabinet(&mut self, piece: u32) {
+        self.tried(tour::PLAY);
         self.cab.want = Some((piece, Instant::now()));
         self.ask_cabinet(piece, String::new());
     }

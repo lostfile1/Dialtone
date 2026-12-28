@@ -8,8 +8,8 @@ use x11rb::protocol::xproto::*;
 use x11rb::protocol::Event;
 
 const W: i32 = 420;
-const H: i32 = 588;
-const ROW: i32 = 30;
+const H: i32 = 540;
+const ROW: i32 = 26;
 const THEME_Y: i32 = 40;
 
 /// What the passphrase box is being used for.
@@ -32,13 +32,13 @@ fn main() -> Res<()> {
     let nick_path = dtui::config_dir().join("nick");
     let mut nick = std::fs::read_to_string(&nick_path).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).unwrap_or_else(|| std::env::var("USER").unwrap_or_else(|_| "guest".into()));
     let mut current = dtui::setting("theme").unwrap_or_else(|| "teal".into());
-    let clock_y = THEME_Y + THEMES.len() as i32 * ROW + 40;
-    let note_y = clock_y + 66;
+    let clock_y = THEME_Y + THEMES.len() as i32 * ROW + 34;
+    let note_y = clock_y + 58;
     let world_y = note_y + 32;
-    let nick_y = world_y + 70;
+    let nick_y = world_y + 62;
     let music = || dtui::setting("music").as_deref() != Some("0");
     let on = |k: &str| dtui::setting(k).as_deref() != Some("off");
-    let key_y = nick_y + 82;
+    let key_y = nick_y + 76;
     let mut ask = Ask::Nothing;
     let mut pass = String::new();
     let mut said = "Your key is you. Lose it and nobody can give it back.".to_string();
@@ -51,8 +51,8 @@ fn main() -> Res<()> {
             let on = *id == current;
             ui.bevel(win, 14, y, W - 28, ROW - 4, !on, if on { pal::PAPER } else { pal::FACE });
             for (k, col) in c.iter().enumerate() {
-                ui.fill(win, pal::DARK, 22 + k as i32 * 22, y + 5, 18, ROW - 14);
-                ui.fill(win, *col, 23 + k as i32 * 22, y + 6, 16, ROW - 16);
+                ui.fill(win, pal::DARK, 22 + k as i32 * 22, y + 4, 18, ROW - 12);
+                ui.fill(win, *col, 23 + k as i32 * 22, y + 5, 16, ROW - 14);
             }
             ui.text(win, 122, y + (ROW - 4 - ui.ch as i32) / 2, pal::BLACK, if on { pal::PAPER } else { pal::FACE }, name);
         }
@@ -67,7 +67,7 @@ fn main() -> Res<()> {
         ui.text(win, 14, nick_y - 22, pal::BLACK, pal::FACE, "Nickname in worlds (type to change)");
         ui.bevel(win, 14, nick_y, W - 28, 26, false, pal::WHITE);
         ui.text(win, 22, nick_y + (26 - ui.ch as i32) / 2, pal::BLACK, pal::WHITE, &format!("{nick}_"));
-        ui.text(win, 14, nick_y + 36, pal::SHADE, pal::FACE, "Your key tag is always added after it.");
+        ui.text(win, 14, nick_y + 32, pal::SHADE, pal::FACE, "Your key tag is always added after it.");
         ui.text(win, 14, key_y - 22, pal::BLACK, pal::FACE, "Your key, items, friends and letters");
         if ask == Ask::Nothing {
             ui.button(win, 14, key_y, 150, 26, "Back up...", false);
@@ -96,21 +96,21 @@ fn main() -> Res<()> {
                     current = THEMES[i as usize].0.to_string();
                     dtui::set_setting("theme", &current);
                     changed = true;
-                } else if y >= clock_y && y < clock_y + 26 && x >= 14 && x < 262 {
+                } else if y >= clock_y && y < clock_y + 26 && (14..262).contains(&x) {
                     dtui::set_setting("clock", if x < 138 { "24" } else { "12" });
                     changed = true;
-                } else if y >= note_y && y < note_y + 26 && x >= 14 && x < 322 {
+                } else if y >= note_y && y < note_y + 26 && (14..322).contains(&x) {
                     let k = if x < 168 { "popups" } else { "sounds" };
                     dtui::set_setting(k, if on(k) { "off" } else { "on" });
                     changed = true;
-                } else if y >= world_y && y < world_y + 26 && x >= 14 && x < 322 {
+                } else if y >= world_y && y < world_y + 26 && (14..322).contains(&x) {
                     if x < 168 {
                         dtui::set_setting("fx", if on("fx") { "off" } else { "on" });
                     } else {
                         dtui::set_setting("music", if music() { "0" } else { "6" });
                     }
                     changed = true;
-                } else if ask == Ask::Nothing && y >= key_y && y < key_y + 26 && x >= 14 && x < 322 {
+                } else if ask == Ask::Nothing && y >= key_y && y < key_y + 26 && (14..322).contains(&x) {
                     let file = dtnet::backup_path().display().to_string();
                     if x < 168 {
                         ask = Ask::Backup;
@@ -121,7 +121,7 @@ fn main() -> Res<()> {
                     }
                 }
             }
-            Event::KeyPress(e) if ask != Ask::Nothing => match keys.lookup(e.detail, u16::from(e.state) & 1 != 0) {
+            Event::KeyPress(e) if ask != Ask::Nothing => match keys.lookup(e.detail, u16::from(e.state)) {
                 Key::Char(c) if pass.len() < 200 => pass.push(c),
                 Key::Backspace => {
                     pass.pop();
@@ -154,7 +154,7 @@ fn main() -> Res<()> {
             },
             Event::KeyPress(e) => {
                 let before = nick.clone();
-                match keys.lookup(e.detail, u16::from(e.state) & 1 != 0) {
+                match keys.lookup(e.detail, u16::from(e.state)) {
                     Key::Char(c) if (c.is_ascii_alphanumeric() || c == '_' || c == '-') && nick.len() < 16 => nick.push(c),
                     Key::Backspace => {
                         nick.pop();

@@ -900,7 +900,36 @@ fn new_world() -> World {
     };
     world.rooms.insert(MAIN.into(), Room::new(w, h, default_map(w, h)));
     add_interior(&mut world, MAIN, w - 11, 10, "house");
+    furnish_start(&mut world);
     world
+}
+
+/// Something to see and do in a world that has only just been made.
+fn furnish_start(world: &mut World) {
+    let note = |x, y, text: &str| WorldItem { x, y, kind: KIND_NOTE, name: "Dialtone".into(), file: None, note: Some(text.into()), thing: None, by: String::new() };
+    let main = world.rooms.get_mut(MAIN).unwrap();
+    let (sx, sy) = main.spawn_point();
+    main.items.push(note(sx + 2, sy, "Hello! This world is running on somebody's own computer. Its owner can change all of it: the ground, the rooms and what stands in them. The path to the right leads to the house. /pickup clears this note away."));
+    let bench = |id, x, y| Furn { id, kind: "bench".into(), x, y, flip: false };
+    main.furniture.extend([bench(1, sx - 4, sy - 1), bench(2, sx + 5, sy + 1)]);
+    let mut things = vec![];
+    if let Some(h) = world.rooms.get_mut("house") {
+        for (i, (kind, x, y)) in [
+            ("bookshelf", 1, 1), ("clock", 3, 1), ("jukebox", 4, 1), ("fireplace", 7, 1), ("calendar", 10, 1), ("cabinet", 11, 1), ("arcade", 14, 1),
+            ("rug", 6, 4), ("armchair", 6, 4), ("sofa", 7, 6), ("lamp", 9, 4),
+            ("stool", 2, 5), ("checkers", 3, 5), ("stool", 4, 5),
+            ("plant", 1, 9), ("fishtank", 13, 6), ("plant", 14, 9),
+        ].into_iter().enumerate() {
+            h.furniture.push(Furn { id: i as u32 + 1, kind: kind.into(), x, y, flip: false });
+        }
+        h.items.push(note(9, 8, "Most things here do something. Click the jukebox, the arcade cabinet or the checkers table to play. The calendar and the filing cabinet can be shared with people you choose. The board and the page on the floor are for drawing and writing together."));
+        for (x, kind, name, text) in [(11, KIND_BOARD, "Scribbles", ""), (12, KIND_DOC, "Things to do", "Things to do\n\n[ ] Put some furniture in (U)\n[ ] Add another room (/door NAME)\n[ ] Invite someone over (F7)\n")] {
+            let id = nonce()[..16].to_string();
+            things.push((id.clone(), Thing { name: name.into(), kind, open: true, strokes: vec![], next: 0, text: text.into(), doc: DocHost::new(text), changed: 0, editors: vec![], versions: vec![], kept_at: Some(Instant::now()) }));
+            h.items.push(WorldItem { x, y: 8, kind, name: name.into(), file: None, note: None, thing: Some(id), by: String::new() });
+        }
+    }
+    world.things.extend(things);
 }
 
 fn load_world(text: &str, path: &std::path::Path) -> Result<World, String> {
@@ -1010,6 +1039,13 @@ impl Bucket {
     }
 }
 
+/// Set when we have been asked to stop.
+static STOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+extern "C" fn asked_to_stop(_: libc::c_int) {
+    STOP.store(true, Ordering::Relaxed);
+}
+
 fn main() {
     let mut listen = format!("0.0.0.0:{DEFAULT_PORT}");
     let mut data = PathBuf::from("world.json");
@@ -1090,12 +1126,22 @@ fn main() {
             }
         });
     }
+    // closing the terminal, Ctrl+C and `kill` all save first
+    for s in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
+        // SAFETY: the handler only sets a flag
+        unsafe { libc::signal(s, asked_to_stop as extern "C" fn(libc::c_int) as libc::sighandler_t) };
+    }
     {
         let state = state.clone();
         std::thread::spawn(move || {
             for n in 0u32.. {
                 std::thread::sleep(Duration::from_millis(40));
                 let mut st = state.lock().unwrap();
+                if STOP.load(Ordering::Relaxed) {
+                    st.save();
+                    println!("dialtoned: saved, stopping");
+                    std::process::exit(0);
+                }
                 st.feed();
                 if n % 6 == 0 {
                     st.mind_jukeboxes();
@@ -2086,7 +2132,7 @@ fn command(st: &mut State, id: u32, is_owner: bool, cmd: &str) {
         "undoor" => {
             // you can't stand on a door (it moves you), so use the nearest one
             let here = st.clients[&id].room.clone();
-            let Some(d) = st.room(id).doors.iter().filter(|d| (d.x - px).abs() + (d.y - py).abs() <= 1).cloned().next() else {
+            let Some(d) = st.room(id).doors.iter().filter(|d| (d.x - px).abs() + (d.y - py).abs() <= 1).next().cloned() else {
                 return st.info(id, "Stand next to the door you want to remove.");
             };
             if d.to == MAIN || st.clients.values().any(|c| c.room == d.to) {

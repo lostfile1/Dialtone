@@ -102,7 +102,7 @@ impl Run {
         }
         self.events.clear();
         self.tick += 1;
-        if self.tick % 600 == 0 {
+        if self.tick.is_multiple_of(600) {
             self.events.push(Event::Level);
         }
         self.safe = self.safe.saturating_sub(1);

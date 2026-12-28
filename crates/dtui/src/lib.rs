@@ -138,6 +138,8 @@ pub struct Ui {
     pub ch: i16,
     pub ascent: i16,
     pub theme: Theme,
+    /// which characters the font can draw, if it goes beyond basic English
+    glyphs: Option<Vec<bool>>,
 }
 
 pub type Res<T> = Result<T, Box<dyn Error>>;
@@ -149,9 +151,12 @@ impl Ui {
         let (root, depth, visual, sw, sh) = (s.root, s.root_depth, s.root_visual, s.width_in_pixels, s.height_in_pixels);
         let font = conn.generate_id()?;
         let mut opened = false;
-        for name in ["9x15bold", "9x15", "8x13", "fixed"] {
+        let mut wide = false;
+        // the same letters, first with those of other languages too
+        for name in ["-misc-fixed-bold-r-normal--15-140-75-75-c-90-iso10646-1", "-misc-fixed-medium-r-normal--15-140-75-75-c-90-iso10646-1", "9x15bold", "9x15", "-misc-fixed-medium-r-normal--13-120-75-75-c-80-iso10646-1", "8x13", "fixed"] {
             if conn.open_font(font, name.as_bytes())?.check().is_ok() {
                 opened = true;
+                wide = name.ends_with("10646-1");
                 break;
             }
         }
@@ -159,6 +164,17 @@ impl Ui {
             return Err("no usable X font (not even 'fixed')".into());
         }
         let q = conn.query_font(font)?.reply()?;
+        let glyphs = wide.then(|| {
+            let mut g = vec![false; 0x1_0000];
+            let (lo, hi) = (q.min_char_or_byte2 as usize, q.max_char_or_byte2 as usize);
+            for (i, c) in q.char_infos.iter().enumerate() {
+                let at = ((q.min_byte1 as usize + i / (hi - lo + 1)) << 8) + lo + i % (hi - lo + 1);
+                if let Some(x) = g.get_mut(at) {
+                    *x = c.character_width > 0;
+                }
+            }
+            g
+        });
         let gc = conn.generate_id()?;
         conn.create_gc(gc, root, &CreateGCAux::new().font(font).graphics_exposures(0))?;
         Ok(Ui {
@@ -173,6 +189,7 @@ impl Ui {
             ch: q.font_ascent + q.font_descent,
             ascent: q.font_ascent,
             theme: Theme::load(),
+            glyphs,
         })
     }
 
@@ -190,13 +207,15 @@ impl Ui {
     /// Give a normal application window a title and a close protocol.
     pub fn setup_app(&self, win: Window, title: &str) -> Atom {
         let del = self.atom("WM_DELETE_WINDOW");
-        let _ = self.conn.change_property8(PropMode::REPLACE, win, AtomEnum::WM_NAME, AtomEnum::STRING, title.as_bytes());
+        self.set_title(win, title);
         let _ = self.conn.change_property32(PropMode::REPLACE, win, self.atom("WM_PROTOCOLS"), AtomEnum::ATOM, &[del]);
         del
     }
 
     pub fn set_title(&self, win: Window, title: &str) {
-        let _ = self.conn.change_property8(PropMode::REPLACE, win, AtomEnum::WM_NAME, AtomEnum::STRING, title.as_bytes());
+        let plain: Vec<u8> = title.chars().map(|c| if (c as u32) < 256 { c as u8 } else { b'?' }).collect();
+        let _ = self.conn.change_property8(PropMode::REPLACE, win, AtomEnum::WM_NAME, AtomEnum::STRING, &plain);
+        let _ = self.conn.change_property8(PropMode::REPLACE, win, self.atom("_NET_WM_NAME"), self.atom("UTF8_STRING"), title.as_bytes());
     }
 
     pub fn fill(&self, d: Drawable, color: u32, x: i32, y: i32, w: i32, h: i32) {
@@ -223,6 +242,14 @@ impl Ui {
 
     /// Draw text with its top-left corner at (x, y), on a solid background.
     pub fn text(&self, d: Drawable, x: i32, y: i32, fg: u32, bg: u32, s: &str) {
+        if let Some(g) = &self.glyphs {
+            let chars: Vec<Char2b> = s.chars().take(250).map(|c| if g.get(c as usize) == Some(&true) { c as u16 } else { b'?' as u16 }).map(|c| Char2b { byte1: (c >> 8) as u8, byte2: c as u8 }).collect();
+            if !chars.is_empty() {
+                let _ = self.conn.change_gc(self.gc, &ChangeGCAux::new().foreground(fg).background(bg));
+                let _ = self.conn.image_text16(d, self.gc, x as i16, (y + self.ascent as i32) as i16, &chars);
+            }
+            return;
+        }
         let bytes: Vec<u8> = s.chars().map(|c| if (' '..='~').contains(&c) { c as u8 } else { b'?' }).take(250).collect();
         if bytes.is_empty() {
             return;
@@ -286,7 +313,7 @@ impl Ui {
         let s = self.conn.setup();
         let (min, max) = (s.min_keycode, s.max_keycode);
         let r = self.conn.get_keyboard_mapping(min, max - min + 1)?.reply()?;
-        Ok(Keymap { min, per: r.keysyms_per_keycode as usize, syms: r.keysyms })
+        Ok(Keymap { min, per: r.keysyms_per_keycode as usize, syms: r.keysyms, dead: std::cell::Cell::new(None) })
     }
 }
 
@@ -314,6 +341,8 @@ pub struct Keymap {
     min: u8,
     per: usize,
     syms: Vec<u32>,
+    /// an accent waiting for its letter
+    dead: std::cell::Cell<Option<usize>>,
 }
 
 impl Keymap {
@@ -322,34 +351,156 @@ impl Keymap {
         (0..self.syms.len() / self.per.max(1)).find(|i| self.syms[i * self.per] == sym).map(|i| self.min + i as u8)
     }
 
-    pub fn lookup(&self, code: u8, shift: bool) -> Key {
+    /// What a key press means, given the state of Shift, Caps Lock and the
+    /// rest that came with it.
+    pub fn lookup(&self, code: u8, state: u16) -> Key {
+        let (shift, caps, num, altgr) = (state & 1 != 0, state & 2 != 0, state & 0x10 != 0, state & 0x80 != 0);
         let base = (code.saturating_sub(self.min)) as usize * self.per;
-        let get = |i: usize| self.syms.get(base + i).copied().unwrap_or(0);
-        let (s0, s1) = (get(0), if self.per > 1 { get(1) } else { 0 });
-        let sym = if shift {
-            if s1 != 0 { s1 } else if (0x61..=0x7a).contains(&s0) { s0 - 0x20 } else { s0 }
+        let get = |i: usize| if i < self.per { self.syms.get(base + i).copied().unwrap_or(0) } else { 0 };
+        // two symbols for each keyboard layout, then those with AltGr
+        let mut at = if altgr && get(4) != 0 { 4 } else if state & 0x6000 != 0 && get(2) != 0 { 2 } else { 0 };
+        if altgr && at == 0 && get(2) != 0 {
+            at = 2;
+        }
+        let (s0, s1) = (get(at), get(at + 1));
+        let pad = |s: u32| (0xffaa..=0xffb9).contains(&s);
+        let shift = if pad(s1) && !pad(s0) { shift != num } else { shift };
+        let sym = if !shift {
+            s0
+        } else if s1 != 0 {
+            s1
+        } else if (0x61..=0x7a).contains(&s0) {
+            s0 - 0x20
         } else {
             s0
         };
+        if (0xfe50..0xfe50 + ACCENTS.len() as u32).contains(&sym) {
+            self.dead.set(Some((sym - 0xfe50) as usize));
+            return Key::Other;
+        }
+        if let Some(mut c) = keysym_char(sym) {
+            if caps && c.is_alphabetic() {
+                let other: Vec<char> = if c.is_lowercase() { c.to_uppercase().collect() } else { c.to_lowercase().collect() };
+                if let [o] = other[..] {
+                    c = o;
+                }
+            }
+            if let Some(a) = self.dead.take() {
+                let mut pairs = ACCENTS[a].split(' ').filter(|p| !p.is_empty()).map(|p| p.chars());
+                c = pairs.find_map(|mut p| (p.next() == Some(c)).then(|| p.next())).flatten().unwrap_or(c);
+            }
+            return Key::Char(c);
+        }
+        // Shift and its like don't use up a waiting accent
+        if !(0xffe1..=0xffee).contains(&sym) && !(0xfe01..=0xfe13).contains(&sym) {
+            self.dead.set(None);
+        }
         match sym {
-            0x20..=0x7e => Key::Char(sym as u8 as char),
             0xff0d | 0xff8d => Key::Enter,
             0xff08 => Key::Backspace,
             0xff1b => Key::Escape,
-            0xff09 => Key::Tab,
-            0xff51 => Key::Left,
-            0xff52 => Key::Up,
-            0xff53 => Key::Right,
-            0xff54 => Key::Down,
-            0xffb0..=0xffb9 => Key::Char((b'0' + (sym - 0xffb0) as u8) as char),
-            0xffae => Key::Char('.'),
-            0xff50 => Key::Home,
-            0xff57 => Key::End,
-            0xffff => Key::Delete,
-            0xff55 => Key::PageUp,
-            0xff56 => Key::PageDown,
+            0xff09 | 0xfe20 => Key::Tab,
+            0xff51 | 0xff96 => Key::Left,
+            0xff52 | 0xff97 => Key::Up,
+            0xff53 | 0xff98 => Key::Right,
+            0xff54 | 0xff99 => Key::Down,
+            0xff50 | 0xff95 => Key::Home,
+            0xff57 | 0xff9c => Key::End,
+            0xffff | 0xff9f => Key::Delete,
+            0xff55 | 0xff9a => Key::PageUp,
+            0xff56 | 0xff9b => Key::PageDown,
             0xffbe..=0xffc9 => Key::F((sym - 0xffbd) as u8),
             _ => Key::Other,
         }
+    }
+}
+
+/// What each accent key makes of the letter after it, from grave to ogonek.
+const ACCENTS: [&str; 13] = [
+    "aà eè iì oò uù AÀ EÈ IÌ OÒ UÙ nǹ NǸ",
+    "aá eé ií oó uú yý AÁ EÉ IÍ OÓ UÚ YÝ cć CĆ lĺ LĹ nń NŃ rŕ RŔ sś SŚ zź ZŹ ''",
+    "aâ eê iî oô uû AÂ EÊ IÎ OÔ UÛ cĉ CĈ gĝ GĜ hĥ HĤ jĵ JĴ sŝ SŜ wŵ WŴ yŷ YŶ",
+    "aã nñ oõ AÃ NÑ OÕ iĩ IĨ uũ UŨ",
+    "aā eē iī oō uū AĀ EĒ IĪ OŌ UŪ",
+    "aă AĂ gğ GĞ uŭ UŬ eĕ EĔ oŏ OŎ iĭ IĬ",
+    "cċ CĊ eė EĖ gġ GĠ zż ZŻ Iİ",
+    "aä eë iï oö uü yÿ AÄ EË IÏ OÖ UÜ YŸ",
+    "aå AÅ uů UŮ",
+    "oő OŐ uű UŰ",
+    "cč CČ dď DĎ eě EĚ nň NŇ rř RŘ sš SŠ tť TŤ zž ZŽ lľ LĽ",
+    "cç CÇ sş SŞ tţ TŢ kķ KĶ lļ LĻ nņ NŅ gģ GĢ rŗ RŖ",
+    "aą AĄ eę EĘ iį IĮ uų UŲ",
+];
+
+const LATIN2: &str = "\u{a0}Ą˘Ł¤ĽŚ§¨ŠŞŤŹ\u{ad}ŽŻ°ą˛ł´ľśˇ¸šşťź˝žżŔÁÂĂÄĹĆÇČÉĘËĚÍÎĎĐŃŇÓÔŐÖ×ŘŮÚŰÜÝŢßŕáâăäĺćçčéęëěíîďđńňóôőö÷řůúűüýţ˙";
+const CYRILLIC: &str = "юабцдефгхийклмнопярстужвьызшэщчъЮАБЦДЕФГХИЙКЛМНОПЯРСТУЖВЬЫЗШЭЩЧЪ";
+const GREEK: &str = "ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣ ΤΥΦΧΨΩ       αβγδεζηθικλμνξοπρσςτυφχψω";
+
+/// The character a key's symbol stands for.
+fn keysym_char(s: u32) -> Option<char> {
+    let nth = |t: &str, i: u32| t.chars().nth(i as usize).filter(|c| *c != ' ');
+    match s {
+        0x20..=0x7e | 0xa0..=0xff => char::from_u32(s),
+        0x1a0..=0x1ff => nth(LATIN2, s - 0x1a0),
+        0x6a3 => Some('ё'),
+        0x6b3 => Some('Ё'),
+        0x6a4..=0x6af => nth("єѕіїјљњћќґўџ", s - 0x6a4),
+        0x6b4..=0x6bf => nth("ЄЅІЇЈЉЊЋЌҐЎЏ", s - 0x6b4),
+        0x6c0..=0x6ff => nth(CYRILLIC, s - 0x6c0),
+        0x7c1..=0x7f9 => nth(GREEK, s - 0x7c1),
+        0x20ac => Some('€'),
+        0xffb0..=0xffb9 => char::from_u32(s - 0xffb0 + 0x30),
+        0xffaa..=0xffaf => nth("*+,-./", s - 0xffaa),
+        0x100_0100..=0x110_ffff => char::from_u32(s - 0x100_0000).filter(|c| !c.is_control()),
+        _ => None,
+    }
+}
+
+/// As many of these hints, from the first, as fit in `cols`.
+pub fn hints(all: &[&str], cols: usize) -> String {
+    let mut out = String::new();
+    for h in all {
+        if !out.is_empty() && out.chars().count() + 3 + h.chars().count() > cols {
+            break;
+        }
+        if !out.is_empty() {
+            out.push_str("   ");
+        }
+        out.push_str(h);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn keys(syms: &[u32]) -> Keymap {
+        let mut s = syms.to_vec();
+        s.resize(7, 0);
+        s.extend([0xfe51, 0xfe57, 0, 0, 0, 0, 0, 0x65, 0x45, 0, 0, 0x20ac, 0, 0, 0xffe1, 0, 0, 0, 0, 0, 0]);
+        Keymap { min: 8, per: 7, syms: s, dead: Default::default() }
+    }
+    #[test]
+    fn letters_and_accents() {
+        let k = keys(&[0x61, 0x41]);
+        assert_eq!([k.lookup(8, 0), k.lookup(8, 1), k.lookup(8, 2), k.lookup(8, 3)], [Key::Char('a'), Key::Char('A'), Key::Char('A'), Key::Char('a')]);
+        // an accent, Shift, then the letter
+        assert_eq!([k.lookup(9, 0), k.lookup(11, 0), k.lookup(10, 1), k.lookup(10, 0)], [Key::Other, Key::Other, Key::Char('É'), Key::Char('e')]);
+        assert_eq!((k.lookup(9, 1), k.lookup(8, 0)), (Key::Other, Key::Char('ä')));
+        assert_eq!(k.lookup(10, 0x80), Key::Char('€'));
+    }
+    #[test]
+    fn number_pad_and_layouts() {
+        let k = keys(&[0xff95, 0xffb7]);
+        assert_eq!([k.lookup(8, 0), k.lookup(8, 0x10), k.lookup(8, 1), k.lookup(8, 0x11)], [Key::Home, Key::Char('7'), Key::Char('7'), Key::Home]);
+        let k = keys(&[0x66, 0x46, 0x6c1, 0x6e1]);
+        assert_eq!([k.lookup(8, 0), k.lookup(8, 0x2000), k.lookup(8, 0x2001), k.lookup(8, 0x2002)], [Key::Char('f'), Key::Char('а'), Key::Char('А'), Key::Char('А')]);
+        assert_eq!([keysym_char(0x7e1), keysym_char(0x7f9), keysym_char(0x7d2), keysym_char(0x1b3), keysym_char(0x1000_161), keysym_char(0xffaf)], [Some('α'), Some('ω'), Some('Σ'), Some('ł'), Some('š'), Some('/')]);
+        assert!(LATIN2.chars().count() == 96 && CYRILLIC.chars().count() == 64);
+    }
+    #[test]
+    fn hints_fit() {
+        assert_eq!(hints(&["one", "two", "three"], 10), "one   two");
+        assert_eq!(hints(&["much too long"], 4), "much too long");
     }
 }

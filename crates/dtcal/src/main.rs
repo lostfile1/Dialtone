@@ -128,7 +128,7 @@ fn main() -> Res<()> {
             match ev {
                 XEvent::KeyPress(e) => {
                     let st = u16::from(e.state);
-                    a.key(keys.lookup(e.detail, st & 1 != 0), st & 1 != 0, st & 4 != 0);
+                    a.key(keys.lookup(e.detail, st), st & 1 != 0, st & 4 != 0);
                 }
                 XEvent::ButtonPress(e) => match e.detail {
                     1 => a.click(e.event_x as i32, e.event_y as i32),

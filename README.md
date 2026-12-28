@@ -51,9 +51,22 @@ most PCs, `aarch64` for a Raspberry Pi 4/5 or other 64-bit ARM. Then:
     sudo ./install.sh
 
 Log out and choose "Dialtone" at the login screen, or just run `dtworld` in
-the desktop you already use. `sudo ./install.sh --uninstall` takes it out.
+the desktop you already use. The first time, it says hello, makes a small world
+that only you can enter, and shows you round. "Welcome Tour" in the Dial menu
+does that again. `sudo ./install.sh --uninstall` takes it out.
 It needs X11 with its standard bitmap fonts (`xfonts-base` on Debian and
 Ubuntu); `xterm` for the Terminal entry.
+
+### Your own world, and having people over
+
+Press **F7** (My World). Your world runs on your computer while you use
+Dialtone. "Who can come" opens it to others or shuts it again, and "Copy its
+address" gives you the line to send them; they paste it with Ctrl+V at "Go to
+address". People on your network can come straight in. From further away, your
+router has to pass port 4040 on to your computer. Its files are in
+`~/.local/share/dialtone/world/`.
+
+For a world that is always on, run `dialtoned` on a server; see below.
 
 ## Build it yourself
 
@@ -71,8 +84,9 @@ in becomes the owner, so on a public address always pass it.
 | Option | Does |
 |--------|------|
 | `--listen ADDR:PORT` | default `0.0.0.0:4040` |
-| `--data FILE` | the world, default `world.json`; its key goes beside it as `.key`, dropped files in `.files/`, version history in `.history/`, made furniture in `.furniture/`, songs in `.music/` |
+| `--data FILE` | the world, default `world.json`; its key goes beside it as `.key`, dropped files in `.files/`, version history in `.history/`, made furniture in `.furniture/`, songs in `.music/`, cabinets and calendars in `.cabinets/` |
 | `--max N` | most players at once, default 64 (the owner always gets in) |
+| `--shared MEGABYTES` | how much its cabinets and calendars may hold, default 1024 |
 | `--tiles SHEET.png` | the world's own tiles: 128x16, eight 16x16 tiles in the order grass, water, wall, floor, path, tree, sand, flowers. `--tiles none` goes back. See `examples/night-tiles.png` |
 
 It prints an invite, `HOST:PORT/KEY`. Someone who types the whole thing is
@@ -91,7 +105,8 @@ certain to reach your world and nobody else's.
 | J | the jukebox, if there is one |
 | Tab | wardrobe, including your own 16x16 `~/Dialtone/avatar.png` |
 | B | build, if you may: click to paint, `1`-`8` pick a tile |
-| Esc | back to your list of worlds |
+| Esc, twice | back to your list of worlds |
+| F7 | your own world, and who can come |
 
 On the start screen the same things are on F2-F6.
 
@@ -387,8 +402,8 @@ derive, and carry the sender and time inside the seal.
 - Boards hold 4,000 marks and documents 100,000 characters; a world holds
   100 of them. Drawing and typing are saved every 3 seconds, so a crash can
   lose that much. Erasing a board or document erases its history.
-- Documents are plain text. Letters outside basic English are kept but show
-  as `?`.
+- Documents are plain text. Letters the desktop's font lacks (Chinese,
+  Japanese, emoji) are kept but show as `?`, and can be pasted but not typed.
 - Notices come from the world browser, so it has to be running.
 - A room holds 400 pieces of furniture. Furniture can be mirrored but not
   turned to face away.

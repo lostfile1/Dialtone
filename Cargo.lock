@@ -186,6 +186,7 @@ dependencies = [
 name = "dialtoned"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "png",
  "proto",
  "serde",

@@ -31,6 +31,7 @@ impl App {
             Overlay::None => {}
             Overlay::Wardrobe(row) => self.draw_wardrobe(*row),
             Overlay::Furnish => self.draw_furnish(),
+            Overlay::Welcome => self.draw_welcome(),
             _ => self.draw_list(),
         }
         let _ = self.ui.conn.copy_area(self.buf, self.win, self.ui.gc, 0, 0, 0, 0, self.w.max(1) as u16, self.h.max(1) as u16);
@@ -51,7 +52,7 @@ impl App {
         ui.text(b, 16, 12, pal::WHITE, th.title, "D I A L T O N E");
         ui.text(b, 16, 14 + ch, th.accent, th.title, "worlds without a centre");
         ui.text(b, 16, 72, pal::BLACK, pal::FACE, &format!("You are {}#{}", self.nick, tag(&self.me)));
-        ui.text(b, 16, 74 + ch, pal::SHADE, pal::FACE, &format!("key {}", self.me));
+        ui.text(b, 16, 74 + ch, pal::SHADE, pal::FACE, &self.me.chars().take(((w - 32) / ui.cw as i32).max(8) as usize).collect::<String>());
         for (i, (label, _)) in MENU_BUTTONS.iter().enumerate() {
             let (x, bw) = self.menu_button(i);
             ui.button(b, x, 110, bw, 24, label, false);
@@ -80,7 +81,7 @@ impl App {
         let n = self.input.chars().count();
         let shown: String = self.input.chars().skip(n.saturating_sub(room)).collect();
         ui.text(b, ix + 6, y + 6, pal::BLACK, pal::WHITE, &format!("{shown}_"));
-        ui.text(b, 16, y + ch + 22, pal::SHADE, pal::FACE, "Enter or click: go   Up/Down: choose   Delete a world: Ctrl+D");
+        ui.text(b, 16, y + ch + 22, pal::SHADE, pal::FACE, &dtui::hints(&["Enter or click: go", "Ctrl+V: paste", "Ctrl+D: forget a world"], ((w - 32) / ui.cw as i32) as usize));
         let per = ((w - 32) / ui.cw as i32).max(10) as usize;
         for (i, line) in dtui::wrap(&self.msg, per).iter().take(3).enumerate() {
             ui.text(b, 16, y + 2 * ch + 28 + i as i32 * (ch + 2), pal::HOT, pal::FACE, line);
@@ -374,7 +375,7 @@ impl App {
         let (ui, b) = (&self.ui, self.buf);
         let ch = ui.ch as i32;
         let rh = ch + 10;
-        let (x, y) = self.dialog(400, 7 * rh + 2 * ch + 60, "Wardrobe");
+        let (x, y) = self.dialog(470, 7 * rh + 2 * ch + 60, "Wardrobe");
         ui.bevel(b, x + 14, y + 6, 76, 76, false, 0x3c9a44);
         self.draw_avatar(x + 36, y + 34, self.look, self.sprite.as_deref(), &self.me, 0, false);
         let l = self.look;
@@ -385,13 +386,13 @@ impl App {
         for (i, (name, val)) in rows.iter().enumerate() {
             let ry = y + 4 + i as i32 * rh;
             let (fg, bg) = if i == row { (pal::WHITE, ui.theme.title) } else { (pal::BLACK, pal::FACE) };
-            ui.fill(b, bg, x + 104, ry, 282, rh - 2);
+            ui.fill(b, bg, x + 104, ry, 352, rh - 2);
             ui.text(b, x + 110, ry + 4, fg, bg, name);
             ui.text(b, x + 110 + 13 * ui.cw as i32, ry + 4, fg, bg, &format!("< {val} >"));
         }
         ui.text(b, x + 14, y + 7 * rh + 14, pal::SHADE, pal::FACE, "Up/Down: choose  Left/Right: change  Esc: done");
         let note = if self.picture_error.is_empty() { "Own picture: a 16x16 ~/Dialtone/avatar.png".to_string() } else { self.picture_error.clone() };
-        ui.text(b, x + 14, y + 7 * rh + 16 + ch, pal::SHADE, pal::FACE, &note.chars().take(46).collect::<String>());
+        ui.text(b, x + 14, y + 7 * rh + 16 + ch, pal::SHADE, pal::FACE, &note.chars().take((442 / ui.cw as i32) as usize).collect::<String>());
     }
 
     fn draw_list(&self) {
@@ -434,7 +435,7 @@ impl App {
             ui.text(b, tx, y + 5, fg, bg, &r.left.chars().take(room).collect::<String>());
             ui.text(b, g.x + g.w - 18 - rw, y + 5, if on { ui.theme.accent } else { pal::SHADE }, bg, &r.right);
         }
-        for (i, line) in l.foot.iter().enumerate() {
+        for (i, line) in self.list_foot(&l, g.w).iter().enumerate() {
             ui.text(b, g.x + 12, g.y + g.rows * g.row_h + 8 + i as i32 * (ui.ch as i32 + 2), pal::SHADE, pal::FACE, line);
         }
     }
@@ -499,7 +500,7 @@ impl App {
             let (x, y) = (p.x * TS - cx, p.y * TS - cy - if self.seated(s, p.x, p.y) { 7 } else { 0 });
             let (dir, at) = s.motion.get(&p.id).copied().unwrap_or((0, u32::MAX));
             let walking = self.frame.wrapping_sub(at) < 2;
-            self.draw_avatar(x, y, p.look, p.sprite.as_deref(), &p.key, dir, walking && self.frame % 2 == 0);
+            self.draw_avatar(x, y, p.look, p.sprite.as_deref(), &p.key, dir, walking && self.frame.is_multiple_of(2));
             if let Some(hd) = &p.held {
                 self.draw_icon(hd.kind, x + 21, y + 13);
                 if hd.kind == KIND_FILE {
@@ -533,7 +534,7 @@ impl App {
                 let nw = 44 * ui.cw as i32 + 20;
                 let nh = (lines.len() as i32 + 1) * (ch + 2) + 14;
                 let nx = (x + TS / 2 - nw / 2).clamp(4, (w - nw - 4).max(4));
-                let ny = (y + TS + 4).min(mh - nh - 4).max(4);
+                let ny = (y + TS + 4).min(mh - nh - 4 - self.tour_h()).max(4);
                 ui.bevel(b, nx, ny, nw, nh, true, 0xf7e27a);
                 for (i, l) in lines.iter().enumerate() {
                     ui.text(b, nx + 10, ny + 7 + i as i32 * (ch + 2), pal::BLACK, 0xf7e27a, l);
@@ -569,10 +570,20 @@ impl App {
         // one line under the world: the latest news for a moment, else hints
         ui.bevel(b, 0, mh, w, h - mh, true, pal::FACE);
         let per = ((w - 20) / ui.cw as i32).max(10) as usize;
-        let hint = if self.furnish.carry.is_some() { "Click: put it down   R: turn it round   Right-click or Esc: let go" } else if s.build { "BUILD: click paints, 1-8 picks a tile, F furniture, right-click lifts a piece, B stops" } else if s.can_build { "Enter chat  B build  I inventory  F friends  M mail  E explore  Tab wardrobe" } else { "Enter chat  I inventory  F friends  M mail  E explore  Tab wardrobe" };
+        let all: &[&str] = if self.furnish.carry.is_some() {
+            &["Click: put it down", "R: turn it", "Right-click or Esc: let go"]
+        } else if s.build {
+            &["Click: paint", "1-8: tile", "F: furniture", "Right-click: lift", "B: stop building"]
+        } else if s.can_build {
+            &["Enter: chat", "B: build", "U: furniture", "I: inventory", "Tab: wardrobe", "F: friends", "M: mail", "E: explore"]
+        } else {
+            &["Enter: chat", "I: inventory", "Tab: wardrobe", "F: friends", "M: mail", "E: explore"]
+        };
+        let hint = &dtui::hints(all, per);
         match self.log.last().filter(|_| self.heard.1.elapsed() < FRESH) {
             Some((col, text)) => ui.text(b, 10, mh + 5, *col, pal::FACE, &text.chars().take(per).collect::<String>()),
             None => ui.text(b, 10, mh + 5, pal::SHADE, pal::FACE, hint),
         }
+        self.draw_tour();
     }
 }
