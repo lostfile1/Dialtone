@@ -50,15 +50,6 @@ struct Mail {
     rx: Receiver<Note>,
 }
 
-fn ago(t: u64) -> String {
-    match proto::now().saturating_sub(t) {
-        0..=90 => "just now".into(),
-        s @ 91..=5400 => format!("{} min ago", s / 60),
-        s @ 5401..=129_600 => format!("{} h ago", s / 3600),
-        s => format!("{} days ago", s / 86_400),
-    }
-}
-
 fn main() -> Res<()> {
     let mut to = None;
     let mut args = std::env::args().skip(1);
@@ -389,7 +380,7 @@ impl Mail {
                     ui.fill(b, pal::HOT, 15, y + row_h / 2 - 3, 6, 6);
                 }
                 let who = format!("{} {}", if l.sent { "to" } else { "from" }, l.name);
-                let when = ago(l.time);
+                let when = dtnet::ago(l.time);
                 ui.text(b, 28, y + 4, fg, bg, &who);
                 let sx = 28 + 32 * ui.cw as i32;
                 let room = ((w - 30 - ui.text_w(&when) - sx) / ui.cw as i32).max(0) as usize;

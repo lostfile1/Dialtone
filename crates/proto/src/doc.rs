@@ -82,7 +82,7 @@ impl DocHost {
     /// None if it can't be (then the editor needs a fresh copy).
     pub fn edit(&mut self, rev: u64, mut s: Splice) -> Option<Splice> {
         let behind = self.rev.checked_sub(rev)? as usize;
-        if behind > self.log.len() || s.ins.chars().count() > INSERT_MAX {
+        if behind > self.log.len() {
             return None;
         }
         // wild numbers from a broken client must not overflow the sums below
@@ -106,6 +106,25 @@ impl DocHost {
     }
 }
 
+/// The smallest single edit that turns one text into another.
+pub fn difference(from: &[char], to: &[char]) -> Splice {
+    let head = from.iter().zip(to).take_while(|(a, b)| a == b).count();
+    let tail = from[head..].iter().rev().zip(to[head..].iter().rev()).take_while(|(a, b)| a == b).count();
+    Splice { pos: head, del: from.len() - head - tail, ins: to[head..to.len() - tail].iter().collect() }
+}
+
+const UNDO_MAX: usize = 300;
+
+/// Shift a stack of edits (newest first to be applied) past someone else's.
+fn slide(stack: &mut [Splice], by: &Splice) {
+    let mut r = by.clone();
+    for u in stack.iter_mut().rev() {
+        let moved = u.rebase(&r, true);
+        r = r.rebase(u, false);
+        *u = moved;
+    }
+}
+
 /// An editor's side.
 #[derive(Default, Debug)]
 pub struct DocView {
@@ -117,6 +136,9 @@ pub struct DocView {
     pending: Vec<Splice>,
     /// pending[0] is on its way to the world
     sent: bool,
+    /// how to take back our own edits, newest last
+    undo: Vec<Splice>,
+    redo: Vec<Splice>,
 }
 
 impl DocView {
@@ -125,7 +147,49 @@ impl DocView {
         DocView { text: base.clone(), base, rev, ..DocView::default() }
     }
 
+    /// What would take `s` back again.
+    fn inverse(&self, s: &Splice) -> Splice {
+        let a = s.pos.min(self.text.len());
+        let b = s.pos.saturating_add(s.del).min(self.text.len());
+        Splice { pos: a, del: s.ins_len(), ins: self.text[a..b].iter().collect() }
+    }
+
     pub fn edit(&mut self, pos: usize, del: usize, ins: &str) {
+        let inv = self.inverse(&Splice { pos, del, ins: ins.into() });
+        self.redo.clear();
+        // a run of typing is taken back a word at a time
+        let joins = self.undo.last().is_some_and(|u| u.ins.is_empty() && inv.ins.is_empty() && u.pos + u.del == inv.pos && inv.del == 1 && !ins.starts_with([' ', '\n']));
+        if joins {
+            if let Some(u) = self.undo.last_mut() {
+                u.del += 1;
+            }
+        } else if inv.del > 0 || !inv.ins.is_empty() {
+            self.undo.push(inv);
+            if self.undo.len() > UNDO_MAX {
+                self.undo.remove(0);
+            }
+        }
+        self.change(pos, del, ins);
+    }
+
+    /// Take back our last edit, leaving everyone else's alone.
+    pub fn undo(&mut self) -> bool {
+        let Some(u) = self.undo.pop() else { return false };
+        let inv = self.inverse(&u);
+        self.redo.push(inv);
+        self.change(u.pos, u.del, &u.ins);
+        true
+    }
+
+    pub fn redo(&mut self) -> bool {
+        let Some(u) = self.redo.pop() else { return false };
+        let inv = self.inverse(&u);
+        self.undo.push(inv);
+        self.change(u.pos, u.del, &u.ins);
+        true
+    }
+
+    fn change(&mut self, pos: usize, del: usize, ins: &str) {
         let s = Splice { pos: pos.min(self.text.len()), del: del.min(self.text.len().saturating_sub(pos)), ins: ins.into() };
         s.apply(&mut self.text);
         self.cursor = s.pos + s.ins_len();
@@ -168,6 +232,8 @@ impl DocView {
                 *p = np;
             }
             self.cursor = shift(self.cursor, &r);
+            slide(&mut self.undo, &r);
+            slide(&mut self.redo, &r);
             moved = Some(r);
         }
         self.text = self.base.clone();
@@ -207,7 +273,11 @@ mod tests {
                         let at = rnd(eds[i].text.len() + 1);
                         let del = if rnd(3) == 0 { rnd(5) } else { 0 };
                         let ins = ["a", "bc", "\u{e9}", "", "\n"][rnd(5)];
-                        eds[i].edit(at, del, ins);
+                        match rnd(6) {
+                            0 => drop(eds[i].undo()),
+                            1 => drop(eds[i].redo()),
+                            _ => eds[i].edit(at, del, ins),
+                        }
                     }
                     1 => up[i].extend(eds[i].outgoing()),
                     2 => {
@@ -253,6 +323,50 @@ mod tests {
         b.incoming(&s2, true);
         assert_eq!(a.text, b.text);
         assert_eq!(a.cursor, 9);
+    }
+
+    #[test]
+    fn undo_takes_back_only_your_own() {
+        let mut host = DocHost::new("one two");
+        let (mut a, mut b) = (DocView::new(0, "one two"), DocView::new(0, "one two"));
+        let mut sync = |x: &mut DocView, y: &mut DocView| {
+            while let Some((r, s)) = x.outgoing() {
+                let s = host.edit(r, s).unwrap();
+                x.incoming(&s, true);
+                y.incoming(&s, false);
+            }
+        };
+        for (i, c) in " three".chars().enumerate() {
+            a.edit(7 + i, 0, &c.to_string());
+        }
+        sync(&mut a, &mut b);
+        b.edit(0, 0, "zero ");
+        sync(&mut b, &mut a);
+        a.edit(5, 3, "ONE");
+        sync(&mut a, &mut b);
+        let t = |d: &DocView| d.text.iter().collect::<String>();
+        assert_eq!(t(&b), "zero ONE two three");
+        assert!(a.undo());
+        assert_eq!(t(&a), "zero one two three");
+        assert!(a.undo());
+        assert_eq!(t(&a), "zero one two");
+        assert!(!a.undo());
+        assert!(a.redo() && a.redo() && !a.redo());
+        sync(&mut a, &mut b);
+        assert_eq!(t(&a), "zero ONE two three");
+        assert_eq!(t(&b), t(&a));
+        assert!(b.undo());
+        assert_eq!(t(&b), "ONE two three");
+    }
+
+    #[test]
+    fn smallest_difference() {
+        let c = |s: &str| s.chars().collect::<Vec<_>>();
+        for (x, y) in [("abcd", "abXcd"), ("aaa", "aa"), ("", "hi"), ("hi", ""), ("same", "same"), ("abab", "ab")] {
+            let mut t = c(x);
+            difference(&t, &c(y)).apply(&mut t);
+            assert_eq!(t, c(y));
+        }
     }
 
     #[test]

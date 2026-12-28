@@ -3,6 +3,7 @@
 
 use super::*;
 use proto::doc::{shift, DocView};
+use x11rb::wrapper::ConnectionExt as _;
 
 /// Drawing colours; the same eight as the wardrobe's dyes, but readable on
 /// white.
@@ -10,6 +11,8 @@ pub const INK: [u32; 8] = [0x1c1a18, 0xc03028, 0x2050c0, 0x208040, 0xe08020, 0x7
 const WIDTHS: [u8; 3] = [2, 5, 12];
 const BAR: i32 = 36;
 const FOOT: i32 = 22;
+/// width of the list of versions
+const SIDE: i32 = 230;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Tool {
@@ -33,6 +36,9 @@ pub struct Board {
 
 pub struct Paper {
     doc: DocView,
+    /// the other end of the selection, if there is one
+    anchor: Option<usize>,
+    last_click: (u32, usize),
     /// first row shown
     top: usize,
     /// other people's cursors
@@ -40,6 +46,35 @@ pub struct Paper {
     told: usize,
     last_sent: Instant,
     follow: bool,
+}
+
+impl Paper {
+    fn selection(&self) -> Option<(usize, usize)> {
+        let (a, c) = (self.anchor?.min(self.doc.text.len()), self.doc.cursor);
+        (a != c).then_some((a.min(c), a.max(c)))
+    }
+    /// Put text in place of the selection, or at the cursor.
+    fn put(&mut self, t: &str) {
+        let (a, b) = self.selection().unwrap_or((self.doc.cursor, self.doc.cursor));
+        self.anchor = None;
+        if a != b || !t.is_empty() {
+            self.doc.edit(a, b - a, t);
+        }
+    }
+    /// The character position under the mouse.
+    fn under(&self, lines: &[(usize, usize)], x: i32, y: i32, cw: i32, ch: i32) -> usize {
+        let r = (self.top as i32 + (y - BAR - 8).div_euclid(ch + 3)).clamp(0, lines.len() as i32 - 1) as usize;
+        let c = ((x - 20 + cw / 2).max(0) / cw) as usize;
+        (lines[r].0 + c).min(lines[r].1)
+    }
+}
+
+/// Looking through earlier versions.
+struct Past {
+    list: Vec<VersionInfo>,
+    sel: usize,
+    shown: Option<(u64, Vec<char>, Vec<Stroke>)>,
+    top: usize,
 }
 
 pub enum Work {
@@ -53,6 +88,7 @@ pub struct Open {
     can_edit: bool,
     people: Vec<(u32, String)>,
     work: Work,
+    past: Option<Past>,
 }
 
 pub struct Desk {
@@ -64,6 +100,10 @@ pub struct Desk {
     pub open: Option<Open>,
     note: String,
     pub dirty: bool,
+    /// we pressed Space on something, so its window should come forward
+    pub asked: bool,
+    /// what we last copied, for whoever pastes it
+    clip: String,
 }
 
 impl Desk {
@@ -76,7 +116,7 @@ impl Desk {
         ui.conn.create_pixmap(ui.depth, buf, win, w as u16, h as u16)?;
         let pen = ui.conn.generate_id()?;
         ui.conn.create_gc(pen, win, &CreateGCAux::new().cap_style(CapStyle::ROUND).join_style(JoinStyle::ROUND).graphics_exposures(0))?;
-        Ok(Desk { win, buf, pen, w, h, open: None, note: String::new(), dirty: false })
+        Ok(Desk { win, buf, pen, w, h, open: None, note: String::new(), dirty: false, asked: false, clip: String::new() })
     }
 
     /// Where the board sits in the window: x, y, width, height.
@@ -120,6 +160,10 @@ fn layout(t: &[char], cols: usize) -> Vec<(usize, usize)> {
     }
 }
 
+fn count(n: usize, what: &str) -> String {
+    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
+}
+
 fn row_of(rows: &[(usize, usize)], at: usize) -> usize {
     rows.iter().rposition(|r| r.0 <= at).unwrap_or(0)
 }
@@ -143,16 +187,21 @@ fn touches(s: &Stroke, x: i16, y: i16, near: f32) -> bool {
     })
 }
 
-const BOARD_BUTTONS: [&str; 6] = ["Pen", "Text", "Rubber", "Undo", "Wipe", "Save PNG"];
+const BOARD_BUTTONS: [&str; 7] = ["Pen", "Text", "Rubber", "Undo", "Wipe", "Save PNG", "History"];
+const PAPER_BUTTONS: [&str; 7] = ["Undo", "Redo", "Cut", "Copy", "Paste", "Save copy", "History"];
+const PAST_BUTTONS: [&str; 2] = ["Bring this back", "Close history"];
 
 impl App {
     /// Where the toolbar's words are: x and width of button `i`.
-    fn tool_x(&self, i: usize) -> (i32, i32) {
-        let w = |i: usize| self.ui.text_w(BOARD_BUTTONS[i]) + 14;
+    fn tool_x(&self, b: &[&str], i: usize) -> (i32, i32) {
+        let w = |i: usize| self.ui.text_w(b[i]) + 14;
         (8 + (0..i).map(|j| w(j) + 4).sum::<i32>(), w(i))
     }
+    fn tool_at(&self, b: &[&str], x: i32) -> Option<usize> {
+        (0..b.len()).find(|i| { let (bx, bw) = self.tool_x(b, *i); x >= bx && x < bx + bw })
+    }
     fn swatch_x(&self, i: usize) -> i32 {
-        let (x, w) = self.tool_x(BOARD_BUTTONS.len() - 1);
+        let (x, w) = self.tool_x(&BOARD_BUTTONS, BOARD_BUTTONS.len() - 1);
         x + w + 12 + i as i32 * 22
     }
 
@@ -160,14 +209,19 @@ impl App {
         let name = clean_text(&name, 40);
         self.ui.set_title(self.desk.win, &format!("{name} - {}", if matches!(work, Work::Board(_)) { "Whiteboard" } else { "Document" }));
         let fresh = self.desk.open.is_none();
-        let people = self.desk.open.take().filter(|o| o.id == id).map(|o| o.people).unwrap_or_default();
-        self.desk.open = Some(Open { id, name, can_edit, people, work });
+        let same = self.desk.open.take().filter(|o| o.id == id);
+        // a refresh from the world must not jump in front of what you do
+        let forward = std::mem::take(&mut self.desk.asked) || same.is_none();
+        let (people, past) = same.map(|o| (o.people, o.past)).unwrap_or_default();
+        self.desk.open = Some(Open { id, name, can_edit, people, work, past });
         self.desk.note.clear();
         self.desk.dirty = true;
         if fresh {
             let _ = self.ui.conn.map_window(self.desk.win);
         }
-        self.activate(self.desk.win);
+        if forward {
+            self.activate(self.desk.win);
+        }
     }
 
     pub fn close_desk(&mut self) {
@@ -211,13 +265,29 @@ impl App {
                         top = p.top;
                     }
                 }
-                self.sit_down(id, name, can_edit, Work::Paper(Paper { doc, top, others: HashMap::new(), told: usize::MAX, last_sent: Instant::now(), follow: false }));
+                self.sit_down(id, name, can_edit, Work::Paper(Paper { doc, anchor: None, last_click: (0, 0), top, others: HashMap::new(), told: usize::MAX, last_sent: Instant::now(), follow: false }));
             }
             S2C::ThingGone { id } => {
                 if self.desk.open.as_ref().is_some_and(|o| o.id == id) {
                     let n = self.desk.open.take().map(|o| o.name).unwrap_or_default();
                     let _ = self.ui.conn.unmap_window(self.desk.win);
                     self.say(pal::HOT, format!("{n} was cleared away."));
+                }
+            }
+            S2C::History { id, versions } => {
+                let Some(o) = self.desk.open.as_mut().filter(|o| o.id == id) else { return };
+                let first = versions.first().map(|v| v.version);
+                self.desk.note = if first.is_none() { "No earlier versions yet. They are kept as people make changes.".into() } else { String::new() };
+                o.past = first.map(|_| Past { list: versions, sel: 0, shown: None, top: 0 });
+                if let Some(version) = first {
+                    self.send(C2S::Version { version });
+                }
+            }
+            S2C::Version { id, version, text, strokes } => {
+                let Some(p) = self.desk.open.as_mut().filter(|o| o.id == id).and_then(|o| o.past.as_mut()) else { return };
+                if p.list.get(p.sel).is_some_and(|v| v.version == version) {
+                    p.shown = Some((version, text.chars().collect(), strokes.into_iter().filter(|s| s.ok()).collect()));
+                    p.top = 0;
                 }
             }
             m => {
@@ -244,7 +314,7 @@ impl App {
                     (S2C::Wiped { id }, Work::Board(b)) if id == o.id => b.strokes.clear(),
                     (S2C::Edited { id, splice, mine }, Work::Paper(p)) if id == o.id => {
                         if let Some(moved) = p.doc.incoming(&splice, mine) {
-                            for c in p.others.values_mut() {
+                            for c in p.others.values_mut().chain(&mut p.anchor) {
                                 *c = shift(*c, &moved);
                             }
                         }
@@ -281,11 +351,62 @@ impl App {
     }
 
     // ---- mouse ----
-    pub fn desk_press(&mut self, x: i32, y: i32, button: u8) {
+    /// Clicks while looking through the history.
+    fn past_press(&mut self, x: i32, y: i32, button: u8) {
+        let hit = self.tool_at(&PAST_BUTTONS, x);
+        let row_h = self.ui.ch as i32 * 2 + 8;
+        let Some(o) = self.desk.open.as_mut() else { return };
+        let Some(p) = o.past.as_mut() else { return };
+        let in_list = x >= self.desk.w - SIDE;
+        match (button, hit) {
+            (4, _) if in_list => self.past_pick(-1),
+            (5, _) if in_list => self.past_pick(1),
+            (4, _) => p.top = p.top.saturating_sub(3),
+            (5, _) => p.top += 3,
+            (1, Some(0)) if y < BAR => self.past_restore(),
+            (1, Some(1)) if y < BAR => o.past = None,
+            (1, _) if in_list && y >= BAR => {
+                let vis = ((self.desk.h - BAR - FOOT - 14) / row_h).max(1) as usize;
+                let i = (p.sel + 1).saturating_sub(vis) + ((y - BAR - 4).max(0) / row_h) as usize;
+                if i < p.list.len() {
+                    let by = i as i32 - p.sel as i32;
+                    self.past_pick(by);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn past_pick(&mut self, by: i32) {
+        let Some(p) = self.desk.open.as_mut().and_then(|o| o.past.as_mut()) else { return };
+        let i = (p.sel as i32 + by).clamp(0, p.list.len() as i32 - 1) as usize;
+        if i != p.sel {
+            p.sel = i;
+            p.shown = None;
+            let version = p.list[i].version;
+            self.send(C2S::Version { version });
+        }
+    }
+
+    fn past_restore(&mut self) {
+        let Some(o) = self.desk.open.as_mut() else { return };
+        // only what is on show, so nobody restores something unseen
+        let Some(version) = o.past.as_ref().and_then(|p| p.shown.as_ref()).map(|s| s.0) else { return };
+        o.past = None;
+        self.desk.note = "Brought back. History has the version it replaced.".into();
+        self.send(C2S::Restore { version });
+    }
+
+    pub fn desk_press(&mut self, x: i32, y: i32, button: u8, extend: bool, time: u32) {
+        if self.desk.open.as_ref().is_some_and(|o| o.past.is_some()) {
+            self.desk.dirty = true;
+            return self.past_press(x, y, button);
+        }
         self.desk.dirty = true;
         let cols = self.desk.cols(&self.ui);
         let rows = self.desk.rows(&self.ui);
-        let bar_hit = (0..BOARD_BUTTONS.len()).find(|i| { let (bx, bw) = self.tool_x(*i); x >= bx && x < bx + bw });
+        let bar_hit = self.tool_at(&BOARD_BUTTONS, x);
+        let paper_hit = self.tool_at(&PAPER_BUTTONS, x);
         let swatch = (0..INK.len() + WIDTHS.len()).find(|i| { let sx = self.swatch_x(*i); x >= sx && x < sx + 20 });
         let pt = self.desk.to_board(x, y);
         let (cw, ch) = (self.ui.cw as i32, self.ui.ch as i32);
@@ -296,16 +417,32 @@ impl App {
                 match button {
                     4 => p.top = p.top.saturating_sub(3),
                     5 => p.top = (p.top + 3).min(lines.len().saturating_sub(rows)),
-                    _ if y < BAR => {
-                        if x >= 8 && x < 8 + 10 * cw + 14 {
-                            self.save_desk();
+                    1 if y < BAR => match paper_hit {
+                        Some(6) => self.send(C2S::History),
+                        Some(5) => self.save_desk(),
+                        Some(i) => self.paper_do(['z', 'y', 'x', 'c', 'v'][i], time),
+                        None => {}
+                    },
+                    1 => {
+                        let at = p.under(&lines, x, y, cw, ch);
+                        if extend {
+                            p.anchor.get_or_insert(p.doc.cursor);
+                        } else if p.last_click.1 == at && time.wrapping_sub(p.last_click.0) < 400 {
+                            // double click: the whole word
+                            let word = |c: &char| c.is_alphanumeric() || *c == '_';
+                            let t = &p.doc.text;
+                            let a = t[..at].iter().rposition(|c| !word(c)).map_or(0, |i| i + 1);
+                            let b = t[at..].iter().position(|c| !word(c)).map_or(t.len(), |i| at + i);
+                            p.anchor = Some(a);
+                            p.doc.cursor = b;
+                            return;
+                        } else {
+                            p.anchor = Some(at);
                         }
+                        p.last_click = (time, at);
+                        p.doc.cursor = at;
                     }
-                    _ => {
-                        let r = (p.top + ((y - BAR - 8).max(0) / (ch + 3)) as usize).min(lines.len() - 1);
-                        let c = ((x - 20 + cw / 2).max(0) / cw) as usize;
-                        p.doc.cursor = (lines[r].0 + c).min(lines[r].1);
-                    }
+                    _ => {}
                 }
             }
             Work::Board(_) => {
@@ -336,7 +473,8 @@ impl App {
                             b.wipe_asked = true;
                             self.desk.note = "Wipe it clean for everyone? Press Wipe again.".into();
                         }
-                        (Some(_), _) => self.save_desk(),
+                        (Some(5), _) => self.save_desk(),
+                        (Some(_), _) => self.send(C2S::History),
                         (_, Some(i)) if i < INK.len() => b.color = i as u8,
                         (_, Some(i)) => b.width = WIDTHS[i - INK.len()],
                         _ => {}
@@ -356,6 +494,21 @@ impl App {
     }
 
     pub fn desk_drag(&mut self, x: i32, y: i32) {
+        let cols = self.desk.cols(&self.ui);
+        let (cw, ch) = (self.ui.cw as i32, self.ui.ch as i32);
+        if self.desk.open.as_ref().is_some_and(|o| o.past.is_some()) {
+            return;
+        }
+        if let Some(Open { work: Work::Paper(p), .. }) = self.desk.open.as_mut() {
+            // pulling past the edge scrolls along
+            if p.anchor.is_some() && y >= BAR {
+                let lines = layout(&p.doc.text, cols);
+                p.doc.cursor = p.under(&lines, x, y, cw, ch);
+                p.follow = true;
+                self.desk.dirty = true;
+            }
+            return;
+        }
         let pt = self.desk.to_board(x, y);
         let Some(Open { can_edit: true, work: Work::Board(b), .. }) = self.desk.open.as_mut() else { return };
         match b.tool {
@@ -408,8 +561,85 @@ impl App {
     }
 
     // ---- keys ----
-    pub fn desk_key(&mut self, k: Key, ctrl: bool, time: u32) {
+    /// Undo, redo, cut, copy and paste, by the letter of their shortcut.
+    fn paper_do(&mut self, what: char, time: u32) {
+        let Some(Open { can_edit, work: Work::Paper(p), .. }) = self.desk.open.as_mut() else { return };
+        self.desk.note.clear();
+        let can_edit = *can_edit;
+        p.follow = true;
+        if what == 'c' || (what == 'x' && can_edit) {
+            let Some((a, b)) = p.selection() else {
+                self.desk.note = "Select something first: drag, or Shift and the arrows. Ctrl+A takes it all.".into();
+                return;
+            };
+            self.desk.clip = p.doc.text[a..b].iter().collect();
+            if what == 'x' {
+                p.put("");
+            }
+            let _ = self.ui.conn.set_selection_owner(self.desk.win, self.ui.atom("CLIPBOARD"), time);
+            return;
+        }
+        if !can_edit {
+            self.desk.note = "You can read and copy this one, but not change it.".into();
+            return;
+        }
+        match what {
+            'z' | 'y' => {
+                p.anchor = None;
+                if !(if what == 'z' { p.doc.undo() } else { p.doc.redo() }) {
+                    self.desk.note = "Nothing of yours left to do that to. History has older versions.".into();
+                }
+            }
+            'v' => {
+                // ask whoever holds the clipboard; it answers later
+                let _ = self.ui.conn.convert_selection(self.desk.win, self.ui.atom("CLIPBOARD"), self.ui.atom("UTF8_STRING"), self.ui.atom("_DT_PASTE"), time);
+            }
+            _ => {}
+        }
+    }
+
+    /// Another program (or we ourselves) wants what we copied.
+    pub fn lend_clipboard(&self, e: SelectionRequestEvent) {
+        let c = &self.ui.conn;
+        let (targets, utf8) = (self.ui.atom("TARGETS"), self.ui.atom("UTF8_STRING"));
+        let string = u32::from(AtomEnum::STRING);
+        let property = if e.property == x11rb::NONE { e.target } else { e.property };
+        let ok = if e.target == targets {
+            c.change_property32(PropMode::REPLACE, e.requestor, property, AtomEnum::ATOM, &[targets, utf8, string]).is_ok()
+        } else if e.target == utf8 {
+            c.change_property8(PropMode::REPLACE, e.requestor, property, utf8, self.desk.clip.as_bytes()).is_ok()
+        } else if e.target == string {
+            // this older kind of text can only hold Latin-1
+            let b: Vec<u8> = self.desk.clip.chars().map(|c| u8::try_from(c as u32).unwrap_or(b'?')).collect();
+            c.change_property8(PropMode::REPLACE, e.requestor, property, string, &b).is_ok()
+        } else {
+            false
+        };
+        let ev = SelectionNotifyEvent { response_type: SELECTION_NOTIFY_EVENT, sequence: 0, time: e.time, requestor: e.requestor, selection: e.selection, target: e.target, property: if ok { property } else { x11rb::NONE } };
+        let _ = c.send_event(false, e.requestor, EventMask::NO_EVENT, ev);
+    }
+
+    pub fn desk_key(&mut self, k: Key, extend: bool, ctrl: bool, time: u32) {
         self.desk.dirty = true;
+        if self.desk.open.as_ref().is_some_and(|o| o.past.is_some()) {
+            match k {
+                Key::Up => self.past_pick(-1),
+                Key::Down => self.past_pick(1),
+                Key::Enter => self.past_restore(),
+                Key::Escape => {
+                    if let Some(o) = self.desk.open.as_mut() {
+                        o.past = None;
+                    }
+                }
+                Key::PageUp | Key::PageDown => {
+                    if let Some(p) = self.desk.open.as_mut().and_then(|o| o.past.as_mut()) {
+                        p.top = if k == Key::PageUp { p.top.saturating_sub(10) } else { p.top + 10 };
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
         let cols = self.desk.cols(&self.ui);
         let page = self.desk.rows(&self.ui);
         let Some(o) = self.desk.open.as_mut() else { return };
@@ -426,34 +656,64 @@ impl App {
                 _ => {}
             },
             Work::Paper(p) => {
-                let d = &mut p.doc;
                 p.follow = true;
+                let d = &p.doc;
                 let at = d.cursor;
                 let lines = layout(&d.text, cols);
                 let r = row_of(&lines, at);
                 let col = at - lines[r].0;
                 let go = |r: usize| { let r = r.min(lines.len() - 1); (lines[r].0 + col).min(lines[r].1) };
-                match k {
-                    Key::Left => d.cursor = at.saturating_sub(1),
-                    Key::Right => d.cursor = (at + 1).min(d.text.len()),
-                    Key::Up => d.cursor = go(r.saturating_sub(1)),
-                    Key::Down => d.cursor = go(r + 1),
-                    Key::PageUp => d.cursor = go(r.saturating_sub(page)),
-                    Key::PageDown => d.cursor = go(r + page),
-                    Key::Home => d.cursor = if ctrl { 0 } else { lines[r].0 },
-                    Key::End => d.cursor = if ctrl { d.text.len() } else { lines[r].1 },
-                    Key::Escape => self.activate(self.win),
-                    Key::Char('s') if ctrl => self.save_desk(),
-                    _ if !can_edit => self.desk.note = "You can read this one, but not change it.".into(),
-                    Key::Char('v') if ctrl => {
-                        // ask whoever holds the clipboard; it answers later
-                        let _ = self.ui.conn.convert_selection(self.desk.win, self.ui.atom("CLIPBOARD"), self.ui.atom("UTF8_STRING"), self.ui.atom("_DT_PASTE"), time);
+                let picked = p.selection();
+                let d = &mut p.doc;
+                let to = match k {
+                    // without Shift, an arrow leaves the selection at its end
+                    Key::Left if !extend && picked.is_some() => picked.map(|s| s.0),
+                    Key::Right if !extend && picked.is_some() => picked.map(|s| s.1),
+                    Key::Left => Some(at.saturating_sub(1)),
+                    Key::Right => Some((at + 1).min(d.text.len())),
+                    Key::Up => Some(go(r.saturating_sub(1))),
+                    Key::Down => Some(go(r + 1)),
+                    Key::PageUp => Some(go(r.saturating_sub(page))),
+                    Key::PageDown => Some(go(r + page)),
+                    Key::Home => Some(if ctrl { 0 } else { lines[r].0 }),
+                    Key::End => Some(if ctrl { d.text.len() } else { lines[r].1 }),
+                    _ => None,
+                };
+                if let Some(to) = to {
+                    d.cursor = to;
+                    if extend {
+                        p.anchor.get_or_insert(at);
+                    } else {
+                        p.anchor = None;
                     }
-                    Key::Char(c) if !ctrl => d.edit(at, 0, &c.to_string()),
-                    Key::Enter => d.edit(at, 0, "\n"),
-                    Key::Tab => d.edit(at, 0, "    "),
-                    Key::Backspace if at > 0 => d.edit(at - 1, 1, ""),
-                    Key::Delete if at < d.text.len() => d.edit(at, 1, ""),
+                    return;
+                }
+                match k {
+                    Key::Escape => self.activate(self.win),
+                    Key::Char(c) if ctrl => match c.to_ascii_lowercase() {
+                        's' => self.save_desk(),
+                        'a' => {
+                            p.anchor = Some(0);
+                            p.doc.cursor = p.doc.text.len();
+                        }
+                        'h' => self.send(C2S::History),
+                        'z' if extend => self.paper_do('y', time),
+                        c @ ('z' | 'y' | 'x' | 'c' | 'v') => self.paper_do(c, time),
+                        _ => {}
+                    },
+                    Key::Char(_) | Key::Enter | Key::Tab | Key::Backspace | Key::Delete if !can_edit => self.desk.note = "You can read and copy this one, but not change it.".into(),
+                    Key::Char(c) => p.put(&c.to_string()),
+                    Key::Enter => p.put("\n"),
+                    Key::Tab => p.put("    "),
+                    Key::Backspace | Key::Delete if picked.is_some() => p.put(""),
+                    Key::Backspace | Key::Delete => {
+                        p.anchor = None;
+                        if k == Key::Backspace && at > 0 {
+                            p.doc.edit(at - 1, 1, "");
+                        } else if k == Key::Delete && at < p.doc.text.len() {
+                            p.doc.edit(at, 1, "");
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -468,8 +728,7 @@ impl App {
         let Some(v) = self.ui.conn.get_property(true, self.desk.win, property, AtomEnum::ANY, 0, 64 * 1024).ok().and_then(|c| c.reply().ok()).filter(|r| r.format == 8) else { return };
         let text: String = String::from_utf8_lossy(&v.value).replace("\r\n", "\n").replace('\t', "    ").chars().filter(|c| *c == '\n' || !c.is_control()).take(proto::doc::INSERT_MAX).collect();
         if let Some(Open { can_edit: true, work: Work::Paper(p), .. }) = self.desk.open.as_mut() {
-            let at = p.doc.cursor;
-            p.doc.edit(at, 0, &text);
+            p.put(&text);
             p.follow = true;
             self.desk.dirty = true;
         }
@@ -531,6 +790,54 @@ impl App {
         let _ = self.ui.conn.poly_line(CoordMode::ORIGIN, d, self.desk.pen, &pts);
     }
 
+    /// The history view: the chosen version on the left, the list on the
+    /// right.
+    fn draw_past(&self, p: &Past, board: bool, vis: usize) {
+        let (ui, b, w, h) = (&self.ui, self.desk.buf, self.desk.w, self.desk.h);
+        let (ch, cw) = (ui.ch as i32, ui.cw as i32);
+        for (i, label) in PAST_BUTTONS.iter().enumerate() {
+            let (bx, bw) = self.tool_x(&PAST_BUTTONS, i);
+            ui.button(b, bx, 6, bw, BAR - 12, label, false);
+        }
+        let pw = w - SIDE - 16;
+        let ph = h - BAR - FOOT - 6;
+        ui.bevel(b, 8, BAR, pw, ph, false, if board { pal::FACE } else { pal::PAPER });
+        match &p.shown {
+            None => ui.text(b, 20, BAR + 10, pal::SHADE, if board { pal::FACE } else { pal::PAPER }, "Fetching..."),
+            Some((_, _, strokes)) if board => {
+                let sw = (pw - 8).min((ph - 8) * BOARD_W / BOARD_H).max(16);
+                let (x, y) = (8 + (pw - sw) / 2, BAR + (ph - sw * BOARD_H / BOARD_W) / 2);
+                ui.fill(b, pal::WHITE, x, y, sw, sw * BOARD_H / BOARD_W);
+                for s in strokes {
+                    self.draw_stroke(b, s, x, y, sw);
+                }
+            }
+            Some((_, text, _)) => {
+                let cols = ((pw - 28) / cw).max(8) as usize;
+                for (i, (s, e)) in layout(text, cols).iter().skip(p.top).take(vis).enumerate() {
+                    ui.text(b, 20, BAR + 8 + i as i32 * (ch + 3), pal::BLACK, pal::PAPER, &text[*s..*e].iter().collect::<String>());
+                }
+            }
+        }
+        // drawn last, over any board text that ran past the edge
+        ui.fill(b, pal::FACE, w - SIDE, 0, SIDE, h);
+        ui.bevel(b, w - SIDE, BAR, SIDE - 8, ph, false, pal::PAPER);
+        let row_h = ch * 2 + 8;
+        let rows = ((h - BAR - FOOT - 14) / row_h).max(1) as usize;
+        let top = (p.sel + 1).saturating_sub(rows);
+        let room = ((SIDE - 28) / cw) as usize;
+        for (row, (i, v)) in p.list.iter().enumerate().skip(top).take(rows).enumerate() {
+            let y = BAR + 4 + row as i32 * row_h;
+            let on = i == p.sel;
+            let (fg, bg) = if on { (pal::WHITE, ui.theme.title) } else { (pal::BLACK, pal::PAPER) };
+            if on {
+                ui.fill(b, bg, w - SIDE + 2, y, SIDE - 12, row_h);
+            }
+            ui.text(b, w - SIDE + 10, y + 3, fg, bg, &format!("{}, {}", dtnet::ago(v.time), count(v.size, if board { "mark" } else { "letter" })).chars().take(room).collect::<String>());
+            ui.text(b, w - SIDE + 10, y + 4 + ch, if on { ui.theme.accent } else { pal::SHADE }, bg, &format!("by {}", clean_text(&v.by, 60)).chars().take(room).collect::<String>());
+        }
+    }
+
     pub fn draw_desk(&mut self) {
         if !std::mem::take(&mut self.desk.dirty) {
             return;
@@ -544,11 +851,24 @@ impl App {
             }
             p.top = p.top.min(lines.len() - 1);
         }
+        if let Some(p) = self.desk.open.as_mut().and_then(|o| o.past.as_mut()) {
+            // keep the preview from scrolling away past its end
+            let cols = ((self.desk.w - SIDE - 44) / self.ui.cw as i32).max(8) as usize;
+            let n = p.shown.as_ref().map_or(1, |s| layout(&s.1, cols).len());
+            p.top = p.top.min(n.saturating_sub(vis));
+        }
         let Some(o) = &self.desk.open else { return };
         let ui = &self.ui;
         let (b, w, h) = (self.desk.buf, self.desk.w, self.desk.h);
         let (ch, cw) = (ui.ch as i32, ui.cw as i32);
         ui.fill(b, pal::FACE, 0, 0, w, h);
+        if let Some(p) = &o.past {
+            self.draw_past(p, matches!(o.work, Work::Board(_)), vis);
+            let foot = "Up/Down: choose a version   Enter: bring it back   Esc: close";
+            ui.text(b, 12, h - FOOT + 3, pal::BLACK, pal::FACE, foot);
+            let _ = ui.conn.copy_area(b, self.desk.win, ui.gc, 0, 0, 0, 0, w.max(1) as u16, h.max(1) as u16);
+            return;
+        }
         match &o.work {
             Work::Board(bd) => {
                 let (x, y, sw, sh) = self.desk.sheet();
@@ -567,7 +887,7 @@ impl App {
                 ui.fill(b, pal::FACE, 0, h - FOOT, w, FOOT);
                 ui.fill(b, pal::FACE, x + sw + 3, BAR, w, h);
                 for (i, label) in BOARD_BUTTONS.iter().enumerate() {
-                    let (bx, bw) = self.tool_x(i);
+                    let (bx, bw) = self.tool_x(&BOARD_BUTTONS, i);
                     let down = matches!((i, bd.tool), (0, Tool::Pen) | (1, Tool::Text) | (2, Tool::Rubber)) || (i == 4 && bd.wipe_asked);
                     ui.button(b, bx, 6, bw, BAR - 12, label, down);
                 }
@@ -584,7 +904,10 @@ impl App {
                 }
             }
             Work::Paper(p) => {
-                ui.button(b, 8, 6, 10 * cw + 14, BAR - 12, "Save copy", false);
+                for (i, label) in PAPER_BUTTONS.iter().enumerate() {
+                    let (bx, bw) = self.tool_x(&PAPER_BUTTONS, i);
+                    ui.button(b, bx, 6, bw, BAR - 12, label, false);
+                }
                 ui.bevel(b, 8, BAR, w - 16, h - BAR - FOOT - 6, false, pal::PAPER);
                 let lines = layout(&p.doc.text, cols);
                 let spot = |at: usize| {
@@ -592,7 +915,16 @@ impl App {
                     (r >= p.top && r < p.top + vis).then(|| (20 + (at - lines[r].0).min(cols) as i32 * cw, BAR + 8 + (r - p.top) as i32 * (ch + 3)))
                 };
                 for (i, (s, e)) in lines.iter().skip(p.top).take(vis).enumerate() {
-                    ui.text(b, 20, BAR + 8 + i as i32 * (ch + 3), pal::BLACK, pal::PAPER, &p.doc.text[*s..*e].iter().collect::<String>());
+                    let y = BAR + 8 + i as i32 * (ch + 3);
+                    ui.text(b, 20, y, pal::BLACK, pal::PAPER, &p.doc.text[*s..*e].iter().collect::<String>());
+                    if let Some((a, z)) = p.selection() {
+                        let (a, z) = (a.max(*s), z.min(*e));
+                        if a < z {
+                            let x = 20 + (a - s) as i32 * cw;
+                            ui.fill(b, ui.theme.title, x, y - 1, (z - a) as i32 * cw, ch + 3);
+                            ui.text(b, x, y, pal::WHITE, ui.theme.title, &p.doc.text[a..z].iter().collect::<String>());
+                        }
+                    }
                 }
                 if let Some((x, y)) = spot(p.doc.cursor) {
                     ui.fill(b, pal::BLACK, x - 1, y - 1, 2, ch + 2);
@@ -609,7 +941,7 @@ impl App {
                     }
                 }
                 let words = p.doc.text.split(|c| c.is_whitespace()).filter(|x| !x.is_empty()).count();
-                let info = format!("{words} words");
+                let info = count(words, "word");
                 ui.text(b, w - 14 - ui.text_w(&info), 6 + (BAR - 12 - ch) / 2, pal::SHADE, pal::FACE, &info);
             }
         }

@@ -1,4 +1,4 @@
-# Dialtone (working name)
+# Dialtone
 
 A 2D metaverse with no global authority, and a retro-nineties Linux desktop
 to live in it from.
@@ -51,7 +51,7 @@ in becomes the owner, so on a public address always pass it.
 | Option | Does |
 |--------|------|
 | `--listen ADDR:PORT` | default `0.0.0.0:4040` |
-| `--data FILE` | the world, default `world.json`; its key goes beside it as `.key`, dropped files in `.files/` |
+| `--data FILE` | the world, default `world.json`; its key goes beside it as `.key`, dropped files in `.files/`, version history in `.history/` |
 | `--max N` | most players at once, default 64 (the owner always gets in) |
 | `--tiles SHEET.png` | the world's own tiles: 128x16, eight 16x16 tiles in the order grass, water, wall, floor, path, tree, sand, flowers. `--tiles none` goes back. See `examples/night-tiles.png` |
 
@@ -100,7 +100,16 @@ sees changes as they happen.
 - **Whiteboard:** pen, text, rubber, eight colours, three widths. Undo takes
   back your own last mark. Wipe asks first.
 - **Document:** several people can type at once; you see their cursors.
-  Ctrl+V pastes, Ctrl+S saves a copy, Ctrl+Home/End jump.
+  Select by dragging, double-clicking a word, or Shift with the arrows.
+  Ctrl+A/X/C/V select all, cut, copy and paste, also to and from other
+  programs. Ctrl+Z and Ctrl+Y undo and redo your own typing and leave
+  everyone else's alone. Ctrl+S saves a copy, Ctrl+Home/End jump.
+- **History** (Ctrl+H in a document) lists earlier versions with who made
+  them. Look through them and press Enter to bring one back; what it
+  replaces is kept too. The world keeps a version about every two minutes of
+  work, when someone new starts editing, and before anything big is deleted
+  or a board is wiped: up to 60, thinned so old ones survive. Only people
+  who can edit can see it.
 - **Save** puts a `.png` or `.txt` in `~/Dialtone/Saved`.
 
 Builders can edit; `/share` while standing on one lets everyone. Anyone can
@@ -189,7 +198,7 @@ derive, and carry the sender and time inside the seal.
 - Both people must be in the same room to hand things over.
 - Boards hold 4,000 marks and documents 100,000 characters; a world holds
   100 of them. Drawing and typing are saved every 3 seconds, so a crash can
-  lose that much. There is no version history: save copies of what matters.
-- Documents are plain text, and text can't be selected or copied out except
-  by saving. Letters outside basic English are kept but show as `?`.
+  lose that much. Erasing a board or document erases its history.
+- Documents are plain text. Letters outside basic English are kept but show
+  as `?`.
 - X11 only.

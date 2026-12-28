@@ -295,14 +295,15 @@ fn main() -> Res<()> {
                     let st = u16::from(e.state);
                     let k = keys.lookup(e.detail, st & 1 != 0);
                     if e.event == app.desk.win {
-                        app.desk_key(k, st & 4 != 0, e.time)
+                        app.desk_key(k, st & 1 != 0, st & 4 != 0, e.time)
                     } else if e.event == app.chat.win { app.chat_key(k, st & 4 != 0) } else { app.key(k, st & 4 != 0) }
                 }
-                Event::ButtonPress(e) if e.event == app.desk.win => app.desk_press(e.event_x as i32, e.event_y as i32, e.detail),
+                Event::ButtonPress(e) if e.event == app.desk.win => app.desk_press(e.event_x as i32, e.event_y as i32, e.detail, u16::from(e.state) & 1 != 0, e.time),
                 Event::MotionNotify(e) if e.event == app.desk.win => app.desk_drag(e.event_x as i32, e.event_y as i32),
                 Event::ButtonRelease(e) if e.event == app.desk.win => app.lift_pen(),
                 Event::Expose(e) if e.window == app.desk.win => app.desk.dirty = true,
                 Event::SelectionNotify(e) => app.pasted(e.property),
+                Event::SelectionRequest(e) => app.lend_clipboard(e),
                 Event::ButtonPress(e) if e.event == app.chat.win => match e.detail {
                     4 => app.scroll_chat(3),
                     5 => app.scroll_chat(-3),
@@ -725,7 +726,7 @@ impl App {
                     self.holding = Holding::Nothing;
                 }
             }
-            m @ (S2C::Board { .. } | S2C::Drawn { .. } | S2C::Erased { .. } | S2C::Wiped { .. } | S2C::Doc { .. } | S2C::Edited { .. } | S2C::Cursor { .. } | S2C::Seats { .. } | S2C::ThingGone { .. }) => self.desk_msg(m),
+            m @ (S2C::Board { .. } | S2C::Drawn { .. } | S2C::Erased { .. } | S2C::Wiped { .. } | S2C::Doc { .. } | S2C::Edited { .. } | S2C::Cursor { .. } | S2C::Seats { .. } | S2C::ThingGone { .. } | S2C::History { .. } | S2C::Version { .. }) => self.desk_msg(m),
             m => self.file_msg(m),
         }
         None
@@ -944,6 +945,7 @@ impl App {
         if let Screen::World(s) = &self.screen {
             let spot = s.players.get(&s.you).map(|p| (p.x, p.y));
             if s.items.iter().any(|i| Some((i.x, i.y)) == spot && i.thing.is_some()) {
+                self.desk.asked = true;
                 return self.send(C2S::Open);
             }
             if let Some(i) = s.items.iter().find(|i| Some((i.x, i.y)) == spot && i.file.is_none() && i.note.is_none()) {

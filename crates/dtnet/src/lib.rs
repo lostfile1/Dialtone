@@ -153,6 +153,16 @@ pub fn save_item(i: &Item) -> std::io::Result<()> {
     write_file(&p, &serde_json::to_string_pretty(i).map_err(std::io::Error::other)?)
 }
 
+/// How long ago a time was, in words.
+pub fn ago(t: u64) -> String {
+    match now().saturating_sub(t) {
+        0..=90 => "just now".into(),
+        s @ 91..=5400 => format!("{} min ago", s / 60),
+        s @ 5401..=129_600 => format!("{} h ago", s / 3600),
+        s => format!("{} days ago", s / 86_400),
+    }
+}
+
 // ---- letters ----
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Letter {

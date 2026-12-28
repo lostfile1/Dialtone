@@ -127,6 +127,17 @@ pub const KIND_NOTE: u8 = 9;
 pub const KIND_BOARD: u8 = 10;
 pub const KIND_DOC: u8 = 11;
 
+/// One entry in a board's or document's history.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct VersionInfo {
+    pub version: u64,
+    /// when it was last changed, and by whom since the version before
+    pub time: u64,
+    pub by: String,
+    /// characters, or marks on a board
+    pub size: usize,
+}
+
 // ---- whiteboards ----
 /// Boards have their own fixed size; every window scales it to fit.
 pub const BOARD_W: i32 = 960;
@@ -253,6 +264,10 @@ pub enum C2S {
     Wipe,
     Edit { rev: u64, splice: doc::Splice },
     Cursor { pos: usize },
+    /// List the saved versions of what you have open.
+    History,
+    Version { version: u64 },
+    Restore { version: u64 },
     /// Sent now and then so an idle visitor is not taken for a dead one.
     Ping,
     /// Hold up one of your own files; only its name is sent.
@@ -317,6 +332,8 @@ pub enum S2C {
     /// who has it open, and whether you may change it
     Seats { id: String, people: Vec<(u32, String)>, can_edit: bool },
     ThingGone { id: String },
+    History { id: String, versions: Vec<VersionInfo> },
+    Version { id: String, version: u64, text: String, strokes: Vec<Stroke> },
     DropEnd { why: String },
     /// A file you picked up off the ground, then its chunks.
     GroundFile { name: String, size: u64 },

@@ -3,7 +3,7 @@
 //! Each world is its own authority: it has its own key, its own rooms and
 //! its own owner. Nothing here talks to any central service.
 
-use proto::doc::DocHost;
+use proto::doc::{difference, DocHost, INSERT_MAX};
 use proto::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -71,6 +71,55 @@ struct Thing {
     text: String,
     #[serde(skip)]
     doc: DocHost,
+    /// when it was last changed, and who has changed it since the last
+    /// saved version
+    #[serde(default)]
+    changed: u64,
+    #[serde(default)]
+    editors: Vec<String>,
+    /// earlier versions, oldest first; kept in a file of their own
+    #[serde(skip)]
+    versions: Vec<Version>,
+    #[serde(skip)]
+    kept_at: Option<Instant>,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+struct Version {
+    n: u64,
+    time: u64,
+    by: String,
+    #[serde(default)]
+    text: String,
+    #[serde(default)]
+    strokes: Vec<Stroke>,
+}
+
+impl Version {
+    fn weight(&self) -> usize {
+        200 + self.text.len() + self.strokes.iter().map(|s| 100 + 12 * s.pts.len()).sum::<usize>()
+    }
+}
+
+const VERSIONS_MAX: usize = 60;
+const HISTORY_BYTES: usize = 4 << 20;
+
+/// Drop versions until they fit, taking the ones closest in time to their
+/// neighbours, so what is left still reaches far back. The newest few
+/// always stay.
+fn thin(v: &mut Vec<Version>) {
+    while v.len() > 1 && (v.len() > VERSIONS_MAX || v.iter().map(Version::weight).sum::<usize>() > HISTORY_BYTES) {
+        let i = (1..v.len().saturating_sub(4)).min_by_key(|i| v[i + 1].time.saturating_sub(v[i - 1].time)).unwrap_or(0);
+        v.remove(i);
+    }
+}
+
+/// How much reason there is to keep the present version before a change.
+#[derive(PartialEq)]
+enum Change {
+    Small,
+    Big,
+    Restore,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -299,6 +348,7 @@ impl State {
             }
             if let Some(t) = i.thing {
                 self.world.things.remove(&t);
+                let _ = std::fs::remove_file(self.history_path(&t));
                 self.cast_thing(&t, &S2C::ThingGone { id: t.clone() }, None);
                 for c in self.clients.values_mut().filter(|c| c.desk.as_ref() == Some(&t)) {
                     c.desk = None;
@@ -312,6 +362,47 @@ impl State {
         for c in self.clients.values().filter(|c| c.desk.as_deref() == Some(thing) && Some(c.player.id) != except) {
             c.tx.send(s.clone());
         }
+    }
+    fn history_path(&self, thing: &str) -> PathBuf {
+        self.path.with_extension("history").join(format!("{thing}.json"))
+    }
+    /// Called before every change: put the present state into the history if
+    /// it is time to, then note who is changing it.
+    fn remember(&mut self, thing: &str, who: &str, change: Change) {
+        let path = self.history_path(thing);
+        let Some(t) = self.world.things.get_mut(thing) else { return };
+        let since = t.kept_at.map(|k| k.elapsed()).unwrap_or(Duration::MAX);
+        let newcomer = !t.editors.iter().any(|e| e == who);
+        let wait = match change {
+            Change::Restore => 0,
+            Change::Big => 2,
+            Change::Small if newcomer => 5,
+            Change::Small => 120,
+        };
+        let text: String = t.doc.text.iter().collect();
+        let empty = text.is_empty() && t.strokes.is_empty();
+        if !empty && since >= Duration::from_secs(wait) {
+            let same = t.versions.last().is_some_and(|v| v.text == text && v.strokes.len() == t.strokes.len() && v.strokes.last().map(|s| s.id) == t.strokes.last().map(|s| s.id));
+            if !same {
+                let n = t.versions.last().map_or(1, |v| v.n + 1);
+                let time = if t.changed == 0 { now() } else { t.changed };
+                t.versions.push(Version { n, time, by: t.editors.join(", "), text, strokes: t.strokes.clone() });
+                thin(&mut t.versions);
+                let made = path.parent().map(std::fs::create_dir_all).transpose();
+                if let (Ok(_), Ok(s)) = (made, serde_json::to_string(&t.versions)) {
+                    let tmp = path.with_extension("tmp");
+                    if let Err(e) = std::fs::write(&tmp, s).and_then(|_| std::fs::rename(&tmp, &path)) {
+                        eprintln!("could not save history: {e}");
+                    }
+                }
+            }
+            t.kept_at = Some(Instant::now());
+            t.editors.clear();
+        }
+        if !t.editors.iter().any(|e| e == who) && t.editors.len() < 8 {
+            t.editors.push(who.into());
+        }
+        t.changed = now();
     }
     fn can_edit(&self, thing: &str, key: &str) -> bool {
         self.world.things.get(thing).is_some_and(|t| t.open) || self.can_build(key)
@@ -502,7 +593,7 @@ fn new_world() -> World {
     world
 }
 
-fn load_world(text: &str) -> Result<World, String> {
+fn load_world(text: &str, path: &std::path::Path) -> Result<World, String> {
     let mut w: World = serde_json::from_str(text).map_err(|e| e.to_string())?;
     if w.rooms.is_empty() {
         let mut r = Room::new(w.w, w.h, vec![]);
@@ -515,8 +606,15 @@ fn load_world(text: &str) -> Result<World, String> {
         let ok = r.w > 0 && r.h > 0 && r.w <= 500 && r.h <= 500;
         r.map = unhex(&r.tiles).filter(|t| ok && t.len() == (r.w * r.h) as usize).ok_or(format!("room {n} has a bad tile map"))?;
     }
-    for t in w.things.values_mut() {
+    for (id, t) in w.things.iter_mut() {
         t.doc = DocHost::new(&t.text);
+        let p = path.with_extension("history").join(format!("{id}.json"));
+        if let Ok(s) = std::fs::read_to_string(&p) {
+            t.versions = serde_json::from_str(&s).unwrap_or_else(|e| {
+                eprintln!("ignoring damaged history {}: {e}", p.display());
+                vec![]
+            });
+        }
     }
     if !w.rooms.contains_key(MAIN) {
         return Err("there is no main room".into());
@@ -628,7 +726,7 @@ fn main() {
     };
 
     let mut world = match std::fs::read_to_string(&data) {
-        Ok(s) => load_world(&s).unwrap_or_else(|e| die(format!("{} is not a valid world: {e}", data.display()))),
+        Ok(s) => load_world(&s, &data).unwrap_or_else(|e| die(format!("{} is not a valid world: {e}", data.display()))),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => new_world(),
         Err(e) => die(format!("cannot read {}: {e}", data.display())),
     };
@@ -1012,7 +1110,7 @@ fn handle(st: &mut State, id: u32, key: &str, msg: C2S, last_move: &mut Instant)
             st.seats(&t);
         }
         C2S::CloseThing => st.stand_up(id),
-        C2S::Draw { .. } | C2S::Erase { .. } | C2S::Wipe | C2S::Edit { .. } | C2S::Cursor { .. } => {
+        C2S::History | C2S::Version { .. } | C2S::Restore { .. } | C2S::Draw { .. } | C2S::Erase { .. } | C2S::Wipe | C2S::Edit { .. } | C2S::Cursor { .. } => {
             let Some(t) = st.clients[&id].desk.clone() else { return };
             on_desk(st, id, key, &t, msg);
         }
@@ -1116,12 +1214,60 @@ fn handle(st: &mut State, id: u32, key: &str, msg: C2S, last_move: &mut Instant)
     }
 }
 
+/// Bring an earlier version back. What was there goes into the history
+/// first, so a restore can itself be taken back.
+fn restore(st: &mut State, id: u32, t: &str, who: &str, version: u64) {
+    let Some(v) = st.world.things.get(t).and_then(|th| th.versions.iter().find(|v| v.n == version)).cloned() else {
+        return st.info(id, "That version is no longer kept.");
+    };
+    st.remember(t, who, Change::Restore);
+    let Some(th) = st.world.things.get_mut(t) else { return };
+    if th.kind == KIND_DOC {
+        // an ordinary edit, so people typing right now stay in step
+        let to: Vec<char> = v.text.chars().collect();
+        let s = difference(&th.doc.text, &to);
+        if let Some(splice) = th.doc.edit(th.doc.rev, s) {
+            st.cast_thing(t, &S2C::Edited { id: t.into(), splice, mine: false }, None);
+        }
+    } else {
+        th.strokes = v.strokes;
+        let seated: Vec<u32> = st.clients.values().filter(|c| c.desk.as_deref() == Some(t)).map(|c| c.player.id).collect();
+        for s in seated {
+            st.show_thing(s, t);
+        }
+    }
+    st.save();
+    let name = st.world.things[t].name.clone();
+    st.info(id, &format!("Brought back an earlier version of {name}. The one it replaced is in the history too."));
+}
+
 /// A change to the board or document someone has open.
 fn on_desk(st: &mut State, id: u32, key: &str, t: &str, msg: C2S) {
     if let C2S::Cursor { pos } = msg {
         return st.cast_thing(t, &S2C::Cursor { id: t.into(), who: id, pos }, Some(id));
     }
     let allowed = st.can_edit(t, key);
+    let who = st.clients[&id].player.name.split('#').next().unwrap_or("").to_string();
+    // history can hold things people meant to remove, so it is for editors
+    match &msg {
+        C2S::History | C2S::Version { .. } | C2S::Restore { .. } if !allowed => return st.info(id, "Only people who can edit this can see its history."),
+        C2S::History => {
+            let Some(th) = st.world.things.get(t) else { return };
+            let versions = th.versions.iter().rev().map(|v| VersionInfo { version: v.n, time: v.time, by: v.by.clone(), size: if th.kind == KIND_DOC { v.text.chars().count() } else { v.strokes.len() } }).collect();
+            return st.tell(id, &S2C::History { id: t.into(), versions });
+        }
+        C2S::Version { version } => {
+            if let Some(v) = st.world.things.get(t).and_then(|th| th.versions.iter().find(|v| v.n == *version)) {
+                st.tell(id, &S2C::Version { id: t.into(), version: v.n, text: v.text.clone(), strokes: v.strokes.clone() });
+            }
+            return;
+        }
+        C2S::Restore { version } => return restore(st, id, t, &who, *version),
+        C2S::Edit { splice, .. } if allowed => st.remember(t, &who, if splice.del >= 30 { Change::Big } else { Change::Small }),
+        C2S::Wipe if allowed => st.remember(t, &who, Change::Big),
+        C2S::Draw { .. } | C2S::Erase { .. } if allowed => st.remember(t, &who, Change::Small),
+        _ => {}
+    }
     let Some(thing) = st.world.things.get_mut(t) else { return };
     let tid = t.to_string();
     let out = match msg {
@@ -1149,7 +1295,8 @@ fn on_desk(st: &mut State, id: u32, key: &str, t: &str, msg: C2S) {
             Some(S2C::Wiped { id: tid })
         }
         C2S::Edit { rev, splice } if thing.kind == KIND_DOC => {
-            if let Some(splice) = thing.doc.edit(rev, splice) {
+            let fits = splice.ins.chars().count() <= INSERT_MAX;
+            if let Some(splice) = Some(splice).filter(|_| fits).and_then(|s| thing.doc.edit(rev, s)) {
                 st.dirty = true;
                 st.cast_thing(t, &S2C::Edited { id: tid.clone(), splice: splice.clone(), mine: false }, Some(id));
                 return st.tell(id, &S2C::Edited { id: tid, splice, mine: true });
@@ -1300,7 +1447,7 @@ fn command(st: &mut State, id: u32, is_owner: bool, cmd: &str) {
             }
             let kind = if verb == "board" { KIND_BOARD } else { KIND_DOC };
             let tid = nonce()[..16].to_string();
-            st.world.things.insert(tid.clone(), Thing { name: name.clone(), kind, open: false, strokes: vec![], next: 0, text: String::new(), doc: DocHost::default() });
+            st.world.things.insert(tid.clone(), Thing { name: name.clone(), kind, open: false, strokes: vec![], next: 0, text: String::new(), doc: DocHost::default(), changed: 0, editors: vec![], versions: vec![], kept_at: Some(Instant::now()) });
             st.place(&room, WorldItem { x: px, y: py, kind, name, file: None, note: None, thing: Some(tid), by });
             st.info(id, "Space opens it. Builders can edit it; /share here lets everyone.");
         }
@@ -1394,5 +1541,31 @@ fn command(st: &mut State, id: u32, is_owner: bool, cmd: &str) {
             st.info(id, &format!("Banned keys: {}", if l.is_empty() { "none".into() } else { l.join(" ") }));
         }
         _ => st.info(id, "Unknown command. Try /help"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn thinning_keeps_old_and_new() {
+        let mut v = vec![];
+        for i in 0..500u64 {
+            // two hours of steady work after an old draft
+            v.push(Version { n: i, time: if i == 0 { 0 } else { 1_000_000 + i * 15 }, by: String::new(), text: "x".into(), strokes: vec![] });
+            thin(&mut v);
+        }
+        assert_eq!(v.len(), VERSIONS_MAX);
+        assert_eq!(v[0].n, 0);
+        assert_eq!(v.last().unwrap().n, 499);
+        assert!(v.windows(2).all(|w| w[0].n < w[1].n));
+        // what is left still covers the whole stretch, without big holes
+        assert!(v.windows(2).skip(1).all(|w| w[1].n - w[0].n < 60), "{:?}", v.iter().map(|x| x.n).collect::<Vec<_>>());
+        for x in &mut v {
+            x.text = "y".repeat(200_000);
+        }
+        thin(&mut v);
+        assert!(v.iter().map(Version::weight).sum::<usize>() <= HISTORY_BYTES);
+        assert_eq!(v.last().unwrap().n, 499);
     }
 }
