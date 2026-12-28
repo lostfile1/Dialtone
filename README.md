@@ -207,6 +207,23 @@ or its disk isn't there, syncing stops; it is never taken to mean "remove
 everything for everyone". The world keeps the last 5 versions of each file,
 and removed files, for 30 days while there is space.
 
+#### Locked cabinets
+
+![locked](screenshot-locked.png)
+
+Choose "Set up a locked one..." and not even the host can read it. Files and
+their names are sealed on your computer before they leave it, with a key that
+only the people you add are given. Everything else works the same.
+
+- Only whoever locked it can add people. They do so by the key of the person
+  standing there, so check the tag after the name (or that it's a friend).
+- Taking someone out changes the key. They keep what they already have, and
+  can't open anything put in later.
+- If the world ever claims that the cabinet isn't locked, offers an old key,
+  or that someone else locked it, syncing stops and nothing is sent.
+- A cabinet is locked from the start or not at all. To lock files you already
+  share, move them into a new one.
+
 On a machine without a screen, `dtsync` runs on its own, `dtsync --once`
 syncs a single time, and `dtsync --status` says how each folder is doing.
 
@@ -320,7 +337,8 @@ TCP, one message per line; see `crates/proto/src/lib.rs`.
    keys. A `quiet` login only collects and leaves mail. `Describe` instead of
    `Login` asks a world's name, headcount and portals without saying who asks.
    A quiet login with `sync` stays open for `dtsync`, which then only talks
-   about cabinets (see `crates/proto/src/cabinet.rs`).
+   about cabinets (see `crates/proto/src/cabinet.rs`, and
+   `lock.rs` for locked ones).
 
 Private messages and letters are sealed with a key only the two people can
 derive, and carry the sender and time inside the seal.
@@ -355,6 +373,12 @@ derive, and carry the sender and time inside the seal.
   person from a program that plays well.
 - Shared folders: files up to 64 MB, 1,500 to a cabinet, 1 GB for the whole
   world (`dialtoned --shared MEGABYTES` changes that). Links, hidden files and
-  empty folders are not shared. The host can read what is in a cabinet.
+  empty folders are not shared. The host can read what is in an
+  ordinary cabinet.
+- Of a locked cabinet, the host still sees its name, who shares it, how many
+  files there are, how big they are and who changed them when. It can't alter
+  a file unnoticed, but it could remove one or put an earlier version back.
+  If everyone in it loses their Dialtone key, nobody can open it again: back
+  your key up.
 - Someone taken out of a cabinet keeps the files they already have.
 - X11 only.

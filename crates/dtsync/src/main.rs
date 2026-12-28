@@ -9,6 +9,7 @@ mod folder;
 use dtnet::shared::{self, Kept, Status};
 use dtnet::{Me, Wire};
 use folder::{Folder, Seen};
+use proto::lock::{open_file, Meta, Opened, SEAL};
 use proto::cabinet::{clash, decide, Ask, Base, Entry, Reply, Step, CAB_FILE_MAX};
 use proto::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -46,6 +47,12 @@ struct Track {
     folder: Option<Folder>,
     mark: String,
     remote: BTreeMap<String, Entry>,
+    /// a locked cabinet's key, and for each path in it the world's own name
+    /// for the sealed file, with what we need to open it
+    lock: Option<Opened>,
+    sealed: BTreeMap<String, (String, Meta)>,
+    /// tokens of files whose description made no sense
+    odd: BTreeSet<String>,
     /// files that would not go, and when to try again
     later: HashMap<String, (Instant, String)>,
     status: Option<Status>,
@@ -117,9 +124,31 @@ fn fetch(w: &mut Wire, id: &str, hash: &str, size: u64) -> Result<Option<Vec<u8>
     Ok((whole && data.len() as u64 == size && sha256_hex(&data) == hash).then_some(data))
 }
 
-/// Send one of ours.
-fn store(w: &mut Wire, id: &str, path: &str, base: Option<String>, seen: &Seen, data: &[u8]) -> Result<Reply, Broken> {
-    let r = ask(w, id, Ask::Store { path: path.into(), base, hash: seen.hash.clone(), size: seen.size })?;
+/// The file that is where a folder on the way to `path` should be.
+fn above(remote: &BTreeMap<String, Entry>, path: &str) -> Option<String> {
+    path.match_indices('/').map(|(i, _)| &path[..i]).find(|p| remote.get(*p).is_some_and(|e| e.hash.is_some())).map(String::from)
+}
+
+/// Ask for a file to be removed, by the names the world knows it by.
+fn named(lock: Option<&Opened>, sealed: &BTreeMap<String, (String, Meta)>, path: &str, base: String) -> Ask {
+    match (lock, sealed.get(path)) {
+        (Some(l), Some(s)) => Ask::Remove { path: l.token(path), base: s.0.clone() },
+        _ => Ask::Remove { path: path.into(), base },
+    }
+}
+
+/// Send one of ours, sealed first if the cabinet is locked.
+fn store(w: &mut Wire, id: &str, path: &str, base: Option<String>, seen: &Seen, data: &[u8], lock: Option<&Opened>) -> Result<Reply, Broken> {
+    let sealed;
+    let (q, data) = match lock {
+        None => (Ask::Store { path: path.into(), base, hash: seen.hash.clone(), size: seen.size, meta: None, epoch: 0 }, data),
+        Some(l) => {
+            let Some((ct, meta)) = l.seal_file(path, &seen.hash, data) else { return Ok(Reply::No { why: "it could not be sealed".into() }) };
+            sealed = ct;
+            (Ask::Store { path: l.token(path), base, hash: sha256_hex(&sealed), size: sealed.len() as u64, meta: Some(meta), epoch: l.epoch }, &sealed[..])
+        }
+    };
+    let r = ask(w, id, q)?;
     if !matches!(r, Reply::Ready) {
         return Ok(r);
     }
@@ -129,22 +158,58 @@ fn store(w: &mut Wire, id: &str, path: &str, base: Option<String>, seen: &Seen, 
     answer(w, id)
 }
 
+/// Take in what the world says is in the cabinet. For a locked one, that
+/// is only believed as far as it was sealed by someone who shares it.
+fn learn(t: &mut Track, files: Vec<Entry>, lock: Option<Opened>) {
+    let good = |e: &Entry| e.hash.as_ref().is_none_or(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()));
+    (t.remote, t.sealed, t.odd) = Default::default();
+    for mut e in files.into_iter().filter(good) {
+        if let Some(l) = &lock {
+            let Some(m) = e.meta.take().and_then(|s| l.meta(&e.path, &s)) else {
+                t.odd.insert(e.path);
+                continue;
+            };
+            if let Some(h) = &mut e.hash {
+                // what we compare is the file itself
+                t.sealed.insert(m.path.clone(), (std::mem::replace(h, m.hash.clone()), m.clone()));
+            }
+            (e.path, e.size) = (m.path, m.size);
+        }
+        t.remote.insert(e.path.clone(), e);
+    }
+    t.lock = lock;
+}
+
 /// Bring one folder and its cabinet closer together. Returns whether there
 /// is more to do at once.
-fn round(w: &mut Wire, k: &Kept, t: &mut Track, settle: Duration, tell: &mut dyn FnMut(&str, String)) -> Result<bool, Broken> {
+fn round(w: &mut Wire, id: &Identity, k: &Kept, t: &mut Track, settle: Duration, tell: &mut dyn FnMut(&str, String)) -> Result<bool, Broken> {
     let lost = "its folder was moved, removed or isn't mounted, so nothing is being synced. Put it back, or press K twice at the cabinet to start afresh.";
     if t.folder.as_ref().is_none_or(|f| f.dir != k.dir || !f.there()) {
         *t = Track { status: t.status.take(), folder: Folder::open(k), ..Track::default() };
     }
-    let Some(f) = t.folder.as_mut() else {
+    if t.folder.is_none() {
         set_status(k, t, false, lost.into());
         return Ok(false);
-    };
+    }
     match ask(w, &k.id, Ask::List { mark: t.mark.clone() })? {
         Reply::Same => {}
-        Reply::List { mark, files, .. } => {
-            let good = |e: &Entry| e.hash.as_ref().is_none_or(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()));
-            t.remote = files.into_iter().filter(good).map(|e| (e.path.clone(), e)).collect();
+        Reply::List { mark, mut files, mut more, lock, .. } => {
+            while more {
+                let Reply::List { files: f, more: m, .. } = answer(w, &k.id)? else { return Err(Broken("the world sent something odd".into())) };
+                if files.len() > 20_000 {
+                    return Err(Broken("the world sent too much".into()));
+                }
+                files.extend(f);
+                more = m;
+            }
+            match shared::open_lock(id, &k.id, lock.as_ref(), false) {
+                Ok(l) => learn(t, files, l),
+                Err(why) => {
+                    t.mark.clear();
+                    set_status(k, t, false, format!("{why}."));
+                    return Ok(false);
+                }
+            }
             t.mark = mark;
             t.later.clear();
         }
@@ -154,6 +219,7 @@ fn round(w: &mut Wire, k: &Kept, t: &mut Track, settle: Duration, tell: &mut dyn
         }
         _ => return Err(Broken("the world sent something odd".into())),
     }
+    let Some(f) = t.folder.as_ref() else { return Ok(false) };
     let first = f.memory.files.is_empty();
     let scan = f.scan(settle);
     // look once more that it's the right folder: a disk may have gone away
@@ -163,12 +229,17 @@ fn round(w: &mut Wire, k: &Kept, t: &mut Track, settle: Duration, tell: &mut dyn
         return Ok(false);
     }
     let paths: BTreeSet<String> = f.memory.files.keys().chain(scan.files.keys()).chain(t.remote.keys()).cloned().collect();
+    // our copy of something whose description is spoilt is left as it is
+    let odd = |p: &str| !t.odd.is_empty() && t.lock.as_ref().is_some_and(|l| t.odd.contains(&l.token(p)));
     let mut steps: Vec<(String, Step)> = vec![];
     for p in paths {
-        if scan.is_unsure(&p) {
+        if scan.is_unsure(&p) || odd(&p) {
             continue;
         }
         let s = decide(f.memory.files.get(&p), scan.files.get(&p).map(|s| s.hash.as_str()), t.remote.get(&p));
+        // the world can't see when a locked file and folder want the same
+        // name, so whoever has the one in the folder moves it
+        let s = if t.lock.is_some() && s == Step::Nothing && scan.files.contains_key(&p) && above(&t.remote, &p).is_some() { Step::Conflict } else { s };
         if s != Step::Nothing {
             steps.push((p, s));
         }
@@ -190,6 +261,9 @@ fn round(w: &mut Wire, k: &Kept, t: &mut Track, settle: Duration, tell: &mut dyn
     let me = dtnet::nick();
     let (mut news, mut moved, mut again) = (News::default(), false, scan.busy || waiting);
     let mut problems = scan.problems.clone();
+    if !t.odd.is_empty() {
+        problems.push(format!("{} of its files can't be opened with our key", t.odd.len()));
+    }
     let todo = steps.iter().filter(|s| !matches!(s.1, Step::Agree | Step::Forget)).count();
     for (i, (path, step)) in steps.into_iter().enumerate() {
         if let Some((when, why)) = t.later.get(&path) {
@@ -226,7 +300,7 @@ fn round(w: &mut Wire, k: &Kept, t: &mut Track, settle: Duration, tell: &mut dyn
                     again = true;
                 }
             }
-            Step::Remove(base) => match ask(w, &k.id, Ask::Remove { path: path.clone(), base })? {
+            Step::Remove(base) => match ask(w, &k.id, named(t.lock.as_ref(), &t.sealed, &path, base))? {
                 Reply::Stored { .. } => {
                     f.memory.files.remove(&path);
                     if let Some(e) = t.remote.get_mut(&path) {
@@ -255,7 +329,8 @@ fn round(w: &mut Wire, k: &Kept, t: &mut Track, settle: Duration, tell: &mut dyn
                     again = true;
                     continue;
                 };
-                match store(w, &k.id, &path, base, s, &data)? {
+                let base = base.map(|b| t.sealed.get(&path).map_or(b, |s| s.0.clone()));
+                match store(w, &k.id, &path, base, s, &data, t.lock.as_ref())? {
                     Reply::Stored { n } => {
                         f.memory.files.insert(path.clone(), Base { hash: s.hash.clone(), n, size: s.size, mtime: s.mtime });
                         again = true;
@@ -264,7 +339,7 @@ fn round(w: &mut Wire, k: &Kept, t: &mut Track, settle: Duration, tell: &mut dyn
                     _ => again = true,
                 }
             }
-            Step::Conflict => match seen.and_then(|s| f.set_aside(&path, &path, s, &me)) {
+            Step::Conflict => match seen.and_then(|s| f.set_aside(&path, above(&t.remote, &path).as_deref().unwrap_or(&path), s, &me)) {
                 // the world's version comes in the next round
                 Some(name) => {
                     news.aside.push(name);
@@ -280,7 +355,11 @@ fn round(w: &mut Wire, k: &Kept, t: &mut Track, settle: Duration, tell: &mut dyn
                 } else if scan.files.keys().any(|p| clash(p, &path) && !left.contains(p) && f.memory.files.contains_key(p)) {
                     failed = Some(format!("{path} can't be put next to what is in your folder"));
                 } else {
-                    match fetch(w, &k.id, &hash, e.size)? {
+                    let got = match t.sealed.get(&path) {
+                        Some((blob, m)) => fetch(w, &k.id, blob, e.size + SEAL)?.and_then(|d| open_file(m, &d)),
+                        None => fetch(w, &k.id, &hash, e.size)?,
+                    };
+                    match got {
                         // most likely replaced while we were fetching it
                         None => failed = Some(format!("{path} did not arrive whole")),
                         Some(data) => match f.write(&path, &data, &hash, e.n, e.time, seen) {
@@ -358,7 +437,7 @@ fn tend(world_key: String, tell: Sender<(String, String)>) {
                 let mut busy = false;
                 let r = mine.iter().try_for_each(|k| {
                     let t = tracks.entry(k.id.clone()).or_default();
-                    busy |= round(&mut w, k, t, SETTLE, &mut |a, b| drop(tell.send((a.into(), b))))?;
+                    busy |= round(&mut w, &id, k, t, SETTLE, &mut |a, b| drop(tell.send((a.into(), b))))?;
                     Ok(())
                 });
                 r.map(|()| {
@@ -392,7 +471,7 @@ fn once() -> bool {
         let mut t = Track::default();
         let r = connect(&k, &id).map_err(Broken).and_then(|mut w| {
             for _ in 0..20 {
-                if !round(&mut w, &k, &mut t, Duration::ZERO, &mut |a, b| println!("{a}: {b}"))? {
+                if !round(&mut w, &id, &k, &mut t, Duration::ZERO, &mut |a, b| println!("{a}: {b}"))? {
                     break;
                 }
             }

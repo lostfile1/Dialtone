@@ -2,6 +2,7 @@
 //! The world browser writes this list; `dtsync` does what it says.
 
 use crate::*;
+use proto::lock::{LockView, Opened};
 use serde::Serialize;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -107,4 +108,57 @@ pub fn status(id: &str) -> Option<Status> {
 
 pub fn set_status(id: &str, s: &Status) {
     let _ = write_file(&dir().join(format!("{id}.status")), &serde_json::to_string(s).unwrap_or_default());
+}
+
+/// What we hold a world to about a locked cabinet: who locked it, and the
+/// newest key we have seen.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Pin {
+    pub from: String,
+    pub epoch: u32,
+}
+
+fn pin_path(id: &str) -> PathBuf {
+    dir().join(format!("{id}.lock"))
+}
+
+pub fn pin(id: &str) -> Option<Pin> {
+    serde_json::from_str(&std::fs::read_to_string(pin_path(id)).ok()?).ok()
+}
+
+/// Open a cabinet's lock as the world shows it, if it is the one we know.
+/// `meet`: we may take a lock's maker at their word the first time, since
+/// someone is looking and is told who it was.
+pub fn open_lock(me: &Identity, id: &str, shown: Option<&LockView>, meet: bool) -> Result<Option<Opened>, String> {
+    if !id_ok(id) {
+        return Err("the world sent a bad cabinet number".into());
+    }
+    // a file that is there but can't be read must not count as none
+    let known = pin(id);
+    if known.is_none() && pin_path(id).exists() {
+        return Err("our own note of who locked it can't be read".into());
+    }
+    let Some(v) = shown else {
+        return match known {
+            None => Ok(None),
+            Some(_) => Err("the world says this cabinet isn't locked, though it was. Nothing is sent to it".into()),
+        };
+    };
+    match &known {
+        Some(p) if p.from != v.from => return Err("someone else has changed its lock. Nothing is sent to it".into()),
+        Some(p) if v.epoch < p.epoch => return Err("the world offers an old key for it. Nothing is sent to it".into()),
+        None if !meet => return Err("it is locked: open it in the world once, to see who locked it".into()),
+        _ => {}
+    }
+    let o = Opened::open(me, id, v).ok_or("it is locked, and we have no key that fits")?;
+    let new = Pin { from: v.from.clone(), epoch: v.epoch };
+    if known.as_ref() != Some(&new) {
+        write_file(&pin_path(id), &serde_json::to_string(&new).unwrap_or_default()).map_err(|e| format!("can't note who locked it: {e}"))?;
+    }
+    Ok(Some(o))
+}
+
+/// Note a lock of our own making.
+pub fn set_pin(id: &str, from: &str, epoch: u32) -> std::io::Result<()> {
+    write_file(&pin_path(id), &serde_json::to_string(&Pin { from: from.into(), epoch })?)
 }

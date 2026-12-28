@@ -835,7 +835,7 @@ impl App {
             m @ (S2C::Board { .. } | S2C::Drawn { .. } | S2C::Erased { .. } | S2C::Wiped { .. } | S2C::Doc { .. } | S2C::Edited { .. } | S2C::Cursor { .. } | S2C::Seats { .. } | S2C::ThingGone { .. } | S2C::History { .. } | S2C::Version { .. }) => self.desk_msg(m),
             m @ (S2C::Placed { .. } | S2C::Unplaced { .. } | S2C::Catalogue { .. } | S2C::Uploaded { .. } | S2C::Discarded { .. } | S2C::Made { .. }) => self.furn_msg(m),
             m @ (S2C::Table { .. } | S2C::TableGone | S2C::Coin { .. } | S2C::Scores { .. }) => self.game_msg(m),
-            m @ (S2C::Cabinet { .. } | S2C::CabinetOld { .. }) => self.cabinet_msg(m),
+            m @ (S2C::Cabinet { .. } | S2C::CabinetMore { .. } | S2C::CabinetOld { .. }) => self.cabinet_msg(m),
             m @ (S2C::Tracks { .. } | S2C::Music { .. } | S2C::TrackChunk { .. }) => self.music_msg(m),
             m => self.file_msg(m),
         }

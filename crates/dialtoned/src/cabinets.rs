@@ -7,6 +7,7 @@
 
 use super::*;
 use proto::cabinet::*;
+use proto::lock::{LockView, GRANT_MAX, META_MAX, ROSTER_MAX, SEAL};
 
 #[derive(Serialize, Deserialize, Clone)]
 struct Kept {
@@ -15,6 +16,15 @@ struct Kept {
     /// earlier versions, newest first
     #[serde(default)]
     old: Vec<Old>,
+}
+
+/// A lock, of which we only hold sealed pieces.
+#[derive(Serialize, Deserialize, Clone)]
+struct Lock {
+    epoch: u32,
+    roster: String,
+    /// the key, sealed for each person
+    grants: BTreeMap<String, String>,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -30,6 +40,19 @@ pub struct Cabinet {
     files: BTreeMap<String, Kept>,
     /// changes with every change to the files
     mark: String,
+    #[serde(default)]
+    lock: Option<Lock>,
+}
+
+/// Hash, size and, if locked, the sealed description of a new version.
+type New = (String, u64, Option<String>);
+
+fn is_hash(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn sealed(s: &str, max: usize) -> bool {
+    s.len() <= max && s.bytes().all(|b| b.is_ascii_hexdigit() || b == b':')
 }
 
 impl Cabinet {
@@ -44,15 +67,27 @@ impl Cabinet {
     fn size(&self) -> u64 {
         self.blobs().values().sum()
     }
+    fn lock_for(&self, key: &str) -> Option<LockView> {
+        let l = self.lock.as_ref()?;
+        Some(LockView { from: self.by.clone(), epoch: l.epoch, grant: l.grants.get(key).cloned().unwrap_or_default(), roster: l.roster.clone() })
+    }
+    fn put_out(&mut self, key: &str) {
+        self.people.retain(|p| p.0 != key);
+        if let Some(l) = &mut self.lock {
+            l.grants.remove(key);
+        }
+        self.mark = nonce();
+    }
     /// Put a new version (or none) in place of the present one.
-    fn change(&mut self, path: &str, new: Option<(String, u64)>, by: &str) -> u64 {
-        let k = self.files.entry(path.into()).or_insert_with(|| Kept { now: Entry { path: path.into(), hash: None, size: 0, time: 0, by: String::new(), n: 0 }, old: vec![] });
+    fn change(&mut self, path: &str, new: Option<New>, by: &str) -> u64 {
+        let k = self.files.entry(path.into()).or_insert_with(|| Kept { now: Entry { path: path.into(), hash: None, size: 0, time: 0, by: String::new(), n: 0, meta: None }, old: vec![] });
         if let Some(h) = k.now.hash.take() {
             k.old.retain(|o| o.hash != h);
-            k.old.insert(0, Old { hash: h, size: k.now.size, time: k.now.time, by: std::mem::take(&mut k.now.by) });
+            k.old.insert(0, Old { hash: h, size: k.now.size, time: k.now.time, by: std::mem::take(&mut k.now.by), meta: k.now.meta.clone() });
         }
-        let (hash, size) = new.map_or((None, 0), |(h, s)| (Some(h), s));
-        k.now = Entry { path: path.into(), hash, size, time: now(), by: by.into(), n: k.now.n + 1 };
+        // a removed file keeps its description: it says what was removed
+        let (hash, size, meta) = new.map_or((None, 0, k.now.meta.take()), |(h, s, m)| (Some(h), s, m));
+        k.now = Entry { path: path.into(), hash, size, time: now(), by: by.into(), n: k.now.n + 1, meta };
         let n = k.now.n;
         self.tidy();
         self.mark = nonce();
@@ -74,7 +109,9 @@ impl Cabinet {
     }
     /// Can a file go here?
     fn no_room_for(&self, path: &str) -> Option<&'static str> {
-        if !path_ok(path) {
+        // a locked cabinet's names mean nothing to us, so whether they get
+        // along is for its people to see to
+        if if self.lock.is_some() { !is_hash(path) } else { !path_ok(path) } {
             return Some("its name can't be used on every computer");
         }
         let live = self.files.values().filter(|k| k.now.hash.is_some());
@@ -223,7 +260,7 @@ impl State {
         }
         let cab = nonce()[..32].to_string();
         let me = self.clients[&id].player.name.clone();
-        self.cabs.insert(cab.clone(), Cabinet { name: name.clone(), by: key.into(), by_name: me.clone(), open: false, people: vec![(key.into(), me)], at: Some((room, piece)), files: BTreeMap::new(), mark: nonce() });
+        self.cabs.insert(cab.clone(), Cabinet { name: name.clone(), by: key.into(), by_name: me.clone(), open: false, people: vec![(key.into(), me)], at: Some((room, piece)), files: BTreeMap::new(), mark: nonce(), lock: None });
         if !self.save_cab(&cab) {
             self.cabs.remove(&cab);
             return self.info(id, "This world could not store it.");
@@ -236,6 +273,7 @@ impl State {
         if self.cab_near(id, Some(piece)).is_none() {
             return;
         }
+        let mut rest = vec![];
         let view = self.cab_at(&self.clients[&id].room, piece).map(|cab| {
             let c = &self.cabs[&cab];
             let (member, manage) = (c.has(key), self.runs(&cab, key));
@@ -247,13 +285,26 @@ impl State {
                 member,
                 open: c.open,
                 people: if inside { c.people.clone() } else { vec![] },
-                files: if !inside { Some(vec![]) } else if c.mark == mark { None } else { Some(c.files.values().map(|k| k.now.clone()).collect()) },
+                lock: c.lock_for(key),
+                files: if !inside {
+                    Some(vec![])
+                } else if c.mark == mark {
+                    None
+                } else {
+                    let mut p = parts(c.files.values().map(|k| k.now.clone()).collect()).into_iter();
+                    let first = p.next();
+                    rest = p.map(|files| S2C::CabinetMore { id: cab.clone(), files }).collect();
+                    first
+                },
                 mark: if inside { c.mark.clone() } else { String::new() },
                 id: cab,
             }
         });
         let spare = if view.is_none() && self.builds_here(id) { self.cabs.iter().filter(|(k, c)| c.at.as_ref().is_none_or(|a| !self.stands(a)) && self.runs(k, key)).map(|(k, c)| (k.clone(), c.name.clone())).collect() } else { vec![] };
         self.tell(id, &S2C::Cabinet { piece, view, spare });
+        for m in rest {
+            self.tell(id, &m);
+        }
     }
     fn stands(&self, at: &(String, u32)) -> bool {
         self.world.rooms.get(&at.0).is_some_and(|r| r.furniture.iter().any(|f| f.id == at.1 && f.kind == "cabinet"))
@@ -292,6 +343,9 @@ impl State {
         let name = c.name.clone();
         match act {
             Act::Join => {
+                if c.lock.is_some() {
+                    return self.info(id, "This cabinet is locked. Whoever locked it has to let you in.");
+                }
                 if member || !((c.open || runs) && self.at_cab(id, cab)) {
                     return;
                 }
@@ -303,7 +357,7 @@ impl State {
             // it always has someone to look after it
             Act::Leave if c.by == key => self.info(id, "You look after this cabinet. You can destroy it, but not leave it."),
             Act::Leave => {
-                self.alter(cab, |c| c.people.retain(|p| p.0 != key));
+                self.alter(cab, |c| c.put_out(key));
             }
             Act::GetBack { path, hash } => {
                 if !member && !runs {
@@ -311,18 +365,18 @@ impl State {
                 }
                 let Some(o) = c.files.get(&path).and_then(|k| k.old.iter().find(|o| o.hash == hash)).cloned() else { return };
                 if let Some(why) = c.no_room_for(&path) {
-                    return self.info(id, &format!("{path} can't come back: {why}."));
+                    return self.info(id, &format!("That file can't come back: {why}."));
                 }
-                if self.alter(cab, |c| c.change(&path, Some((o.hash, o.size)), &me)).is_some() {
+                if self.alter(cab, |c| c.change(&path, Some((o.hash, o.size, o.meta)), &me)).is_some() {
                     self.sweep(cab);
-                    self.info(id, &format!("{path} is back as it was. The version it replaced is kept too."));
+                    self.info(id, "The file is back as it was. The version it replaced is kept too.");
                 }
             }
             Act::Undo { path } => {
                 let Some(first) = c.files.get(&path).map(|k| k.now.clone()).filter(|e| e.hash.is_none() && (member || runs)) else { return };
                 let all: Vec<(String, Old)> = c.files.values().filter(|k| k.now.hash.is_none() && k.now.by == first.by && k.now.time.abs_diff(first.time) <= 300).filter_map(|k| Some((k.now.path.clone(), k.old.first()?.clone()))).collect();
                 let back = self.alter(cab, |c| {
-                    let fit: Vec<_> = all.into_iter().filter(|(p, o)| c.no_room_for(p).is_none() && c.change(p, Some((o.hash.clone(), o.size)), &me) > 0).collect();
+                    let fit: Vec<_> = all.into_iter().filter(|(p, o)| c.no_room_for(p).is_none() && c.change(p, Some((o.hash.clone(), o.size, o.meta.clone())), &me) > 0).collect();
                     fit.len()
                 });
                 if let Some(n) = back {
@@ -331,6 +385,37 @@ impl State {
                 }
             }
             _ if !runs => self.info(id, "Only whoever set this cabinet up can do that."),
+            Act::Lock { epoch, grants, roster } => {
+                let next = c.lock.as_ref().map_or(1, |l| l.epoch + 1);
+                let fresh = c.lock.is_some() || (c.files.is_empty() && c.people.len() == 1);
+                let fine = c.by == key && fresh && epoch == next && sealed(&roster, ROSTER_MAX) && grants.iter().all(|g| c.has(&g.0) && sealed(&g.1, GRANT_MAX)) && grants.iter().any(|g| g.0 == key);
+                if !fine {
+                    return self.info(id, "This cabinet can't be locked like that. Only an empty one can.");
+                }
+                self.alter(cab, |c| {
+                    let grants: BTreeMap<String, String> = grants.into_iter().collect();
+                    c.people.retain(|p| grants.contains_key(&p.0));
+                    c.lock = Some(Lock { epoch, roster, grants });
+                    c.open = false;
+                    c.mark = nonce();
+                });
+            }
+            Act::Admit { key: k, grant, roster } => {
+                let Some(p) = self.clients.values().find(|w| w.player.key == k).map(|w| (w.player.id, w.player.name.clone())) else { return };
+                if c.by != key || c.lock.is_none() || c.has(&k) || c.people.len() >= CAB_PEOPLE || !sealed(&grant, GRANT_MAX) || !sealed(&roster, ROSTER_MAX) {
+                    return;
+                }
+                self.alter(cab, |c| {
+                    c.people.push((k.clone(), p.1));
+                    if let Some(l) = &mut c.lock {
+                        l.grants.insert(k, grant);
+                        l.roster = roster;
+                    }
+                    c.mark = nonce();
+                });
+                self.info(p.0, &format!("{me} shares the locked cabinet {name} with you now. Click it, then K to keep its folder on your computer."));
+            }
+            Act::Open { .. } | Act::Add { .. } if c.lock.is_some() => self.info(id, "This cabinet is locked. Whoever locked it has to let people in."),
             Act::Open { yes } => {
                 self.alter(cab, |c| c.open = yes);
             }
@@ -346,7 +431,7 @@ impl State {
                 if k == c.by {
                     return self.info(id, "Whoever set the cabinet up stays in it.");
                 }
-                self.alter(cab, |c| c.people.retain(|p| p.0 != k));
+                self.alter(cab, |c| c.put_out(&k));
             }
             Act::Destroy => {
                 self.cabs.remove(cab);
@@ -358,12 +443,24 @@ impl State {
     }
 
     /// Everything `dtsync` can ask that needs no waiting.
-    fn cab_ask(&mut self, key: &str, name: &str, id: &str, ask: Ask) -> Reply {
+    /// All that is in a cabinet, in as many messages as it takes.
+    fn cab_lists(&self, key: &str, id: &str) -> Vec<Reply> {
+        let c = &self.cabs[id];
+        let parts = parts(c.files.values().map(|k| k.now.clone()).collect());
+        let n = parts.len();
+        parts.into_iter().enumerate().map(|(i, files)| Reply::List { mark: c.mark.clone(), name: c.name.clone(), files, more: i + 1 < n, lock: c.lock_for(key) }).collect()
+    }
+    fn cab_ask(&mut self, key: &str, name: &str, id: &str, ask: Ask) -> Vec<Reply> {
+        if let (Ask::List { mark }, Some(c)) = (&ask, self.cabs.get(id).filter(|c| c.has(key))) {
+            return if *mark == c.mark { vec![Reply::Same] } else { self.cab_lists(key, id) };
+        }
+        vec![self.cab_answer(key, name, id, ask)]
+    }
+    fn cab_answer(&mut self, key: &str, name: &str, id: &str, ask: Ask) -> Reply {
         let no = |why: &str| Reply::No { why: why.into() };
         let Some(c) = self.cabs.get(id).filter(|c| c.has(key)) else { return Reply::Shut };
         match ask {
-            Ask::List { mark } if mark == c.mark => Reply::Same,
-            Ask::List { .. } => Reply::List { mark: c.mark.clone(), name: c.name.clone(), files: c.files.values().map(|k| k.now.clone()).collect() },
+            Ask::List { .. } => Reply::Same,
             Ask::Fetch { hash, at } => {
                 use std::io::{Read, Seek, SeekFrom};
                 // only what this very cabinet holds, so the name is safe
@@ -379,12 +476,12 @@ impl State {
                 };
                 read().map_or_else(|_| no("this world can't read it"), |v| Reply::Piece { data: hex(&v) })
             }
-            Ask::Store { path, base, hash, size } => {
-                if let Some(r) = self.may_store(id, &path, &base, &hash, size) {
+            Ask::Store { path, base, hash, size, meta, epoch } => {
+                if let Some(r) = self.may_store(id, &path, &base, &hash, size, &meta, epoch) {
                     return r;
                 }
                 if self.cabs[id].blobs().get(hash.as_str()) == Some(&size) {
-                    return self.commit(id, &path, hash, size, name);
+                    return self.commit(id, &path, (hash, size, meta), name);
                 }
                 if self.space_for(size) { Reply::Ready } else { no("this world has no more space for shared files") }
             }
@@ -403,9 +500,20 @@ impl State {
             Ask::Chunk { .. } => no("that came at the wrong time"),
         }
     }
-    fn may_store(&self, id: &str, path: &str, base: &Option<String>, hash: &str, size: u64) -> Option<Reply> {
+    #[allow(clippy::too_many_arguments)]
+    fn may_store(&self, id: &str, path: &str, base: &Option<String>, hash: &str, size: u64, meta: &Option<String>, epoch: u32) -> Option<Reply> {
         let c = &self.cabs[id];
-        if size > CAB_FILE_MAX || hash.len() != 64 || !hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+        match (&c.lock, meta) {
+            (None, None) => {}
+            (Some(l), Some(m)) if sealed(m, META_MAX) => {
+                // sealed with a key that someone taken out still knows
+                if epoch != l.epoch {
+                    return Some(Reply::Changed);
+                }
+            }
+            _ => return Some(Reply::No { why: "it is not sealed the way this cabinet needs".into() }),
+        }
+        if size > CAB_FILE_MAX + SEAL || !is_hash(hash) {
             return Some(Reply::No { why: "it is too big".into() });
         }
         if let Some(why) = c.no_room_for(path) {
@@ -413,8 +521,8 @@ impl State {
         }
         (c.files.get(path).and_then(|k| k.now.hash.as_ref()) != base.as_ref()).then_some(Reply::Changed)
     }
-    fn commit(&mut self, id: &str, path: &str, hash: String, size: u64, name: &str) -> Reply {
-        match self.alter(id, |c| c.change(path, Some((hash, size)), name)) {
+    fn commit(&mut self, id: &str, path: &str, new: New, name: &str) -> Reply {
+        match self.alter(id, |c| c.change(path, Some(new), name)) {
             Some(n) => {
                 self.sweep(id);
                 Reply::Stored { n }
@@ -433,15 +541,19 @@ pub fn attend(state: &Mutex<State>, key: &str, name: &str, sealer: &mut Sealer, 
         while !asks.take() {
             std::thread::sleep(Duration::from_millis(10));
         }
-        let what = if let Ask::Store { path, base, hash, size } = &ask { Some((path.clone(), base.clone(), hash.clone(), *size)) } else { None };
-        let mut reply = {
+        let what = if let Ask::Store { path, base, hash, size, meta, epoch } = &ask { Some((path.clone(), base.clone(), hash.clone(), *size, meta.clone(), *epoch)) } else { None };
+        let mut replies = {
             let mut st = state.lock().unwrap();
             if st.world.bans.iter().any(|b| b == key) {
                 return Ok(());
             }
             st.cab_ask(key, name, &id, ask)
         };
-        if let (Reply::Ready, Some((path, base, hash, size))) = (&reply, what) {
+        let mut reply = replies.pop().unwrap_or(Reply::Shut);
+        for r in replies {
+            sealer.send(out, &S2C::Cab { id: id.clone(), reply: r })?;
+        }
+        if let (Reply::Ready, Some((path, base, hash, size, meta, epoch))) = (&reply, what) {
             sealer.send(out, &S2C::Cab { id: id.clone(), reply })?;
             let tmp = state.lock().unwrap().blob(&id, &format!("new-{}", &nonce()[..24]));
             let got = take_in(&tmp, &hash, size, opener, rd);
@@ -456,14 +568,14 @@ pub fn attend(state: &Mutex<State>, key: &str, name: &str, sealer: &mut Sealer, 
                     let mut st = state.lock().unwrap();
                     if !st.cabs.get(&id).is_some_and(|c| c.has(key)) {
                         Reply::Shut
-                    } else if let Some(r) = st.may_store(&id, &path, &base, &hash, size) {
+                    } else if let Some(r) = st.may_store(&id, &path, &base, &hash, size, &meta, epoch) {
                         r
                     } else if !st.space_for(size) {
                         Reply::No { why: "this world has no more space for shared files".into() }
                     } else if std::fs::rename(&tmp, st.blob(&id, &hash)).is_err() {
                         Reply::No { why: "this world could not store it".into() }
                     } else {
-                        st.commit(&id, &path, hash, size, name)
+                        st.commit(&id, &path, (hash, size, meta), name)
                     }
                 }
             };
@@ -495,29 +607,35 @@ fn take_in(tmp: &std::path::Path, hash: &str, size: u64, opener: &mut Opener, rd
 mod tests {
     use super::*;
     fn cab() -> Cabinet {
-        Cabinet { name: "T".into(), by: "k".into(), by_name: "z".into(), open: false, people: vec![], at: None, files: BTreeMap::new(), mark: String::new() }
+        Cabinet { name: "T".into(), by: "k".into(), by_name: "z".into(), open: false, people: vec![], at: None, files: BTreeMap::new(), mark: String::new(), lock: None }
     }
     #[test]
     fn versions() {
         let mut c = cab();
-        assert_eq!(c.change("a", Some(("1".into(), 5)), "z"), 1);
-        assert_eq!(c.change("a", Some(("2".into(), 7)), "m"), 2);
+        assert_eq!(c.change("a", Some(("1".into(), 5, None)), "z"), 1);
+        assert_eq!(c.change("a", Some(("2".into(), 7, None)), "m"), 2);
         assert_eq!(c.change("a", None, "m"), 3);
         assert_eq!(c.files["a"].old.iter().map(|o| (o.hash.as_str(), o.by.as_str())).collect::<Vec<_>>(), [("2", "m"), ("1", "z")]);
         assert_eq!(c.size(), 12);
         for i in 0..20 {
-            c.change("a", Some((format!("v{i}"), 1)), "z");
+            c.change("a", Some((format!("v{i}"), 1, None)), "z");
         }
         assert_eq!(c.files["a"].old.len(), OLD_MAX);
         // the same contents twice take space once
-        c.change("b", Some(("v19".into(), 1)), "z");
+        c.change("b", Some(("v19".into(), 1, None)), "z");
         assert_eq!(c.size(), 1 + OLD_MAX as u64);
         assert!(c.no_room_for("a/x").is_some() && c.no_room_for("../a").is_some() && c.no_room_for("c/x").is_none());
         for i in 0..CAB_GONE + 50 {
-            c.change(&format!("g{i}"), Some(("x".into(), 1)), "z");
+            c.change(&format!("g{i}"), Some(("x".into(), 1, None)), "z");
             c.change(&format!("g{i}"), None, "z");
         }
         assert_eq!(c.files.values().filter(|k| k.now.hash.is_none()).count(), CAB_GONE);
         assert!(c.files.contains_key("a"));
+        // what is sealed goes with its version, and stays with a removal
+        c.change("s", Some(("s1".into(), 1, Some("m1".into()))), "z");
+        c.change("s", Some(("s2".into(), 1, Some("m2".into()))), "z");
+        c.change("s", None, "z");
+        assert_eq!(c.files["s"].now.meta.as_deref(), Some("m2"));
+        assert_eq!(c.files["s"].old.iter().map(|o| o.meta.as_deref().unwrap()).collect::<Vec<_>>(), ["m2", "m1"]);
     }
 }

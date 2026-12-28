@@ -4,14 +4,39 @@
 use super::*;
 use dtnet::shared;
 use proto::cabinet::{Act, Entry, Old, View};
+use proto::lock::Opened;
+
+/// A file as we show it; `token` is what the world calls it.
+#[derive(Clone)]
+struct Shown {
+    token: String,
+    path: String,
+    there: bool,
+    size: u64,
+    time: u64,
+    by: String,
+}
+
+/// How things are with a cabinet's lock.
+#[derive(Default)]
+enum Lock {
+    #[default]
+    None,
+    Open(Box<Opened>),
+    /// and why
+    Shut(String),
+}
 
 #[derive(Default)]
 pub struct Cab {
+    lock: Lock,
+    /// lock the next cabinet we name
+    lock_next: bool,
     /// the piece of furniture we want to look into, and since when
     want: Option<(u32, Instant)>,
     piece: u32,
     view: Option<View>,
-    files: Vec<Entry>,
+    files: Vec<Shown>,
     spare: Vec<(String, String)>,
     old: Vec<Old>,
     asked: Option<Instant>,
@@ -21,6 +46,8 @@ pub struct Cab {
     sure: bool,
     /// the last trouble we told about
     told: String,
+    /// and the last stranger we warned of
+    warned: String,
 }
 
 impl Cab {
@@ -93,13 +120,12 @@ impl App {
                 }
                 if let Some(v) = &mut view {
                     v.name = clean_text(&v.name, 40);
-                    if let Some(mut files) = v.files.take() {
-                        for f in &mut files {
-                            f.path = clean_text(&f.path, 200);
-                        }
-                        // removed ones last, newest first
-                        files.sort_by_key(|f| if f.hash.is_some() { (0, 0, f.path.to_lowercase()) } else { (1, u64::MAX - f.time, String::new()) });
-                        self.cab.files = files;
+                    if v.member {
+                        self.mind_lock(v);
+                    }
+                    if let Some(files) = v.files.take() {
+                        self.cab.files.clear();
+                        self.show_files(files);
                     }
                 }
                 self.cab.piece = piece;
@@ -117,13 +143,119 @@ impl App {
                     self.overlay = Overlay::Cabinet(0);
                 }
             }
-            S2C::CabinetOld { path, old, .. } => {
-                if matches!(&self.overlay, Overlay::CabOld(p, _) if *p == path) {
+            S2C::CabinetMore { id, files } => {
+                if self.cab.view.as_ref().is_some_and(|v| v.id == id) && self.cab.files.len() < 20_000 {
+                    self.show_files(files);
+                }
+            }
+            S2C::CabinetOld { path, mut old, .. } => {
+                if matches!(&self.overlay, Overlay::CabOld(p, _) if self.cab.files.iter().any(|f| f.path == *p && f.token == path)) {
+                    if let Lock::Open(l) = &self.cab.lock {
+                        // what isn't really this file is not offered
+                        old.retain_mut(|o| match o.meta.take().and_then(|m| l.meta(&path, &m)) {
+                            Some(m) => {
+                                o.size = m.size;
+                                true
+                            }
+                            None => false,
+                        });
+                    }
                     self.cab.old = old;
                 }
             }
             _ => {}
         }
+    }
+
+    fn show_files(&mut self, files: Vec<Entry>) {
+        for mut e in files {
+            let token = e.path.clone();
+            match &self.cab.lock {
+                Lock::Open(l) => match e.meta.take().and_then(|m| l.meta(&token, &m)) {
+                    Some(m) => (e.path, e.size) = (m.path, m.size),
+                    None => e.path = "(a file our key doesn't open)".into(),
+                },
+                Lock::Shut(_) => continue,
+                Lock::None => {}
+            }
+            self.cab.files.push(Shown { token, path: clean_text(&e.path, 200), there: e.hash.is_some(), size: e.size, time: e.time, by: e.by });
+        }
+        // removed ones last, newest first
+        self.cab.files.sort_by_key(|f| if f.there { (0, 0, f.path.to_lowercase()) } else { (1, u64::MAX - f.time, String::new()) });
+    }
+
+    /// Lock a cabinet we have just set up; open the lock of one that has
+    /// one; and keep its key from those who are out.
+    fn mind_lock(&mut self, v: &View) {
+        let me = self.ident.clone();
+        if std::mem::take(&mut self.cab.lock_next) && v.manage && v.lock.is_none() {
+            let new = Opened::new(&v.id);
+            // from here on, no word of the world's can make us send
+            // anything to it unsealed
+            let ok = self.give_out(&new, std::slice::from_ref(&self.me.clone()));
+            self.cab.lock = Lock::Shut(if ok { "it is just being locked".into() } else { "it could not be locked".into() });
+            return;
+        }
+        let first = shared::pin(&v.id).is_none();
+        match shared::open_lock(&me, &v.id, v.lock.as_ref(), true) {
+            Ok(None) => self.cab.lock = Lock::None,
+            Ok(Some(l)) => {
+                let shown = v.lock.as_ref().map(|k| (k.from.clone(), k.roster.clone())).unwrap_or_default();
+                if first && shown.0 != self.me {
+                    let friend = if self.friends.iter().any(|f| f.key == shown.0) { ", your friend" } else { "" };
+                    let name = v.people.iter().find(|p| p.0 == shown.0).map_or("someone", |p| p.1.as_str());
+                    self.say(pal::TITLE, format!("{} was locked by {}{friend}, who gave you its key. Only trust it with your files if you trust them.", v.name, dtnet::true_name(name, &shown.0)));
+                }
+                if shown.0 == self.me {
+                    self.mind_roster(v, &l, &shown.1);
+                }
+                self.cab.lock = Lock::Open(Box::new(l));
+            }
+            Err(why) => {
+                if !matches!(&self.cab.lock, Lock::Shut(w) if *w == why) {
+                    self.say(pal::HOT, format!("Cabinet {}: {why}.", v.name));
+                }
+                self.cab.files.clear();
+                self.cab.lock = Lock::Shut(why);
+            }
+        }
+    }
+
+    /// Whom we ourselves let in, whatever the world says.
+    fn roster(l: &Opened, sealed: &str) -> Vec<String> {
+        l.unseal("roster", sealed).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+    }
+    fn mind_roster(&mut self, v: &View, l: &Opened, sealed: &str) {
+        let ours = Self::roster(l, sealed);
+        let there: Vec<String> = ours.iter().filter(|k| v.people.iter().any(|p| p.0 == **k)).cloned().collect();
+        if there.len() < ours.len() && there.contains(&self.me) {
+            // someone left, or was taken out by the world's owner
+            if let Some(next) = l.next() {
+                self.give_out(&next, &there);
+            }
+        }
+        if let Some(p) = v.people.iter().find(|p| !ours.contains(&p.0)) {
+            let text = format!("{} is listed in {}, though you never let them in. They can't read it.", dtnet::true_name(&p.1, &p.0), v.name);
+            if self.cab.warned != text {
+                self.cab.warned = text.clone();
+                self.say(pal::HOT, text);
+            }
+        }
+    }
+    /// Give a new key to these people, and so to nobody else.
+    fn give_out(&mut self, l: &Opened, to: &[String]) -> bool {
+        let grants: Option<Vec<(String, String)>> = to.iter().map(|k| Some((k.clone(), l.grant(&self.ident, k)?))).collect();
+        let roster = serde_json::to_string(to).ok().and_then(|r| l.seal("roster", &r));
+        let (Some(grants), Some(roster)) = (grants, roster) else { return false };
+        // The first key is noted before the world hears of it, so that no
+        // answer can make us treat the cabinet as an open one. Later ones
+        // are noted when they come back, in case this never gets there.
+        if l.epoch == 1 && shared::set_pin(&l.cab, &self.me, 1).is_err() {
+            return false;
+        }
+        self.send(C2S::CabinetDo { id: l.cab.clone(), act: Act::Lock { epoch: l.epoch, grants, roster } });
+        self.cab.asked = Some(Instant::now());
+        true
     }
 
     fn kept(&self, id: &str) -> Option<shared::Kept> {
@@ -144,14 +276,20 @@ impl App {
             let mut rows = vec![];
             if can_build {
                 rows.push(row("Set up a new cabinet here...".into(), String::new(), Icon::None));
+                rows.push(row("Set up a locked one...".into(), "even the host can't read it".into(), Icon::None));
                 rows.extend(self.cab.spare.iter().map(|s| row(format!("Put \"{}\" here", clean_text(&s.1, 40)), "with all its files".into(), Icon::Folder)));
             }
             return List { title: "Filing cabinet".into(), rows, sel, empty: "This cabinet is empty and nobody has set it up yet. Someone who builds here can.", foot: vec!["Enter: do it   Esc: close"] };
         };
-        let title = format!("{}, set up by {}", v.name, first_name(&v.by));
+        let title = if let Some(l) = &v.lock { format!("{}, locked by {}", v.name, dtnet::true_name(&v.by, &l.from)) } else { format!("{}, set up by {}", v.name, first_name(&v.by)) };
+        if let (true, Lock::Shut(why)) = (v.member, &self.cab.lock) {
+            let mut why = why.clone();
+            why[..1].make_ascii_uppercase();
+            return List { title, rows: vec![row(why, String::new(), Icon::None)], sel, empty: "", foot: vec!["P: who shares it   Esc: close"] };
+        }
         if !v.member {
             let mut rows = vec![];
-            if v.open || v.manage {
+            if v.lock.is_none() && (v.open || v.manage) {
                 rows.push(row("Join, and keep its folder on this computer".into(), String::new(), Icon::Folder));
             }
             return List { title, rows, sel, empty: "Only the people who share this cabinet can look inside. Whoever set it up can add you.", foot: vec!["Enter: do it   Esc: close"] };
@@ -164,13 +302,13 @@ impl App {
         let rows = std::iter::once(top)
             .chain(self.cab.files.iter().map(|f| {
                 let by = first_name(&f.by);
-                match f.hash {
-                    Some(_) => row(f.path.clone(), format!("{by}, {}  {}", dtnet::ago(f.time), human(f.size)), Icon::Thing(KIND_FILE)),
-                    None => row(format!("({})", f.path), format!("removed by {by}, {}", dtnet::ago(f.time)), Icon::None),
+                match f.there {
+                    true => row(f.path.clone(), format!("{by}, {}  {}", dtnet::ago(f.time), human(f.size)), Icon::Thing(KIND_FILE)),
+                    false => row(format!("({})", f.path), format!("removed by {by}, {}", dtnet::ago(f.time)), Icon::None),
                 }
             }))
             .collect();
-        let first = if sel > 0 && self.cab.files.get(sel - 1).is_some_and(|f| f.hash.is_none()) { "U: bring back all they removed then   H: only this one" } else { "Enter: open   H: earlier versions   P: who shares it   Esc: close" };
+        let first = if sel > 0 && self.cab.files.get(sel - 1).is_some_and(|f| !f.there) { "U: bring back all they removed then   H: only this one" } else { "Enter: open   H: earlier versions   P: who shares it   Esc: close" };
         List { title, rows, sel, empty: "", foot: vec![first, if kept.is_some() { "O: open the folder   K: stop keeping it on this computer" } else { "K: keep the folder on this computer, always up to date" }] }
     }
 
@@ -184,10 +322,15 @@ impl App {
     }
     pub fn cab_people_list(&self, sel: usize) -> List {
         let Some(v) = &self.cab.view else { return self.cabinet_list(0) };
-        let mut rows = vec![Row { left: "Anyone who comes to this cabinet may join".into(), right: if v.open { "yes".into() } else { "no".into() }, icon: Icon::None }];
+        let mut rows = vec![if v.lock.is_some() {
+            Row { left: "Locked: only those let in, and not the host, can read it".into(), right: String::new(), icon: Icon::None }
+        } else {
+            Row { left: "Anyone who comes to this cabinet may join".into(), right: if v.open { "yes".into() } else { "no".into() }, icon: Icon::None }
+        }];
         rows.extend(self.cab_people().into_iter().map(|(k, n)| Row { right: if k == self.me { "you".into() } else { String::new() }, left: n, icon: Icon::None }));
         let foot = match (v.manage, self.cab.sure) {
             (true, true) => vec!["Press D again to destroy this cabinet and every version in it.", "Folders people keep stay on their computers. Any other key: don't."],
+            (true, false) if v.lock.is_some() => vec!["A: add someone in this room", "X: take someone out   D: destroy the cabinet   Esc: back"],
             (true, false) => vec!["Enter: change yes or no   A: add someone in this room", "X: take someone out   D: destroy the cabinet   Esc: back"],
             _ => vec!["L: leave this cabinet   Esc: back"],
         };
@@ -207,8 +350,9 @@ impl App {
         match self.overlay.clone() {
             Overlay::Cabinet(sel) => {
                 let Some(v) = self.cab.view.clone() else {
-                    if sel == 0 {
+                    if sel < 2 {
                         self.overlay = Overlay::None;
+                        self.cab.lock_next = sel == 1;
                         // the world opens it for us once it has a name
                         self.cab.naming = true;
                         self.chat.input = "/cabinet ".into();
@@ -216,11 +360,14 @@ impl App {
                         self.say(pal::TITLE, "Give the cabinet a name.".into());
                         return self.open_chat(true);
                     }
-                    if let Some((id, _)) = self.cab.spare.get(sel - 1).cloned() {
+                    if let Some((id, _)) = self.cab.spare.get(sel - 2).cloned() {
                         self.send(C2S::CabinetPut { piece: self.cab.piece, id });
                     }
                     return;
                 };
+                if matches!(self.cab.lock, Lock::Shut(_)) && v.member {
+                    return;
+                }
                 if !v.member {
                     self.act(Act::Join);
                     return self.keep_cabinet();
@@ -229,7 +376,7 @@ impl App {
                     return if self.kept(&v.id).is_some() { self.cabinet_char('o', 0) } else { self.keep_cabinet() };
                 }
                 let Some(f) = self.cab.files.get(sel - 1).cloned() else { return };
-                if f.hash.is_none() {
+                if !f.there {
                     return self.cabinet_char('h', sel);
                 }
                 let here = self.kept(&v.id).map(|k| k.dir.join(&f.path)).filter(|p| proto::cabinet::path_ok(&f.path) && p.is_file());
@@ -240,19 +387,38 @@ impl App {
             }
             Overlay::CabOld(path, sel) => {
                 if let Some(hash) = self.cab.old.get(sel).map(|o| o.hash.clone()) {
-                    self.act(Act::GetBack { path, hash });
+                    let token = self.cab.files.iter().find(|f| f.path == path).map_or(path, |f| f.token.clone());
+                    self.act(Act::GetBack { path: token, hash });
                     self.overlay = Overlay::Cabinet(0);
                 }
             }
             Overlay::CabPeople(0) => {
-                if let Some(v) = self.cab.view.as_ref().filter(|v| v.manage) {
+                if let Some(v) = self.cab.view.as_ref().filter(|v| v.manage && v.lock.is_none()) {
                     let yes = !v.open;
                     self.act(Act::Open { yes });
                 }
             }
             Overlay::CabAdd(sel) => {
                 if let Some((who, _)) = self.cab_new_people().get(sel).cloned() {
-                    self.act(Act::Add { who });
+                    let key = match &self.screen {
+                        Screen::World(s) => s.players.get(&who).map(|p| p.key.clone()),
+                        Screen::Menu => None,
+                    };
+                    let sealed = self.cab.view.as_ref().and_then(|v| v.lock.as_ref()).map(|l| l.roster.clone());
+                    match (&self.cab.lock, sealed, key) {
+                        (Lock::Open(l), Some(sealed), Some(key)) => {
+                            // sealed for the key we see here, not for one
+                            // the world might name
+                            let mut all = Self::roster(l, &sealed);
+                            all.push(key.clone());
+                            let roster = serde_json::to_string(&all).ok().and_then(|r| l.seal("roster", &r));
+                            if let (Some(grant), Some(roster)) = (l.grant(&self.ident, &key), roster) {
+                                self.act(Act::Admit { key, grant, roster });
+                            }
+                        }
+                        (Lock::None, None, _) => self.act(Act::Add { who }),
+                        _ => self.say(pal::HOT, "This cabinet's lock isn't open to you, so you can't let anyone in.".into()),
+                    }
                 }
                 self.overlay = Overlay::CabPeople(0);
             }
@@ -290,21 +456,31 @@ impl App {
                 }
             }
             (Overlay::Cabinet(_), 'h') if sel > 0 => {
-                if let Some(path) = self.cab.files.get(sel - 1).map(|f| f.path.clone()) {
+                if let Some((path, token)) = self.cab.files.get(sel - 1).map(|f| (f.path.clone(), f.token.clone())) {
                     self.cab.old.clear();
                     self.overlay = Overlay::CabOld(path.clone(), 0);
-                    self.send(C2S::CabinetOld { id: v.id, path });
+                    self.send(C2S::CabinetOld { id: v.id, path: token });
                 }
             }
             (Overlay::Cabinet(_), 'u') if sel > 0 => {
-                if let Some(path) = self.cab.files.get(sel - 1).filter(|f| f.hash.is_none()).map(|f| f.path.clone()) {
+                if let Some(path) = self.cab.files.get(sel - 1).filter(|f| !f.there).map(|f| f.token.clone()) {
                     self.act(Act::Undo { path });
                 }
             }
             (Overlay::CabPeople(_), 'a') if v.manage => self.overlay = Overlay::CabAdd(0),
             (Overlay::CabPeople(_), 'x') if v.manage && sel > 0 => {
                 if let Some((key, _)) = self.cab_people().get(sel - 1).cloned() {
-                    self.act(Act::Drop { key });
+                    match (&self.cab.lock, self.cab.view.as_ref().and_then(|v| v.lock.as_ref())) {
+                        // a new key for all the others
+                        (Lock::Open(l), Some(shown)) if shown.from == self.me && key != self.me => {
+                            let rest: Vec<String> = Self::roster(l, &shown.roster).into_iter().filter(|k| *k != key).collect();
+                            match l.next() {
+                                Some(next) => drop(self.give_out(&next, &rest)),
+                                None => self.say(pal::HOT, "This cabinet's key has changed too often. Make a new one.".into()),
+                            }
+                        }
+                        _ => self.act(Act::Drop { key }),
+                    }
                 }
             }
             (Overlay::CabPeople(_), 'l') if v.member => {

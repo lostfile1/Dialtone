@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 
 pub mod arcade;
 pub mod cabinet;
+pub mod lock;
 pub mod checkers;
 pub mod doc;
 pub mod furniture;
@@ -433,6 +434,8 @@ pub enum S2C {
     Cab { id: String, reply: cabinet::Reply },
     /// `spare`: cabinets of yours that stand nowhere, if this piece has none
     Cabinet { piece: u32, view: Option<cabinet::View>, spare: Vec<(String, String)> },
+    /// more of the files in the view just sent
+    CabinetMore { id: String, files: Vec<cabinet::Entry> },
     CabinetOld { id: String, path: String, old: Vec<cabinet::Old> },
 }
 
@@ -560,22 +563,32 @@ fn pm_cipher(me: &Identity, their_pub_hex: &str) -> Option<ChaCha20Poly1305> {
 /// can't bounce your own message back at you as if the other person wrote
 /// it, or pass an old message off as new.
 pub fn pm_seal(me: &Identity, their_pub_hex: &str, text: &str) -> Option<String> {
-    let c = pm_cipher(me, their_pub_hex)?;
-    let mut n = [0u8; 12];
-    getrandom::getrandom(&mut n).ok()?;
-    let plain = format!("{}|{text}", now());
-    let from = me.public_hex();
-    let ct = c.encrypt(Nonce::from_slice(&n), Payload { msg: plain.as_bytes(), aad: from.as_bytes() }).ok()?;
-    Some(hex(&n) + &hex(&ct))
+    seal_for(me, their_pub_hex, "", text)
 }
 
 /// Returns (unix time it was written, text).
 pub fn pm_open(me: &Identity, their_pub_hex: &str, data: &str) -> Option<(u64, String)> {
+    open_from(me, their_pub_hex, "", data)
+}
+
+/// Seal something of a certain `sort`, which can't be passed off as another.
+pub(crate) fn seal_for(me: &Identity, their_pub_hex: &str, sort: &str, text: &str) -> Option<String> {
+    let c = pm_cipher(me, their_pub_hex)?;
+    let mut n = [0u8; 12];
+    getrandom::getrandom(&mut n).ok()?;
+    let plain = format!("{}|{text}", now());
+    let aad = me.public_hex() + sort;
+    let ct = c.encrypt(Nonce::from_slice(&n), Payload { msg: plain.as_bytes(), aad: aad.as_bytes() }).ok()?;
+    Some(hex(&n) + &hex(&ct))
+}
+
+pub(crate) fn open_from(me: &Identity, their_pub_hex: &str, sort: &str, data: &str) -> Option<(u64, String)> {
     let raw = unhex(data)?;
     if raw.len() < 28 {
         return None;
     }
-    let plain = pm_cipher(me, their_pub_hex)?.decrypt(Nonce::from_slice(&raw[..12]), Payload { msg: &raw[12..], aad: their_pub_hex.as_bytes() }).ok()?;
+    let aad = their_pub_hex.to_string() + sort;
+    let plain = pm_cipher(me, their_pub_hex)?.decrypt(Nonce::from_slice(&raw[..12]), Payload { msg: &raw[12..], aad: aad.as_bytes() }).ok()?;
     let s = String::from_utf8(plain).ok()?;
     let (t, text) = s.split_once('|')?;
     Some((t.parse().ok()?, text.to_string()))

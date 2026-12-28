@@ -1,6 +1,7 @@
 //! Filing cabinets: folders a group keeps together, held by a world and
 //! copied to a real folder on each person's own computer.
 
+use crate::lock::LockView;
 use serde::{Deserialize, Serialize};
 
 pub const CAB_FILE_MAX: u64 = 64 << 20;
@@ -26,6 +27,10 @@ pub struct Entry {
     pub by: String,
     /// goes up by one with each change
     pub n: u64,
+    /// In a locked cabinet: what the file really is, sealed. `path` is
+    /// then only a token, and `hash` and `size` are of the sealed file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub meta: Option<String>,
 }
 
 /// An earlier version of a file.
@@ -35,6 +40,8 @@ pub struct Old {
     pub size: u64,
     pub time: u64,
     pub by: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub meta: Option<String>,
 }
 
 /// What `dtsync` asks about one cabinet.
@@ -46,7 +53,17 @@ pub enum Ask {
     Fetch { hash: String, at: u64 },
     /// Put a file in, in place of the version `base`. Answered with Ready
     /// (then send it all in Chunks), or Stored if its contents are here.
-    Store { path: String, base: Option<String>, hash: String, size: u64 },
+    Store {
+        path: String,
+        base: Option<String>,
+        hash: String,
+        size: u64,
+        /// for a locked cabinet, and the age of the key it is sealed with
+        #[serde(default)]
+        meta: Option<String>,
+        #[serde(default)]
+        epoch: u32,
+    },
     Chunk { data: String },
     Remove { path: String, base: String },
 }
@@ -55,7 +72,16 @@ pub enum Ask {
 #[serde(tag = "r")]
 pub enum Reply {
     Same,
-    List { mark: String, name: String, files: Vec<Entry> },
+    /// With `more`, another List follows with the rest.
+    List {
+        mark: String,
+        name: String,
+        files: Vec<Entry>,
+        #[serde(default)]
+        more: bool,
+        #[serde(default)]
+        lock: Option<LockView>,
+    },
     Piece { data: String },
     Ready,
     Stored { n: u64 },
@@ -80,6 +106,11 @@ pub enum Act {
     /// Bring back this removed file and all that the same person removed
     /// within a few minutes of it.
     Undo { path: String },
+    /// Lock an empty cabinet, or change the key of a locked one. Whoever
+    /// is given no key is out.
+    Lock { epoch: u32, grants: Vec<(String, String)>, roster: String },
+    /// Let someone into a locked cabinet.
+    Admit { key: String, grant: String, roster: String },
     Destroy,
 }
 
@@ -95,6 +126,8 @@ pub struct View {
     /// keys and names; only for those who belong
     pub people: Vec<(String, String)>,
     pub mark: String,
+    #[serde(default)]
+    pub lock: Option<LockView>,
     /// None if nothing changed since the mark we gave
     pub files: Option<Vec<Entry>>,
 }
@@ -105,6 +138,21 @@ pub fn path_ok(p: &str) -> bool {
     p.len() <= 200
         && p.split('/').count() <= DEPTH_MAX
         && p.split('/').all(|c| !c.is_empty() && !c.starts_with('.') && c.trim() == c && !c.contains('\\') && !c.chars().any(|c| c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')))
+}
+
+/// Cut a long list so that each part fits in one message.
+pub fn parts(files: Vec<Entry>) -> Vec<Vec<Entry>> {
+    let mut out = vec![vec![]];
+    let mut n = 0;
+    for f in files {
+        n += 300 + f.path.len() * 2 + f.meta.as_ref().map_or(0, String::len);
+        if n > 400_000 {
+            out.push(vec![]);
+            n = 0;
+        }
+        out.last_mut().unwrap().push(f);
+    }
+    out
 }
 
 /// Would one of these need the other to be a folder?
@@ -182,7 +230,7 @@ pub fn copy_name(path: &str, who: &str, nth: u32) -> String {
 mod tests {
     use super::*;
     fn e(h: Option<&str>, n: u64) -> Entry {
-        Entry { path: "f".into(), hash: h.map(String::from), size: 1, time: 0, by: String::new(), n }
+        Entry { path: "f".into(), hash: h.map(String::from), size: 1, time: 0, by: String::new(), n, meta: None }
     }
     fn b(h: &str, n: u64) -> Base {
         Base { hash: h.into(), n, size: 1, mtime: 0 }
