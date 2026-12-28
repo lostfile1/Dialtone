@@ -30,6 +30,7 @@ to live in it from.
 | `dtpanel`    | Panel: Dial menu, window buttons, notices, clock |
 | `dtdesk`     | Desktop icons |
 | `dtapps`     | Picks applications to make shortcuts to |
+| `dtfurn`     | Furniture Maker, a small pixel editor |
 | `dtfiles`    | File manager |
 | `dtsettings` | Colours, clock, nickname, key backup |
 | `proto`, `dtnet`, `dtui`, `dtlaunch` | Libraries: protocol and crypto, client networking and records, drawing, shortcuts |
@@ -68,7 +69,7 @@ in becomes the owner, so on a public address always pass it.
 | Option | Does |
 |--------|------|
 | `--listen ADDR:PORT` | default `0.0.0.0:4040` |
-| `--data FILE` | the world, default `world.json`; its key goes beside it as `.key`, dropped files in `.files/`, version history in `.history/` |
+| `--data FILE` | the world, default `world.json`; its key goes beside it as `.key`, dropped files in `.files/`, version history in `.history/`, made furniture in `.furniture/` |
 | `--max N` | most players at once, default 64 (the owner always gets in) |
 | `--tiles SHEET.png` | the world's own tiles: 128x16, eight 16x16 tiles in the order grass, water, wall, floor, path, tree, sand, flowers. `--tiles none` goes back. See `examples/night-tiles.png` |
 
@@ -98,7 +99,7 @@ Anyone: `/who`, `/msg NAME TEXT`, `/r TEXT` (answer the last message),
 Builders: `/note TEXT`, `/board NAME`, `/doc NAME`, `/share`.
 
 Owner: `/door ROOM`, `/undoor`, `/rooms`, `/portal ADDRESS LABEL`,
-`/unportal`, `/name NAME`, `/item KIND NAME`, `/drops` (let everyone drop
+`/unportal`, `/name NAME`, `/item KIND NAME`, `/homes`, `/keeper NAME`, `/drops` (let everyone drop
 files, not just builders), `/builder NAME`, `/builders`, `/kick NAME`,
 `/ban NAME`, `/unban KEY`, `/bans`. Item kinds: key, flower, gem, star, cup,
 book, disk, coin.
@@ -107,6 +108,39 @@ book, disk, coin.
 
 `/door Workshop` puts a door where you stand and a new room behind it. Rooms
 can have doors to more rooms. Chat, notes and files stay in their room.
+
+### A room of your own
+
+A visitor can have a room to decorate in two ways:
+
+- The owner types `/homes` once. After that anyone can stand outside and type
+  `/home` to get one room, with its door where they stand.
+- The owner goes into any room and types `/keeper NAME`. That person may then
+  build and furnish there.
+
+### Furniture
+
+![room](screenshot-room.png)
+
+Press B to build, then F (or U at any time) for the furniture list. There are
+35 pieces to start with.
+
+- **Click** puts the piece down, and again for another. The outline is red
+  where it won't fit. **R** turns it round.
+- **Right-click** lifts a piece, to move it. Esc lets go of it for good.
+- Seats can be sat on, rugs go under things, the rest is solid.
+
+**Make your own** with the Furniture Maker (Dial menu, or "Make one..." in the
+list). Draw it, say how many tiles it covers and whether it is solid, a seat
+or a rug, and save. "Start from..." opens any built-in piece to change. Then
+choose it under "My own", which brings it into that world for others to use
+too.
+
+Pieces are plain PNG files in `~/Dialtone/Furniture`: 16 pixels to a tile, up
+to 3 tiles each way, plus one more in height for tall things. You can use any
+paint program instead. A world keeps up to 400 made pieces, 60 from each
+person. Whoever made one can remove it when no room uses it; the owner can
+remove it at any time, from every room.
 
 ### Whiteboards and documents
 
@@ -244,4 +278,6 @@ derive, and carry the sender and time inside the seal.
 - Documents are plain text. Letters outside basic English are kept but show
   as `?`.
 - Notices come from the world browser, so it has to be running.
+- A room holds 400 pieces of furniture. Furniture can be mirrored but not
+  turned to face away.
 - X11 only.

@@ -1,0 +1,11 @@
+[package]
+name = "dtfurn"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+dtui = { path = "../dtui" }
+dtnet = { path = "../dtnet" }
+proto = { path = "../proto" }
+x11rb.workspace = true

@@ -9,6 +9,7 @@ mod chat;
 mod desk;
 mod draw;
 mod files;
+mod furnish;
 mod lists;
 
 use dtnet::{Friend, Me};
@@ -69,6 +70,9 @@ struct Session {
     tiles: Vec<u8>,
     players: HashMap<u32, Player>,
     portals: Vec<Portal>,
+    furniture: Vec<proto::furniture::Furn>,
+    /// tiles that solid furniture stands on
+    blocked: std::collections::HashSet<(i32, i32)>,
     build: bool,
     brush: u8,
     /// where a click told us to walk, nearest step first
@@ -98,6 +102,7 @@ enum News {
 }
 
 struct App {
+    furnish: furnish::Furnish,
     chat: chat::Chat,
     desk: desk::Desk,
     log: Vec<(u32, String)>,
@@ -167,7 +172,7 @@ fn avatar_path() -> PathBuf {
 
 fn connect(addr: &str, expect: Option<&str>, ident: &Identity, me: &Me) -> Result<(Session, bool), String> {
     let mut wire = dtnet::dial(addr, expect, Duration::from_secs(5))?;
-    let S2C::Welcome { you, owner, can_build, name, w, h, tiles, players, portals, items, room, doors, tileset } = dtnet::login(&mut wire, addr, ident, me, false)? else {
+    let S2C::Welcome { you, owner, can_build, name, w, h, tiles, players, portals, items, room, doors, tileset, furniture } = dtnet::login(&mut wire, addr, ident, me, false)? else {
         return Err("unexpected reply".into());
     };
     let tiles = read_map(w, h, &tiles).ok_or("bad map from world")?;
@@ -185,7 +190,7 @@ fn connect(addr: &str, expect: Option<&str>, ident: &Identity, me: &Me) -> Resul
     let name = clean_text(&name, 40);
     let s = Session {
         link: Outbox { out: stream, sealer }, rx, you, can_build, items, motion: HashMap::new(), name, world_key, room, doors, tile_hash: tileset, w, h, tiles,
-        players: people(players), portals, build: false, brush: T_WALL, path: VecDeque::new(), last_step: Instant::now(),
+        players: people(players), portals, furniture, blocked: Default::default(), build: false, brush: T_WALL, path: VecDeque::new(), last_step: Instant::now(),
     };
     Ok((s, owner))
 }
@@ -259,7 +264,7 @@ fn main() -> Res<()> {
 
     let ui = Ui::new()?;
     let (w, h) = (20 * TS, 13 * TS + ui.ch as i32 + 10);
-    let mask = EventMask::EXPOSURE | EventMask::KEY_PRESS | EventMask::BUTTON_PRESS | EventMask::STRUCTURE_NOTIFY;
+    let mask = EventMask::EXPOSURE | EventMask::KEY_PRESS | EventMask::BUTTON_PRESS | EventMask::POINTER_MOTION | EventMask::STRUCTURE_NOTIFY;
     let win = ui.window(0, 0, w as u16, h as u16, pal::FACE, mask, false)?;
     let del = ui.setup_app(win, "Dialtone World Browser");
     let buf = ui.conn.generate_id()?;
@@ -268,9 +273,10 @@ fn main() -> Res<()> {
     let keys = ui.keymap()?;
     let chat = chat::Chat::new(&ui, h)?;
     let desk = desk::Desk::new(&ui)?;
+    let furnish = furnish::Furnish::new(&ui, win)?;
     let (news_tx, news_rx) = channel();
     let mut app = App {
-        chat, desk, log: vec![], alerts: vec![], heard: (0, Instant::now()), pos: (44, 58),
+        chat, desk, furnish, log: vec![], alerts: vec![], heard: (0, Instant::now()), pos: (44, 58),
         ui, win, buf, w, h, ident, me, nick: dtnet::nick(), screen: Screen::Menu, bookmarks: dtnet::bookmarks(), friends: dtnet::friends(), whereabouts: vec![],
         share: dtui::setting("share").as_deref() == Some("on"), sel: 0, input: String::new(), msg: String::new(), frame: 0, look: Look::default(), sprite: None,
         picture_error: String::new(), tileset: None, holding: Holding::Nothing, overlay: Overlay::None, bag: Bag::default(), found: vec![], exploring: false, peeking: false,
@@ -301,6 +307,7 @@ fn main() -> Res<()> {
                     } else if e.event == app.chat.win { app.chat_key(k, st & 4 != 0) } else { app.key(k, st & 4 != 0) }
                 }
                 Event::ButtonPress(e) if e.event == app.desk.win => app.desk_press(e.event_x as i32, e.event_y as i32, e.detail, u16::from(e.state) & 1 != 0, e.time),
+                Event::MotionNotify(e) if e.event == app.win => app.furnish.mouse = (e.event_x as i32, e.event_y as i32),
                 Event::MotionNotify(e) if e.event == app.desk.win => app.desk_drag(e.event_x as i32, e.event_y as i32),
                 Event::ButtonRelease(e) if e.event == app.desk.win => app.lift_pen(),
                 Event::Expose(e) if e.window == app.desk.win => app.desk.dirty = true,
@@ -313,6 +320,7 @@ fn main() -> Res<()> {
                 },
                 Event::ButtonPress(e) => match e.detail {
                     1 => app.click(e.event_x as i32, e.event_y as i32),
+                    3 if app.overlay == Overlay::None => app.lift(e.event_x as i32, e.event_y as i32),
                     4 | 5 if app.overlay != Overlay::None => app.key(if e.detail == 4 { Key::Up } else { Key::Down }, false),
                     _ => {}
                 },
@@ -374,6 +382,7 @@ fn main() -> Res<()> {
         }
         if dirty {
             last = Instant::now();
+            app.prepare_furniture();
             app.draw();
             dirty = false;
         }
@@ -419,6 +428,7 @@ impl App {
                 }
                 self.screen = Screen::World(Box::new(s));
                 self.dress_world();
+                self.furniture_moved_on();
                 let h = self.holding.clone();
                 self.hold(h);
             }
@@ -675,12 +685,17 @@ impl App {
                     return s.portals.iter().find(|p| p.x == x && p.y == y).cloned();
                 }
             }
-            S2C::Room { room, w, h, tiles, players, portals, items, doors } => {
+            S2C::Room { room, w, h, tiles, players, portals, items, doors, furniture, can_build } => {
                 if let Some(t) = read_map(w, h, &tiles) {
                     self.log.push((pal::SHADE, if room == "main" { format!("Back outside in {}.", s.name) } else { format!("You are in {}.", clean_text(&room, 30)) }));
                     (s.room, s.w, s.h, s.tiles, s.players, s.portals, s.items, s.doors) = (room, w, h, t, people(players), portals, items, doors);
+                    s.furniture = furniture;
+                    s.can_build = can_build;
+                    s.build &= can_build;
                     s.path.clear();
                     s.motion.clear();
+                    self.furnish.carry = None;
+                    self.furniture_changed();
                 }
             }
             S2C::Chat { from, text } => {
@@ -767,6 +782,7 @@ impl App {
                 }
             }
             m @ (S2C::Board { .. } | S2C::Drawn { .. } | S2C::Erased { .. } | S2C::Wiped { .. } | S2C::Doc { .. } | S2C::Edited { .. } | S2C::Cursor { .. } | S2C::Seats { .. } | S2C::ThingGone { .. } | S2C::History { .. } | S2C::Version { .. }) => self.desk_msg(m),
+            m @ (S2C::Placed { .. } | S2C::Unplaced { .. } | S2C::Catalogue { .. } | S2C::Uploaded { .. } | S2C::Discarded { .. } | S2C::Made { .. }) => self.furn_msg(m),
             m => self.file_msg(m),
         }
         None
@@ -907,6 +923,9 @@ impl App {
         if let Overlay::Wardrobe(row) = self.overlay {
             return self.wardrobe_key(row, k);
         }
+        if self.overlay == Overlay::Furnish {
+            return self.furnish_key(k);
+        }
         if self.overlay != Overlay::None {
             return self.list_key(k);
         }
@@ -959,16 +978,24 @@ impl App {
                         self.chat.input = "/".into();
                         self.open_chat(true);
                     }
+                    // step back one thing at a time: the piece in hand,
+                    // then building, then the world
+                    Key::Escape if self.furnish.carry.is_some() => self.furnish.carry = None,
+                    Key::Escape if s.build => s.build = false,
                     Key::Escape => self.leave(""),
                     Key::Tab => self.function(6),
                     Key::Char(c) => match c.to_ascii_lowercase() {
                         'b' if s.can_build => {
                             s.build = !s.build;
+                            self.furnish.carry = None;
                             s.path.clear();
                         }
                         c @ '1'..='8' if s.build => s.brush = c as u8 - b'1',
                         ' ' | 'g' => self.take(),
                         'i' => self.function(5),
+                        'r' if self.furnish.carry.is_some() => self.flip_carry(),
+                        'f' if s.build => self.open_furnish(),
+                        'u' => self.open_furnish(),
                         'f' => self.function(3),
                         'm' => self.function(4),
                         'e' => self.function(2),
@@ -1054,6 +1081,7 @@ impl App {
         match self.overlay {
             Overlay::None => {}
             Overlay::Wardrobe(_) => return,
+            Overlay::Furnish => return self.furnish_click(x, y),
             _ => return self.list_click(x, y),
         }
         if matches!(self.screen, Screen::Menu) {
@@ -1081,6 +1109,15 @@ impl App {
             return self.open_chat(true);
         }
         if s.build {
+            let fx = furniture_button(&self.ui);
+            if y < 34 && x >= fx.0 && x < fx.0 + fx.1 {
+                return self.open_furnish();
+            }
+            if self.furnish.carry.is_some() {
+                self.furnish.mouse = (x, y);
+                self.put_down();
+                return;
+            }
             if y < 32 && x < 8 + TILE_COUNT as i32 * 30 {
                 let i = ((x - 8).max(0) / 30) as u8;
                 if let Screen::World(s) = &mut self.screen {
@@ -1117,13 +1154,18 @@ impl App {
             s.path.drain(..=i);
         }
         let Some(&(nx, ny)) = s.path.front() else { return };
-        if (nx - x).abs() + (ny - y).abs() != 1 || !s.tiles.get((ny * s.w + nx) as usize).is_some_and(|t| walkable(*t)) {
+        if (nx - x).abs() + (ny - y).abs() != 1 || !s.tiles.get((ny * s.w + nx) as usize).is_some_and(|t| walkable(*t)) || s.blocked.contains(&(nx, ny)) {
             s.path.clear();
             return;
         }
         s.last_step = Instant::now();
         s.link.send(&C2S::Move { x: nx, y: ny });
     }
+}
+
+/// Where the Furniture button is on the building strip: x and width.
+fn furniture_button(ui: &Ui) -> (i32, i32) {
+    (12 + TILE_COUNT as i32 * 30 + 8 * ui.cw as i32, ui.text_w("Furniture") + 18)
 }
 
 /// Shortest walk to a tile, never cutting through a door or portal on the
@@ -1151,7 +1193,7 @@ fn route(s: &Session, tx: i32, ty: i32) -> Vec<(i32, i32)> {
             continue;
         }
         for (nx, ny) in [(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)] {
-            if nx >= 0 && ny >= 0 && nx < s.w && ny < s.h && from[at(nx, ny)].is_none() && walkable(s.tiles[at(nx, ny)]) {
+            if nx >= 0 && ny >= 0 && nx < s.w && ny < s.h && from[at(nx, ny)].is_none() && walkable(s.tiles[at(nx, ny)]) && !s.blocked.contains(&(nx, ny)) {
                 from[at(nx, ny)] = Some((x, y));
                 queue.push_back((nx, ny));
             }

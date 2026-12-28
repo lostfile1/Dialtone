@@ -1,7 +1,7 @@
 name: Build
 
-# Every push is built and tested. Pushing a tag such as v0.2.0 also
-# publishes a release with ready-made downloads.
+# Every push is built and tested. A tag such as v0.2.0, pushed or made with
+# "Draft a new release" on the website, also gets ready-made downloads.
 on:
   push:
     branches: [main]
@@ -56,4 +56,6 @@ jobs:
         run: |
           cd dist
           sha256sum *.tar.gz > SHA256SUMS
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "Dialtone ${TAG#v}" --generate-notes *.tar.gz SHA256SUMS
+          export GH_REPO="$GITHUB_REPOSITORY"
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Dialtone ${TAG#v}" --generate-notes
+          gh release upload "$TAG" --clobber *.tar.gz SHA256SUMS

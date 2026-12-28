@@ -13,6 +13,8 @@ pub enum Overlay {
     Person(u32, usize),
     Friends(usize),
     Explore(usize),
+    /// the furniture picker, which draws itself
+    Furnish,
 }
 
 pub enum Icon {
@@ -199,7 +201,7 @@ impl App {
                 empty: "Worlds your bookmarks lead to will show up here.",
                 foot: vec!["Enter: go there   R: look again   Esc: close"],
             },
-            Overlay::None | Overlay::Wardrobe(_) => List { title: String::new(), rows: vec![], sel: 0, empty: "", foot: vec![] },
+            Overlay::None | Overlay::Wardrobe(_) | Overlay::Furnish => List { title: String::new(), rows: vec![], sel: 0, empty: "", foot: vec![] },
         }
     }
 
@@ -235,7 +237,7 @@ impl App {
         match &mut self.overlay {
             Overlay::Bag => self.bag.sel = i,
             Overlay::GiveTo(s) | Overlay::Person(_, s) | Overlay::Friends(s) | Overlay::Explore(s) => *s = i,
-            Overlay::None | Overlay::Wardrobe(_) => {}
+            Overlay::None | Overlay::Wardrobe(_) | Overlay::Furnish => {}
         }
     }
 
@@ -383,7 +385,7 @@ impl App {
                     self.go(&f.addr, Some(&f.key));
                 }
             }
-            Overlay::None | Overlay::Wardrobe(_) => {}
+            Overlay::None | Overlay::Wardrobe(_) | Overlay::Furnish => {}
         }
     }
 }

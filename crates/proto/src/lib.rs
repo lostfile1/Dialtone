@@ -12,6 +12,8 @@ use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 
 pub mod doc;
+pub mod furniture;
+use furniture::{Furn, FurnDef, Made};
 
 pub const DEFAULT_PORT: u16 = 4040;
 pub const MAX_LINE: usize = 1 << 20;
@@ -255,6 +257,16 @@ pub enum C2S {
     /// Give one of this world's items to someone here.
     Give { to: u32, item: Item },
     GetTiles,
+    /// Put a piece of furniture down, or take one away.
+    Place { kind: String, x: i32, y: i32, flip: bool },
+    Unplace { id: u32 },
+    /// What has been made for this world?
+    Catalogue,
+    /// Add a piece of our own to it.
+    Upload { made: Made },
+    /// Take one out of it, and out of every room.
+    Discard { kind: String },
+    GetMade { kinds: Vec<String> },
     /// Open the board or document you are standing on.
     Open,
     CloseThing,
@@ -310,17 +322,26 @@ pub enum S2C {
         items: Vec<WorldItem>,
         room: String,
         doors: Vec<Door>,
+        #[serde(default)]
+        furniture: Vec<Furn>,
         /// SHA-256 of the world's own tile sheet, if it has one
         tileset: Option<String>,
     },
     /// You walked through a door: here is the room you are in now.
-    Room { room: String, w: i32, h: i32, tiles: String, players: Vec<Player>, portals: Vec<Portal>, items: Vec<WorldItem>, doors: Vec<Door> },
+    Room { room: String, w: i32, h: i32, tiles: String, players: Vec<Player>, portals: Vec<Portal>, items: Vec<WorldItem>, doors: Vec<Door>, furniture: Vec<Furn>, can_build: bool },
     About { name: String, here: u32, links: Vec<Link> },
     Lobby { name: String, here: u32, friends: Vec<String>, mails: Vec<Mail> },
     Whisper { from_key: String, from_name: String, data: String },
     Mail { mails: Vec<Mail> },
     Gave { id: String },
     DropReady,
+    Placed { piece: Furn },
+    Unplaced { id: u32 },
+    /// kind, what it is, and the name of who made it
+    Catalogue { made: Vec<(String, FurnDef, String)> },
+    Uploaded { kind: String },
+    Discarded { kind: String },
+    Made { kind: String, made: Made },
     Board { id: String, name: String, can_edit: bool, strokes: Vec<Stroke> },
     Drawn { id: String, stroke: Stroke },
     Erased { id: String, stroke: u32 },

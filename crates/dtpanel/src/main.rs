@@ -10,10 +10,11 @@ use x11rb::connection::Connection;
 use x11rb::protocol::xproto::*;
 use x11rb::protocol::Event;
 
-const BEFORE: [(&str, &str); 5] = [
+const BEFORE: [(&str, &str); 6] = [
     ("World Browser", "dtworld"),
     ("Mail", "dtmail"),
     ("Files", "dtfiles"),
+    ("Furniture Maker", "dtfurn"),
     ("Terminal", "xterm -bg '#fbf8ee' -fg black || x-terminal-emulator"),
     ("", ""),
 ];
@@ -24,7 +25,7 @@ const AFTER: [(&str, &str); 5] = [("Add a Shortcut...", "dtapps"), ("", ""), ("S
 fn menu_items(sh: i32) -> Vec<(String, String)> {
     let own = |v: &[(&str, &str)]| v.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>();
     let mut m = own(&BEFORE);
-    let room = ((sh - PANEL_H as i32 - 8 - 3 * 8) / ITEM_H - 7).max(0) as usize;
+    let room = ((sh - PANEL_H as i32 - 8 - 3 * 8) / ITEM_H - 8).max(0) as usize;
     m.extend(dtlaunch::load().into_iter().filter(|s| s.menu).take(room).map(|s| (s.name, s.command)));
     m.extend(own(&AFTER));
     m

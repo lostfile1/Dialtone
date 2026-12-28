@@ -4,3 +4,4 @@ world.json
 *.files/
 *.history/
 dist/
+*.furniture/

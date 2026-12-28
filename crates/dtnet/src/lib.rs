@@ -2,6 +2,8 @@
 //! user's own records (known worlds, bookmarks, friends, letters, items).
 //! All of it is plain files on the user's disk.
 
+pub mod furniture;
+
 use proto::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet, VecDeque};

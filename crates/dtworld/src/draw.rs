@@ -30,6 +30,7 @@ impl App {
         match &self.overlay {
             Overlay::None => {}
             Overlay::Wardrobe(row) => self.draw_wardrobe(*row),
+            Overlay::Furnish => self.draw_furnish(),
             _ => self.draw_list(),
         }
         let _ = self.ui.conn.copy_area(self.buf, self.win, self.ui.gc, 0, 0, 0, 0, self.w.max(1) as u16, self.h.max(1) as u16);
@@ -359,7 +360,7 @@ impl App {
     }
 
     /// A small dialog box in the middle of the window; returns its corner.
-    fn dialog(&self, w: i32, h: i32, title: &str) -> (i32, i32) {
+    pub fn dialog(&self, w: i32, h: i32, title: &str) -> (i32, i32) {
         let (ui, b) = (&self.ui, self.buf);
         let (x, y) = ((self.w - w) / 2, (self.h - h) / 2);
         ui.fill(b, pal::DARK, x + 4, y + 4, w, h);
@@ -454,6 +455,9 @@ impl App {
                 self.draw_tile(s.tiles[(ty * s.w + tx) as usize], tx, ty, tx * TS - cx, ty * TS - cy);
             }
         }
+        for f in s.furniture.iter().filter(|f| self.flat(f)) {
+            self.draw_piece(f, cx, cy);
+        }
         for (x, y) in &s.path {
             ui.fill(b, ui.theme.accent, x * TS - cx + 14, y * TS - cy + 14, 4, 4);
         }
@@ -484,8 +488,15 @@ impl App {
         // people, drawn back to front
         let mut people: Vec<&Player> = s.players.values().collect();
         people.sort_by_key(|p| (p.y, p.id));
-        for p in people {
-            let (x, y) = (p.x * TS - cx, p.y * TS - cy);
+        let mut standing: Vec<&proto::furniture::Furn> = s.furniture.iter().filter(|f| !self.flat(f)).collect();
+        standing.sort_by_key(|f| (self.foot(f), f.x));
+        let mut standing = standing.into_iter().peekable();
+        for p in &people {
+            // furniture further back, or that this person sits on, first
+            while let Some(f) = standing.next_if(|f| self.foot(f) <= p.y || (f.y <= p.y && self.seated(s, p.x, p.y))) {
+                self.draw_piece(f, cx, cy);
+            }
+            let (x, y) = (p.x * TS - cx, p.y * TS - cy - if self.seated(s, p.x, p.y) { 7 } else { 0 });
             let (dir, at) = s.motion.get(&p.id).copied().unwrap_or((0, u32::MAX));
             let walking = self.frame.wrapping_sub(at) < 2;
             self.draw_avatar(x, y, p.look, p.sprite.as_deref(), &p.key, dir, walking && self.frame % 2 == 0);
@@ -495,11 +506,21 @@ impl App {
                     ui.text(b, x + 36, y + 12, pal::BLACK, pal::WHITE, &hd.name.chars().take(24).collect::<String>());
                 }
             }
+        }
+        for f in standing {
+            self.draw_piece(f, cx, cy);
+        }
+        // names last, so no wardrobe hides them
+        for p in people {
+            let (x, y) = (p.x * TS - cx, p.y * TS - cy - if self.seated(s, p.x, p.y) { 7 } else { 0 });
             // a star marks a friend, matched on their whole key
             let star = if self.friends.iter().any(|f| f.key == p.key) { "* " } else { "" };
             let label = format!("{star}{}", p.name);
             let (fg, bg) = if p.id == s.you { (pal::BLACK, pal::ACCENT) } else { (pal::WHITE, pal::DARK) };
             ui.text(b, x + TS / 2 - ui.text_w(&label) / 2, y - ch - 11, fg, bg, &label);
+        }
+        if self.overlay == Overlay::None {
+            self.draw_carry(s, cx, cy);
         }
         // what you are standing on
         if let Some(it) = s.items.iter().find(|i| Some((i.x, i.y)) == mine) {
@@ -525,7 +546,9 @@ impl App {
             }
         }
         if s.build {
-            ui.bevel(b, 4, 2, TILE_COUNT as i32 * 30 + 8 + 12 * ui.cw as i32, 30, true, pal::FACE);
+            let fb = furniture_button(ui);
+            ui.bevel(b, 4, 2, fb.0 + fb.1 + 2, 30, true, pal::FACE);
+            ui.button(b, fb.0, 5, fb.1, 24, "Furniture", self.furnish.carry.is_some());
             for t in 0..TILE_COUNT {
                 let x = 8 + t as i32 * 30;
                 ui.fill(b, if t == s.brush { pal::HOT } else { pal::DARK }, x, 4, 28, 26);
@@ -543,7 +566,7 @@ impl App {
         // one line under the world: the latest news for a moment, else hints
         ui.bevel(b, 0, mh, w, h - mh, true, pal::FACE);
         let per = ((w - 20) / ui.cw as i32).max(10) as usize;
-        let hint = if s.build { "BUILD: click to paint, 1-8 or the strip picks a tile, B to stop" } else if s.can_build { "Enter chat  B build  I inventory  F friends  M mail  E explore  Tab wardrobe" } else { "Enter chat  I inventory  F friends  M mail  E explore  Tab wardrobe" };
+        let hint = if self.furnish.carry.is_some() { "Click: put it down   R: turn it round   Right-click or Esc: let go" } else if s.build { "BUILD: click paints, 1-8 picks a tile, F furniture, right-click lifts a piece, B stops" } else if s.can_build { "Enter chat  B build  I inventory  F friends  M mail  E explore  Tab wardrobe" } else { "Enter chat  I inventory  F friends  M mail  E explore  Tab wardrobe" };
         match self.log.last().filter(|_| self.heard.1.elapsed() < FRESH) {
             Some((col, text)) => ui.text(b, 10, mh + 5, *col, pal::FACE, &text.chars().take(per).collect::<String>()),
             None => ui.text(b, 10, mh + 5, pal::SHADE, pal::FACE, hint),

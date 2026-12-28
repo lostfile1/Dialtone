@@ -213,6 +213,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "dtfurn"
+version = "0.1.0"
+dependencies = [
+ "dtnet",
+ "dtui",
+ "proto",
+ "x11rb",
+]
+
+[[package]]
 name = "dtlaunch"
 version = "0.1.0"
 dependencies = [

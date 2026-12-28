@@ -1,0 +1,145 @@
+//! Furniture: the pieces every client has, and the ones people make.
+//!
+//! A made piece is named by the hash of its description and picture, so
+//! nobody can swap one for another, and one download serves every world.
+
+use serde::{Deserialize, Serialize};
+
+/// What a piece is like. Sizes are in tiles.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct FurnDef {
+    pub name: String,
+    /// the floor it takes up
+    pub w: i32,
+    pub h: i32,
+    /// how far the picture rises above that floor
+    pub up: i32,
+    pub is: Kind,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+pub enum Kind {
+    /// can't be walked through
+    Solid,
+    /// can be sat (or lain) on
+    Seat,
+    /// lies flat, under everything
+    Rug,
+}
+
+pub const W_MAX: i32 = 3;
+pub const H_MAX: i32 = 3;
+pub const UP_MAX: i32 = 1;
+/// pictures have 16 pixels to a tile
+pub const PX: i32 = 16;
+
+impl FurnDef {
+    pub fn ok(&self) -> bool {
+        (1..=W_MAX).contains(&self.w) && (1..=H_MAX).contains(&self.h) && (0..=UP_MAX).contains(&self.up) && !self.name.trim().is_empty() && self.name.len() <= 40 && !self.name.chars().any(char::is_control)
+    }
+    /// Size of the picture in pixels.
+    pub fn picture(&self) -> (i32, i32) {
+        (self.w * PX, (self.h + self.up) * PX)
+    }
+    pub fn covers(&self, at: (i32, i32), x: i32, y: i32) -> bool {
+        x >= at.0 && y >= at.1 && x < at.0 + self.w && y < at.1 + self.h
+    }
+}
+
+/// A piece standing in a room; (x, y) is the top left tile of its floor.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Furn {
+    pub id: u32,
+    pub kind: String,
+    pub x: i32,
+    pub y: i32,
+    /// mirrored left to right
+    #[serde(default)]
+    pub flip: bool,
+}
+
+/// A piece somebody made: RGB pixels as hex, with ff00ff see-through.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Made {
+    pub def: FurnDef,
+    pub pixels: String,
+}
+
+impl Made {
+    pub fn ok(&self) -> bool {
+        let (w, h) = self.def.picture();
+        self.def.ok() && self.pixels.len() == (w * h * 6) as usize && self.pixels.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    }
+    pub fn id(&self) -> String {
+        let d = &self.def;
+        crate::sha256_hex(format!("dialtone-furniture-v1|{}|{}|{}|{}|{:?}|{}|{}", d.name.len(), d.w, d.h, d.up, d.is, d.name, self.pixels).as_bytes())
+    }
+}
+
+pub const PIECES_MAX: usize = 400;
+pub const MADE_MAX: usize = 400;
+pub const MADE_PER_KEY: usize = 60;
+
+use Kind::*;
+/// (kind, name, w, h, up, what it is), in the order of the picture sheet.
+pub const BUILTIN: [(&str, &str, i32, i32, i32, Kind); 35] = [
+    ("chair", "Chair", 1, 1, 0, Seat),
+    ("armchair", "Armchair", 1, 1, 0, Seat),
+    ("sofa", "Sofa", 2, 1, 0, Seat),
+    ("stool", "Stool", 1, 1, 0, Seat),
+    ("bench", "Bench", 2, 1, 0, Seat),
+    ("table", "Small table", 1, 1, 0, Solid),
+    ("longtable", "Long table", 2, 1, 0, Solid),
+    ("roundtable", "Round table", 2, 2, 0, Solid),
+    ("computer", "Computer desk", 2, 1, 1, Solid),
+    ("bookshelf", "Bookshelf", 2, 1, 1, Solid),
+    ("bed", "Bed", 1, 2, 0, Seat),
+    ("doublebed", "Double bed", 2, 2, 0, Seat),
+    ("wardrobe", "Wardrobe", 1, 1, 1, Solid),
+    ("drawers", "Drawers", 1, 1, 0, Solid),
+    ("lamp", "Floor lamp", 1, 1, 1, Solid),
+    ("plant", "Tall plant", 1, 1, 1, Solid),
+    ("cactus", "Cactus", 1, 1, 0, Solid),
+    ("rug", "Rug", 3, 2, 0, Rug),
+    ("roundrug", "Round rug", 2, 2, 0, Rug),
+    ("tv", "Television", 1, 1, 0, Solid),
+    ("jukebox", "Jukebox", 1, 1, 1, Solid),
+    ("fridge", "Fridge", 1, 1, 1, Solid),
+    ("stove", "Stove", 1, 1, 0, Solid),
+    ("sink", "Sink", 1, 1, 0, Solid),
+    ("counter", "Counter", 1, 1, 0, Solid),
+    ("fireplace", "Fireplace", 2, 1, 1, Solid),
+    ("crate", "Crate", 1, 1, 0, Solid),
+    ("barrel", "Barrel", 1, 1, 0, Solid),
+    ("arcade", "Arcade cabinet", 1, 1, 1, Solid),
+    ("rack", "Server rack", 1, 1, 1, Solid),
+    ("workbench", "Workbench", 2, 1, 1, Solid),
+    ("fountain", "Fountain", 2, 2, 0, Solid),
+    ("fishtank", "Fish tank", 2, 1, 1, Solid),
+    ("clock", "Grandfather clock", 1, 1, 1, Solid),
+    ("chest", "Chest", 1, 1, 0, Solid),
+];
+
+pub fn builtin(kind: &str) -> Option<FurnDef> {
+    BUILTIN.iter().find(|b| b.0 == kind).map(|b| FurnDef { name: b.1.into(), w: b.2, h: b.3, up: b.4, is: b.5 })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn pieces() {
+        for b in BUILTIN {
+            assert!(builtin(b.0).unwrap().ok(), "{}", b.0);
+        }
+        let mut m = Made { def: FurnDef { name: "Box".into(), w: 1, h: 1, up: 0, is: Solid }, pixels: "ff00ff".repeat(256) };
+        assert!(m.ok());
+        let id = m.id();
+        m.def.is = Seat;
+        assert_ne!(m.id(), id);
+        m.def.up = 1;
+        assert!(!m.ok());
+        m.def = FurnDef { w: 1000, ..m.def };
+        assert!(!m.ok());
+    }
+}
