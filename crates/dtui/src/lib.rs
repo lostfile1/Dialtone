@@ -27,6 +27,68 @@ pub mod pal {
 
 pub const PANEL_H: u16 = 30;
 
+/// The colours a person can change in Settings.
+#[derive(Clone, Copy)]
+pub struct Theme {
+    pub desk: u32,
+    pub title: u32,
+    pub title2: u32,
+    pub accent: u32,
+    pub clock24: bool,
+}
+
+pub const THEMES: [(&str, &str, [u32; 4]); 5] = [
+    ("teal", "Teal & Violet", [0x1f7a7a, 0x4b2a8c, 0x18a0a0, 0xf2c230]),
+    ("sunset", "Sunset", [0x7a3b5c, 0xb8402c, 0xf09a2a, 0xffe08a]),
+    ("slate", "Slate", [0x3a4658, 0x1d2f6f, 0x8a94a8, 0xe0408a]),
+    ("mint", "Mint", [0x4f9a80, 0x1f5f4f, 0x9ad8b0, 0xff8a5c]),
+    ("midnight", "Midnight", [0x141428, 0x6a1fb0, 0xe0408a, 0x30e0d0]),
+];
+
+pub fn config_dir() -> std::path::PathBuf {
+    if let Ok(x) = std::env::var("XDG_CONFIG_HOME") {
+        return std::path::PathBuf::from(x).join("dialtone");
+    }
+    std::path::PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".into())).join(".config/dialtone")
+}
+
+/// Read one `key=value` setting from the desktop config file.
+pub fn setting(key: &str) -> Option<String> {
+    let text = std::fs::read_to_string(config_dir().join("desktop")).ok()?;
+    text.lines().find_map(|l| l.split_once('=').filter(|(k, _)| *k == key).map(|(_, v)| v.trim().to_string()))
+}
+
+pub fn set_setting(key: &str, value: &str) {
+    let path = config_dir().join("desktop");
+    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    let mut lines: Vec<String> = text.lines().filter(|l| l.split_once('=').map(|(k, _)| k) != Some(key)).map(String::from).collect();
+    lines.push(format!("{key}={value}"));
+    let _ = std::fs::create_dir_all(config_dir());
+    let _ = std::fs::write(path, lines.join("\n") + "\n");
+}
+
+impl Theme {
+    pub fn load() -> Theme {
+        let id = setting("theme").unwrap_or_default();
+        let c = THEMES.iter().find(|t| t.0 == id).unwrap_or(&THEMES[0]).2;
+        Theme { desk: c[0], title: c[1], title2: c[2], accent: c[3], clock24: setting("clock").as_deref() != Some("12") }
+    }
+}
+
+/// Start a program in the background, detached from us.
+pub fn spawn(cmd: &str) {
+    let _ = std::process::Command::new("sh").arg("-c").arg(format!("({cmd}) >/dev/null 2>&1 &")).status();
+}
+
+/// Let menu entries and shortcuts find the other Dialtone programs that
+/// sit next to the running one.
+pub fn add_own_dir_to_path() {
+    if let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf())) {
+        let path = std::env::var("PATH").unwrap_or_default();
+        std::env::set_var("PATH", format!("{}:{path}", dir.display()));
+    }
+}
+
 pub struct Ui {
     pub conn: RustConnection,
     pub root: Window,
@@ -39,6 +101,7 @@ pub struct Ui {
     pub cw: i16,
     pub ch: i16,
     pub ascent: i16,
+    pub theme: Theme,
 }
 
 pub type Res<T> = Result<T, Box<dyn Error>>;
@@ -73,6 +136,7 @@ impl Ui {
             cw: q.max_bounds.character_width.max(1),
             ch: q.font_ascent + q.font_descent,
             ascent: q.font_ascent,
+            theme: Theme::load(),
         })
     }
 
@@ -142,6 +206,12 @@ impl Ui {
         self.text(d, x + (w - self.text_w(label)) / 2 + o, y + (h - self.ch as i32) / 2 + o, pal::BLACK, pal::FACE, label);
     }
 
+    /// Tell the window manager and panel to re-read the settings file.
+    pub fn announce_settings(&self) {
+        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u32).unwrap_or(0);
+        let _ = self.conn.change_property32(PropMode::REPLACE, self.root, self.atom("_DT_RELOAD"), AtomEnum::CARDINAL, &[t]);
+    }
+
     pub fn flush(&self) {
         let _ = self.conn.flush();
     }
@@ -175,6 +245,11 @@ pub struct Keymap {
 }
 
 impl Keymap {
+    /// The keycode that produces a keysym, for grabbing shortcuts.
+    pub fn keycode_for(&self, sym: u32) -> Option<u8> {
+        (0..self.syms.len() / self.per.max(1)).find(|i| self.syms[i * self.per] == sym).map(|i| self.min + i as u8)
+    }
+
     pub fn lookup(&self, code: u8, shift: bool) -> Key {
         let base = (code.saturating_sub(self.min)) as usize * self.per;
         let get = |i: usize| self.syms.get(base + i).copied().unwrap_or(0);

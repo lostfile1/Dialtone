@@ -1,0 +1,9 @@
+[package]
+name = "dtfiles"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+dtui = { path = "../dtui" }
+x11rb.workspace = true

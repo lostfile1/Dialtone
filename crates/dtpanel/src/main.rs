@@ -7,9 +7,12 @@ use x11rb::connection::Connection;
 use x11rb::protocol::xproto::*;
 use x11rb::protocol::Event;
 
-const MENU: [(&str, &str); 4] = [
+const MENU: [(&str, &str); 7] = [
     ("World Browser", "dtworld"),
+    ("Files", "dtfiles"),
     ("Terminal", "xterm -bg '#fbf8ee' -fg black || x-terminal-emulator"),
+    ("", ""),
+    ("Settings", "dtsettings"),
     ("", ""),
     ("Log Out", "!quit"),
 ];
@@ -30,32 +33,32 @@ struct Panel {
     menu_open: bool,
     tasks: Vec<Task>,
     active: Window,
+    hidden: Vec<Window>,
     clock: String,
+    a_minimize: Atom,
+    a_minimized: Atom,
+    a_reload: Atom,
     a_list: Atom,
     a_active: Atom,
     a_net_name: Atom,
     a_utf8: Atom,
 }
 
-fn clock() -> String {
+fn clock(h24: bool) -> String {
     unsafe {
         let t = libc::time(std::ptr::null_mut());
         let mut tm: libc::tm = std::mem::zeroed();
         libc::localtime_r(&t, &mut tm);
-        format!("{:02}:{:02}", tm.tm_hour, tm.tm_min)
+        if h24 {
+            format!("{:02}:{:02}", tm.tm_hour, tm.tm_min)
+        } else {
+            format!("{}:{:02} {}", (tm.tm_hour + 11) % 12 + 1, tm.tm_min, if tm.tm_hour < 12 { "am" } else { "pm" })
+        }
     }
-}
-
-fn spawn(cmd: &str) {
-    let _ = std::process::Command::new("sh").arg("-c").arg(format!("({cmd}) >/dev/null 2>&1 &")).status();
 }
 
 fn main() -> Res<()> {
-    // let menu entries find the other Dialtone programs next to this one
-    if let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf())) {
-        let path = std::env::var("PATH").unwrap_or_default();
-        std::env::set_var("PATH", format!("{}:{path}", dir.display()));
-    }
+    dtui::add_own_dir_to_path();
     let ui = Ui::new()?;
     let (sw, sh) = (ui.sw, ui.sh);
     let mask = EventMask::EXPOSURE | EventMask::BUTTON_PRESS | EventMask::VISIBILITY_CHANGE;
@@ -69,13 +72,17 @@ fn main() -> Res<()> {
         a_active: ui.atom("_NET_ACTIVE_WINDOW"),
         a_net_name: ui.atom("_NET_WM_NAME"),
         a_utf8: ui.atom("UTF8_STRING"),
+        a_minimize: ui.atom("_DT_MINIMIZE"),
+        a_minimized: ui.atom("_DT_MINIMIZED"),
+        a_reload: ui.atom("_DT_RELOAD"),
         ui,
         win,
         menu,
         menu_open: false,
         tasks: vec![],
         active: 0,
-        clock: clock(),
+        hidden: vec![],
+        clock: String::new(),
     };
     p.refresh();
     p.draw();
@@ -87,7 +94,12 @@ fn main() -> Res<()> {
                 Event::Expose(e) if e.count == 0 => {
                     if e.window == p.menu { p.draw_menu() } else { dirty = true }
                 }
-                Event::PropertyNotify(e) if e.atom == p.a_list || e.atom == p.a_active => {
+                Event::PropertyNotify(e) if e.atom == p.a_reload => {
+                    p.ui.theme = dtui::Theme::load();
+                    p.draw_menu();
+                    dirty = true;
+                }
+                Event::PropertyNotify(e) if e.atom == p.a_list || e.atom == p.a_active || e.atom == p.a_minimized => {
                     p.refresh();
                     dirty = true;
                 }
@@ -103,7 +115,7 @@ fn main() -> Res<()> {
                 _ => {}
             }
         }
-        let now = clock();
+        let now = clock(p.ui.theme.clock24);
         if now != p.clock {
             p.clock = now;
             dirty = true;
@@ -134,6 +146,7 @@ impl Panel {
             })
             .collect();
         self.active = self.prop32(self.ui.root, self.a_active).first().copied().unwrap_or(0);
+        self.hidden = self.prop32(self.ui.root, self.a_minimized);
     }
 
     fn task_w(&self) -> i32 {
@@ -149,7 +162,7 @@ impl Panel {
         ui.bevel(self.win, 4, 3, DIAL_W, h - 6, !self.menu_open, pal::FACE);
         for r in 0..3 {
             for c in 0..3 {
-                let col = [pal::TITLE, pal::TITLE2, pal::HOT][((r + c) % 3) as usize];
+                let col = [ui.theme.title, ui.theme.title2, pal::HOT][((r + c) % 3) as usize];
                 ui.fill(self.win, col, 11 + c * 5, 8 + r * 5, 4, 4);
             }
         }
@@ -163,7 +176,8 @@ impl Panel {
             ui.bevel(self.win, x, 3, tw - 4, h - 6, !on, face);
             let n = ((tw - 16) / ui.cw as i32).max(0) as usize;
             let s: String = t.title.chars().take(n).collect();
-            ui.text(self.win, x + 6, (h - ui.ch as i32) / 2, pal::BLACK, face, &s);
+            let fg = if self.hidden.contains(&t.win) { pal::SHADE } else { pal::BLACK };
+            ui.text(self.win, x + 6, (h - ui.ch as i32) / 2, fg, face, &s);
         }
         // clock
         ui.bevel(self.win, w - CLOCK_W - 4, 3, CLOCK_W, h - 6, false, pal::FACE);
@@ -175,9 +189,9 @@ impl Panel {
         let mh = MENU.iter().map(|m| if m.0.is_empty() { 8 } else { ITEM_H }).sum::<i32>() + 8;
         ui.bevel(self.menu, 0, 0, MENU_W, mh, true, pal::FACE);
         // side stripe
-        ui.fill(self.menu, pal::TITLE, 4, 4, 22, mh - 8);
-        ui.fill(self.menu, pal::TITLE2, 4, mh - 30, 22, 8);
-        ui.fill(self.menu, pal::ACCENT, 4, mh - 18, 22, 6);
+        ui.fill(self.menu, ui.theme.title, 4, 4, 22, mh - 8);
+        ui.fill(self.menu, ui.theme.title2, 4, mh - 30, 22, 8);
+        ui.fill(self.menu, ui.theme.accent, 4, mh - 18, 22, 6);
         ui.fill(self.menu, pal::HOT, 4, mh - 10, 22, 6);
         let mut y = 4;
         for (label, _) in MENU {
@@ -214,7 +228,7 @@ impl Panel {
                     if cmd == "!quit" {
                         return false;
                     }
-                    spawn(cmd);
+                    dtui::spawn(cmd);
                     break;
                 }
                 top += hgt;
@@ -229,7 +243,10 @@ impl Panel {
         let tw = self.task_w();
         let i = (x - DIAL_W - 12) / tw;
         if x >= DIAL_W + 12 && (i as usize) < self.tasks.len() {
-            let ev = ClientMessageEvent::new(32, self.tasks[i as usize].win, self.a_active, [2, e.time, 0, 0, 0]);
+            // clicking the window you're already in tucks it away
+            let win = self.tasks[i as usize].win;
+            let kind = if win == self.active && !self.hidden.contains(&win) { self.a_minimize } else { self.a_active };
+            let ev = ClientMessageEvent::new(32, win, kind, [2, e.time, 0, 0, 0]);
             let _ = self.ui.conn.send_event(false, self.ui.root, EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY, ev);
         }
         true

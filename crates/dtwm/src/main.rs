@@ -3,8 +3,12 @@
 //! A small reparenting X11 window manager: every window gets a bevelled
 //! frame with a title bar, maximise and close buttons, drag-to-move and a
 //! resize grip. It publishes the window list for the panel.
+//!
+//! Shortcuts: Alt+Tab next window, Alt+F4 close, Alt+F9 minimise,
+//! Alt+F10 maximise, Ctrl+Alt+T terminal, Ctrl+Alt+W world browser,
+//! Ctrl+Alt+F files.
 
-use dtui::{pal, Res, Ui, PANEL_H};
+use dtui::{pal, Res, Theme, Ui, PANEL_H};
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::*;
 use x11rb::protocol::Event;
@@ -23,6 +27,7 @@ struct Client {
     h: i32,
     title: String,
     saved: Option<(i32, i32, i32, i32)>,
+    hidden: bool,
 }
 
 enum Drag {
@@ -43,12 +48,29 @@ struct Wm {
     a_utf8: Atom,
     a_client_list: Atom,
     a_active: Atom,
+    a_minimize: Atom,
+    a_minimized: Atom,
+    a_reload: Atom,
+    /// (keycode, needs ctrl, action)
+    keys: Vec<(u8, bool, Action)>,
 }
+
+#[derive(Clone, Copy)]
+enum Action {
+    Next,
+    Close,
+    Minimize,
+    Maximize,
+    Run(&'static str),
+}
+
+pub const TERMINAL: &str = "xterm -bg '#fbf8ee' -fg black || x-terminal-emulator";
 
 fn main() -> Res<()> {
     let ui = Ui::new()?;
-    let mask = EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY;
-    if ui.conn.change_window_attributes(ui.root, &ChangeWindowAttributesAux::new().event_mask(mask).background_pixel(pal::DESK))?.check().is_err() {
+    dtui::add_own_dir_to_path();
+    let mask = EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY | EventMask::PROPERTY_CHANGE;
+    if ui.conn.change_window_attributes(ui.root, &ChangeWindowAttributesAux::new().event_mask(mask).background_pixel(ui.theme.desk))?.check().is_err() {
         return Err("another window manager is already running".into());
     }
     // classic arrow pointer
@@ -59,7 +81,32 @@ fn main() -> Res<()> {
     ui.conn.change_window_attributes(ui.root, &ChangeWindowAttributesAux::new().cursor(cur))?;
     ui.conn.clear_area(false, ui.root, 0, 0, 0, 0)?;
 
+    // keyboard shortcuts: grabbed on the root so they work everywhere
+    let km = ui.keymap()?;
+    let mut keys = vec![];
+    for (sym, ctrl, action) in [
+        (0xff09, false, Action::Next),
+        (0xffc1, false, Action::Close),
+        (0xffc6, false, Action::Minimize),
+        (0xffc7, false, Action::Maximize),
+        (0x74, true, Action::Run(TERMINAL)),
+        (0x77, true, Action::Run("dtworld")),
+        (0x66, true, Action::Run("dtfiles")),
+    ] {
+        let Some(code) = km.keycode_for(sym) else { continue };
+        let base = if ctrl { ModMask::M1 | ModMask::CONTROL } else { ModMask::M1 };
+        // also with Caps Lock / Num Lock on
+        for extra in [ModMask::from(0u16), ModMask::LOCK, ModMask::M2, ModMask::LOCK | ModMask::M2] {
+            ui.conn.grab_key(true, ui.root, base | extra, code, GrabMode::ASYNC, GrabMode::ASYNC)?;
+        }
+        keys.push((code, ctrl, action));
+    }
+
     let mut wm = Wm {
+        a_minimize: ui.atom("_DT_MINIMIZE"),
+        a_minimized: ui.atom("_DT_MINIMIZED"),
+        a_reload: ui.atom("_DT_RELOAD"),
+        keys,
         a_delete: ui.atom("WM_DELETE_WINDOW"),
         a_protocols: ui.atom("WM_PROTOCOLS"),
         a_net_name: ui.atom("_NET_WM_NAME"),
@@ -96,6 +143,8 @@ impl Wm {
         let list: Vec<u32> = self.clients.iter().map(|c| c.win).collect();
         let _ = self.ui.conn.change_property32(PropMode::REPLACE, self.ui.root, self.a_client_list, AtomEnum::WINDOW, &list);
         let _ = self.ui.conn.change_property32(PropMode::REPLACE, self.ui.root, self.a_active, AtomEnum::WINDOW, &[self.active.unwrap_or(0)]);
+        let hidden: Vec<u32> = self.clients.iter().filter(|c| c.hidden).map(|c| c.win).collect();
+        let _ = self.ui.conn.change_property32(PropMode::REPLACE, self.ui.root, self.a_minimized, AtomEnum::WINDOW, &hidden);
     }
 
     fn title_of(&self, win: Window) -> String {
@@ -126,6 +175,27 @@ impl Wm {
             Event::Expose(e) if e.count == 0 => {
                 if let Some(i) = self.by_frame(e.window) {
                     self.draw(i);
+                }
+            }
+            Event::PropertyNotify(e) if e.window == self.ui.root => {
+                if e.atom == self.a_reload {
+                    self.ui.theme = Theme::load();
+                    let _ = self.ui.conn.change_window_attributes(self.ui.root, &ChangeWindowAttributesAux::new().background_pixel(self.ui.theme.desk));
+                    let _ = self.ui.conn.clear_area(false, self.ui.root, 0, 0, 0, 0);
+                    for i in 0..self.clients.len() {
+                        self.draw(i);
+                    }
+                }
+            }
+            Event::KeyPress(e) => {
+                let ctrl = u16::from(e.state) & u16::from(ModMask::CONTROL) != 0;
+                if let Some(&(_, _, action)) = self.keys.iter().find(|k| k.0 == e.detail && k.1 == ctrl) {
+                    self.action(action);
+                }
+            }
+            Event::ClientMessage(e) if e.type_ == self.a_minimize => {
+                if let Some(i) = self.by_win(e.window) {
+                    self.minimize(i);
                 }
             }
             Event::PropertyNotify(e) => {
@@ -192,7 +262,7 @@ impl Wm {
         let _ = c.map_window(win);
         let _ = c.map_window(frame);
         let title = self.title_of(win);
-        self.clients.push(Client { win, frame, x, y, w, h, title, saved: None });
+        self.clients.push(Client { win, frame, x, y, w, h, title, saved: None, hidden: false });
         let i = self.clients.len() - 1;
         self.notify(i);
         self.focus(i);
@@ -207,8 +277,8 @@ impl Wm {
         let _ = self.ui.conn.destroy_window(c.frame);
         if self.active == Some(c.win) {
             self.active = None;
-            if !self.clients.is_empty() {
-                self.focus(self.clients.len() - 1);
+            if let Some(j) = self.clients.iter().rposition(|c| !c.hidden) {
+                self.focus(j);
                 return;
             }
             let _ = self.ui.conn.set_input_focus(InputFocus::POINTER_ROOT, self.ui.root, x11rb::CURRENT_TIME);
@@ -219,6 +289,10 @@ impl Wm {
     fn focus(&mut self, i: usize) {
         let old = self.active;
         let win = self.clients[i].win;
+        if self.clients[i].hidden {
+            self.clients[i].hidden = false;
+            let _ = self.ui.conn.map_window(self.clients[i].frame);
+        }
         self.active = Some(win);
         let _ = self.ui.conn.configure_window(self.clients[i].frame, &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE));
         let _ = self.ui.conn.set_input_focus(InputFocus::POINTER_ROOT, win, x11rb::CURRENT_TIME);
@@ -300,7 +374,10 @@ impl Wm {
         let by = B + (T - 2 - BTN) / 2;
         let close_x = fw - B - BTN - 2;
         let max_x = close_x - BTN - 2;
-        if fy >= by && fy < by + BTN && fx >= close_x && fx < close_x + BTN {
+        let min_x = max_x - BTN - 2;
+        if fy >= by && fy < by + BTN && fx >= min_x && fx < min_x + BTN {
+            self.minimize(i);
+        } else if fy >= by && fy < by + BTN && fx >= close_x && fx < close_x + BTN {
             self.close(win);
         } else if fy >= by && fy < by + BTN && fx >= max_x && fx < max_x + BTN {
             self.toggle_max(i);
@@ -335,6 +412,40 @@ impl Wm {
                 }
             }
             Drag::None => {}
+        }
+    }
+
+    fn minimize(&mut self, i: usize) {
+        self.clients[i].hidden = true;
+        let _ = self.ui.conn.unmap_window(self.clients[i].frame);
+        if self.active == Some(self.clients[i].win) {
+            self.active = None;
+            match self.clients.iter().rposition(|c| !c.hidden) {
+                Some(j) => return self.focus(j),
+                None => {
+                    let _ = self.ui.conn.set_input_focus(InputFocus::POINTER_ROOT, self.ui.root, x11rb::CURRENT_TIME);
+                }
+            }
+        }
+        self.publish();
+    }
+
+    fn action(&mut self, a: Action) {
+        let cur = self.active.and_then(|w| self.by_win(w));
+        match (a, cur) {
+            (Action::Run(cmd), _) => dtui::spawn(cmd),
+            (Action::Next, _) => {
+                // cycle through windows in the order they were opened
+                let n = self.clients.len();
+                let start = cur.map(|i| i + 1).unwrap_or(0);
+                if let Some(j) = (0..n).map(|k| (start + k) % n).find(|j| Some(*j) != cur) {
+                    self.focus(j);
+                }
+            }
+            (Action::Close, Some(i)) => self.close(self.clients[i].win),
+            (Action::Minimize, Some(i)) => self.minimize(i),
+            (Action::Maximize, Some(i)) => self.toggle_max(i),
+            _ => {}
         }
     }
 
@@ -376,10 +487,10 @@ impl Wm {
         ui.bevel(f, 0, 0, fw, fh, true, pal::FACE);
         // title bar: a solid colour that breaks up into stripes of the accent
         let (tx, ty, tw, th) = (B, B, fw - 2 * B, T - 2);
-        let (main, second) = if on { (pal::TITLE, pal::TITLE2) } else { (pal::TITLE_OFF, pal::SHADE) };
+        let (main, second) = if on { (ui.theme.title, ui.theme.title2) } else { (pal::TITLE_OFF, pal::SHADE) };
         ui.fill(f, main, tx, ty, tw, th);
         let stripes_w = (tw / 3).min(160);
-        let sx0 = tx + tw - stripes_w - 2 * BTN - 10;
+        let sx0 = tx + tw - stripes_w - 3 * BTN - 12;
         let mut k = 0;
         while k * 6 < stripes_w {
             ui.fill(f, second, sx0 + k * 6, ty, 1 + k / 4, th);
@@ -387,7 +498,7 @@ impl Wm {
         }
         ui.fill(f, second, sx0 + stripes_w, ty, tx + tw - sx0 - stripes_w, th);
         if on {
-            ui.fill(f, pal::ACCENT, tx, ty + th - 2, tw, 2);
+            ui.fill(f, ui.theme.accent, tx, ty + th - 2, tw, 2);
         }
         let max_chars = ((sx0 - tx - 12) / ui.cw as i32).max(0) as usize;
         let title: String = c.title.chars().take(max_chars).collect();
@@ -406,6 +517,9 @@ impl Wm {
         ui.fill(f, pal::BLACK, max_x + 4, by + 4, 1, 10);
         ui.fill(f, pal::BLACK, max_x + 13, by + 4, 1, 10);
         ui.fill(f, pal::BLACK, max_x + 4, by + 13, 10, 1);
+        let min_x = max_x - BTN - 2;
+        ui.bevel(f, min_x, by, BTN, BTN, true, pal::FACE);
+        ui.fill(f, pal::BLACK, min_x + 4, by + 12, 10, 2);
         // resize grip
         for d in 0..3 {
             ui.fill(f, pal::SHADE, fw - 4 - d * 4, fh - 4, 2, 2);

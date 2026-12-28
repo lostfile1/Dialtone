@@ -8,3 +8,4 @@ license.workspace = true
 dtui = { path = "../dtui" }
 proto = { path = "../proto" }
 x11rb.workspace = true
+serde_json.workspace = true
