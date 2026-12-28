@@ -34,6 +34,7 @@ pub const NOTICE_PROPERTY: &str = "_DT_NOTICES";
 pub enum Go {
     Nowhere,
     Mail,
+    Calendar,
     Window(Window),
 }
 
@@ -264,6 +265,7 @@ impl Ui {
         let go = match go {
             Go::Nowhere => "-".to_string(),
             Go::Mail => "mail".to_string(),
+            Go::Calendar => "calendar".to_string(),
             Go::Window(w) => w.to_string(),
         };
         let line = format!("{go}\t{}\t{}\n", clean(title, 60), clean(text, 300));

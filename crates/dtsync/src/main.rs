@@ -63,6 +63,8 @@ struct Track {
 /// What others did, for one notice.
 #[derive(Default)]
 struct News {
+    /// for a calendar: what the events that came say
+    events: Vec<String>,
     came: Vec<(String, String)>,
     went: Vec<(String, String)>,
     aside: Vec<String>,
@@ -86,6 +88,8 @@ impl News {
         let mut v = vec![];
         if first && !self.came.is_empty() {
             v.push(format!("Your copy is ready: {} came.", list(&self.came)));
+        } else if let [one] = &self.events[..] {
+            v.push(format!("{}: {one}", who(&self.came)));
         } else if !self.came.is_empty() {
             v.push(format!("{} put in {}.", who(&self.came), list(&self.came)));
         }
@@ -363,7 +367,12 @@ fn round(w: &mut Wire, id: &Identity, k: &Kept, t: &mut Track, settle: Duration,
                         // most likely replaced while we were fetching it
                         None => failed = Some(format!("{path} did not arrive whole")),
                         Some(data) => match f.write(&path, &data, &hash, e.n, e.time, seen) {
-                            Ok(true) => news.came.push((path.clone(), e.by)),
+                            Ok(true) => {
+                                if k.cal && !first {
+                                    news.events.extend(announce(&data, seen.is_none()));
+                                }
+                                news.came.push((path.clone(), e.by));
+                            }
                             Ok(false) => again = true,
                             Err(e) => failed = Some(e),
                         },
@@ -401,6 +410,61 @@ fn round(w: &mut Wire, id: &Identity, k: &Kept, t: &mut Track, settle: Duration,
     Ok(again)
 }
 
+/// Say what an event that came is, and when.
+fn announce(data: &[u8], new: bool) -> Option<String> {
+    use dtdates::jiff::Zoned;
+    let now = Zoned::now();
+    let e = dtdates::parse(&String::from_utf8_lossy(data), now.time_zone()).into_iter().next()?;
+    let title = clean_text(&e.title, 60);
+    // the next time it happens, or else the first
+    let far = now.date().saturating_add(dtdates::jiff::ToSpan::days(800));
+    let o = e.between(now.date(), far, now.time_zone()).into_iter().next();
+    let when = o.map(|o| format!(", {}{}", dtdates::day_name(o.start.date(), now.date()), if o.all_day { String::new() } else { format!(" at {}", dtdates::clock(&o.start, dtui::Theme::load().clock24)) })).unwrap_or_default();
+    Some(format!("{} {title}{when}", if new { "added" } else { "changed" }))
+}
+
+/// Reminders of what is in all the calendars on this computer.
+struct Reminders {
+    books: HashMap<String, dtdates::Book>,
+    given: dtdates::Reminded,
+    looked: Option<Instant>,
+}
+
+impl Reminders {
+    fn new() -> Reminders {
+        Reminders { books: HashMap::new(), given: dtdates::Reminded::load(), looked: None }
+    }
+    fn give(&mut self, ui: &dtui::Ui) {
+        if self.looked.is_some_and(|l| l.elapsed() < Duration::from_secs(5)) {
+            return;
+        }
+        self.looked = Some(Instant::now());
+        let now = dtdates::jiff::Zoned::now();
+        let quiet = dtui::setting("quiet").unwrap_or_default();
+        let h24 = dtui::Theme::load().clock24;
+        let mut any = false;
+        for c in dtdates::calendars() {
+            let b = self.books.entry(c.id.clone()).or_default();
+            b.refresh(&c.dir);
+            if quiet.split(',').any(|q| q == c.id) {
+                continue;
+            }
+            let new: Vec<String> = dtdates::due(&b.events, &now, h24).into_iter().filter(|d| self.given.first(&d.key, now.timestamp().as_second())).map(|d| d.text).collect();
+            any |= !new.is_empty();
+            // together, so that none covers another, and never a flood
+            for some in new.chunks(2).take(2) {
+                ui.notify(&format!("Reminder: {}", c.name), &some.join("; "), dtui::Go::Calendar);
+            }
+            if new.len() > 4 {
+                ui.notify(&format!("Reminder: {}", c.name), &format!("And {} more. See the calendar.", new.len() - 4), dtui::Go::Calendar);
+            }
+        }
+        if any {
+            self.given.save(now.timestamp().as_second());
+        }
+    }
+}
+
 fn set_status(k: &Kept, t: &mut Track, ok: bool, text: String) {
     let s = Status { ok, text };
     if t.status.as_ref() != Some(&s) {
@@ -422,7 +486,7 @@ fn connect(k: &Kept, id: &Identity) -> Result<Wire, String> {
 }
 
 /// Look after all we keep from one world, until we keep nothing from it.
-fn tend(world_key: String, tell: Sender<(String, String)>) {
+fn tend(world_key: String, tell: Sender<(String, String, bool)>) {
     let Ok(id) = dtnet::identity() else { return };
     let mut wire: Option<Wire> = None;
     let mut tracks: HashMap<String, Track> = HashMap::new();
@@ -437,7 +501,7 @@ fn tend(world_key: String, tell: Sender<(String, String)>) {
                 let mut busy = false;
                 let r = mine.iter().try_for_each(|k| {
                     let t = tracks.entry(k.id.clone()).or_default();
-                    busy |= round(&mut w, &id, k, t, SETTLE, &mut |a, b| drop(tell.send((a.into(), b))))?;
+                    busy |= round(&mut w, &id, k, t, SETTLE, &mut |a, b| drop(tell.send((a.into(), b, k.cal))))?;
                     Ok(())
                 });
                 r.map(|()| {
@@ -521,6 +585,7 @@ fn main() {
     }
     // notices are nice to have; without a screen it works all the same
     let ui = dtui::Ui::new().ok();
+    let mut reminders = Reminders::new();
     let (tx, rx) = channel();
     let mut tending: HashMap<String, std::thread::JoinHandle<()>> = HashMap::new();
     loop {
@@ -531,13 +596,14 @@ fn main() {
                 std::thread::spawn(move || tend(k.world_key, tx))
             });
         }
-        for (name, text) in rx.try_iter() {
+        for (name, text, cal) in rx.try_iter() {
             if let Some(ui) = &ui {
-                ui.notify(&clean_text(&name, 40), &text, dtui::Go::Nowhere);
+                ui.notify(&clean_text(&name, 40), &text, if cal { dtui::Go::Calendar } else { dtui::Go::Nowhere });
             }
         }
         // the desktop we belong to has been closed
         if let Some(ui) = &ui {
+            reminders.give(ui);
             use x11rb::protocol::xproto::ConnectionExt;
             if ui.conn.get_input_focus().ok().and_then(|c| c.reply().ok()).is_none() {
                 return;

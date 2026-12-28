@@ -31,7 +31,8 @@ to live in it from.
 | `dtdesk`     | Desktop icons |
 | `dtapps`     | Picks applications to make shortcuts to |
 | `dtfurn`     | Furniture Maker, a small pixel editor |
-| `dtsync`     | Keeps shared folders in step, in the background |
+| `dtsync`     | Keeps shared folders in step and gives reminders, in the background |
+| `dtcal`      | Calendar: your own and those you share |
 | `dtfiles`    | File manager |
 | `dtsettings` | Colours, clock, nickname, key backup |
 | `proto`, `dtnet`, `dtui`, `dtlaunch`, `dtsound` | Libraries: protocol and crypto, client networking and records, drawing, shortcuts |
@@ -125,7 +126,7 @@ A visitor can have a room to decorate in two ways:
 ![room](screenshot-room.png)
 
 Press B to build, then F (or U at any time) for the furniture list. There are
-37 pieces to start with.
+38 pieces to start with.
 
 - **Click** puts the piece down, and again for another. The outline is red
   where it won't fit. **R** turns it round.
@@ -226,6 +227,29 @@ only the people you add are given. Everything else works the same.
 
 On a machine without a screen, `dtsync` runs on its own, `dtsync --once`
 syncs a single time, and `dtsync --status` says how each folder is doing.
+
+### Calendars
+
+![calendar](screenshot-calendar.png)
+
+Click the clock on the panel, or choose Calendar in the Dial menu. "Just me"
+is your own and needs no world. To share one, put a **calendar** in a room
+from the furniture list and set it up like a filing cabinet, locked if you
+like. **K** adds it to your page, and **P** says who shares it.
+
+- **N**, or a double click on a day, makes an event. Leave the time empty for
+  a whole day. Events can repeat, and one day can be left out.
+- Reminders pop up on everyone's desktop, whether or not the world is open.
+  Turn them off for any calendar at the bottom right.
+- Times are shown in your own time zone. What repeats at nine stays at nine
+  where it was made when the clocks change.
+- Click a calendar's name to hide it, and the names of the days to start
+  weeks on Sunday or Monday.
+- Deleted by mistake? Click the calendar in its room: **U** brings it back.
+
+Each event is an ordinary iCalendar (`.ics`) file, yours in
+`~/Dialtone/Calendar` and shared ones in `~/Dialtone/Shared`. Other programs
+can read them, and `.ics` files you put there show up.
 
 ### Whiteboards and documents
 
@@ -381,4 +405,8 @@ derive, and carry the sender and time inside the seal.
   If everyone in it loses their Dialtone key, nobody can open it again: back
   your key up.
 - Someone taken out of a cabinet keeps the files they already have.
+- Calendars show events that repeat in unusual ways ("the first Monday")
+  only once, and those can't be changed here. There is no import from or
+  link to online calendars.
+- Reminders need `dtsync` and the panel to be running.
 - X11 only.

@@ -13,6 +13,9 @@ pub struct Kept {
     pub id: String,
     pub name: String,
     pub dir: PathBuf,
+    /// it is a calendar: a folder of events
+    #[serde(default)]
+    pub cal: bool,
 }
 
 /// How a folder is doing, as `dtsync` last saw it.
@@ -56,7 +59,7 @@ fn save(k: &[Kept]) -> std::io::Result<()> {
 }
 
 /// Start keeping a cabinet: makes its folder, or takes up the one it had.
-pub fn keep(addr: &str, world_key: &str, world: &str, id: &str, name: &str) -> std::io::Result<Kept> {
+pub fn keep(addr: &str, world_key: &str, world: &str, id: &str, name: &str, cal: bool) -> std::io::Result<Kept> {
     if !id_ok(id) {
         return Err(std::io::Error::other("the world sent a bad cabinet number"));
     }
@@ -78,7 +81,7 @@ pub fn keep(addr: &str, world_key: &str, world: &str, id: &str, name: &str) -> s
     if marker(&at).is_none() {
         std::fs::write(at.join(MARKER), serde_json::to_string(&Marker { cabinet: id.into(), folder: nonce() })?)?;
     }
-    let k = Kept { addr: addr.into(), world_key: world_key.into(), world: world.into(), id: id.into(), name: name.into(), dir: at };
+    let k = Kept { addr: addr.into(), world_key: world_key.into(), world: world.into(), id: id.into(), name: name.into(), dir: at, cal };
     all.push(k.clone());
     save(&all)?;
     Ok(k)

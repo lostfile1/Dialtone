@@ -123,6 +123,9 @@ pub struct View {
     pub manage: bool,
     pub member: bool,
     pub open: bool,
+    /// a calendar, whose files are events
+    #[serde(default)]
+    pub cal: bool,
     /// keys and names; only for those who belong
     pub people: Vec<(String, String)>,
     pub mark: String,

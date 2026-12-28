@@ -108,6 +108,7 @@ impl Panel {
             let (Some(go), Some(title), Some(text)) = (f.next(), f.next(), f.next()) else { continue };
             let go = match go {
                 "mail" => Go::Mail,
+                "calendar" => Go::Calendar,
                 g => g.parse().map(Go::Window).unwrap_or(Go::Nowhere),
             };
             self.notice(title.into(), text.into(), go);
@@ -238,6 +239,14 @@ impl Panel {
         self.draw_notices(list);
     }
 
+    /// The calendar, brought forward if it is open already.
+    pub fn open_calendar(&mut self) {
+        match self.tasks.iter().find(|t| t.title == "Calendar").map(|t| t.win) {
+            Some(w) => self.activate(w),
+            None => dtui::spawn("dtcal"),
+        }
+    }
+
     fn follow(&mut self, go: Go) {
         match go {
             Go::Nowhere => {}
@@ -248,6 +257,7 @@ impl Panel {
                     None => dtui::spawn("dtmail"),
                 }
             }
+            Go::Calendar => self.open_calendar(),
             Go::Window(w) => self.activate(w),
         }
     }

@@ -1483,7 +1483,7 @@ fn handle(st: &mut State, id: u32, key: &str, msg: C2S, last_move: &mut Instant)
             let r = st.room_mut(id);
             let piece = Furn { id: r.furniture.iter().map(|f| f.id).max().unwrap_or(0) + 1, kind, x, y, flip };
             r.furniture.push(piece.clone());
-            if piece.kind == "cabinet" {
+            if cabinets::holds(&piece.kind) {
                 st.cab_placed(id, &room, piece.id);
             }
             st.settle(&room);
@@ -2001,14 +2001,14 @@ fn command(st: &mut State, id: u32, is_owner: bool, cmd: &str) {
         }
         "help" => {
             st.info(id, "Anyone: /who  /msg NAME TEXT  /mail NAME TEXT  /friend NAME  /send NAME FILE  /accept  /decline  /pickup");
-            st.info(id, "Builders: /note TEXT  /board NAME  /doc NAME  /share (let everyone edit the one you stand on)  /cabinet NAME");
+            st.info(id, "Builders: /note TEXT  /board NAME  /doc NAME  /share (let everyone edit the one you stand on)  /cabinet NAME  /calendar NAME");
             if is_owner {
                 st.info(id, "Owner: /keeper NAME (lets them build in the room you are in)  /homes (visitors may make their own room with /home)");
                 st.info(id, "Owner: /door ROOM  /undoor  /rooms  /portal ADDR LABEL  /unportal  /name NAME  /item KIND NAME  /drops");
                 st.info(id, "Owner: /builder NAME  /builders  /kick NAME  /ban NAME  /unban KEY  /bans");
             }
         }
-        "cabinet" => st.name_cabinet(id, key, rest),
+        "cabinet" | "calendar" => st.name_cabinet(id, key, rest),
         "door" => {
             let name = clean_text(rest, 24);
             if name.is_empty() || name == "outside" {

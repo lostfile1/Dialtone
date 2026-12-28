@@ -8,6 +8,7 @@ license.workspace = true
 proto = { path = "../proto" }
 dtnet = { path = "../dtnet" }
 dtui = { path = "../dtui" }
+dtdates = { path = "../dtdates" }
 serde.workspace = true
 serde_json.workspace = true
 x11rb.workspace = true

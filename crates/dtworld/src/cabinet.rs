@@ -57,6 +57,15 @@ impl Cab {
     }
 }
 
+/// An event's file is named after it, with a few digits to be sure.
+fn event_name(path: &str) -> String {
+    let p = path.strip_suffix(".ics").unwrap_or(path);
+    match p.rsplit_once(' ') {
+        Some((t, n)) if n.len() == 6 && n.bytes().all(|b| b.is_ascii_hexdigit()) => t.into(),
+        _ => p.into(),
+    }
+}
+
 fn first_name(n: &str) -> String {
     clean_text(n.split('#').next().unwrap_or(""), 16)
 }
@@ -65,7 +74,7 @@ impl App {
     /// The filing cabinet at a tile (it stands two tiles tall).
     pub fn cabinet_at(&self, x: i32, y: i32) -> Option<(u32, i32, i32)> {
         let Screen::World(s) = &self.screen else { return None };
-        s.furniture.iter().find(|f| f.kind == "cabinet" && f.x == x && (f.y == y || f.y - 1 == y)).map(|f| (f.id, f.x, f.y))
+        s.furniture.iter().find(|f| (f.kind == "cabinet" || f.kind == "calendar") && f.x == x && (f.y == y || f.y - 1 == y)).map(|f| (f.id, f.x, f.y))
     }
     pub fn cabinet_near(&self) -> Option<u32> {
         let Screen::World(s) = &self.screen else { return None };
@@ -275,11 +284,11 @@ impl App {
         let Some(v) = &self.cab.view else {
             let mut rows = vec![];
             if can_build {
-                rows.push(row("Set up a new cabinet here...".into(), String::new(), Icon::None));
+                rows.push(row("Set up a new one here...".into(), String::new(), Icon::None));
                 rows.push(row("Set up a locked one...".into(), "even the host can't read it".into(), Icon::None));
                 rows.extend(self.cab.spare.iter().map(|s| row(format!("Put \"{}\" here", clean_text(&s.1, 40)), "with all its files".into(), Icon::Folder)));
             }
-            return List { title: "Filing cabinet".into(), rows, sel, empty: "This cabinet is empty and nobody has set it up yet. Someone who builds here can.", foot: vec!["Enter: do it   Esc: close"] };
+            return List { title: "Not set up yet".into(), rows, sel, empty: "Nobody has set it up yet. Someone who builds here can.", foot: vec!["Enter: do it   Esc: close"] };
         };
         let title = if let Some(l) = &v.lock { format!("{}, locked by {}", v.name, dtnet::true_name(&v.by, &l.from)) } else { format!("{}, set up by {}", v.name, first_name(&v.by)) };
         if let (true, Lock::Shut(why)) = (v.member, &self.cab.lock) {
@@ -290,12 +299,14 @@ impl App {
         if !v.member {
             let mut rows = vec![];
             if v.lock.is_none() && (v.open || v.manage) {
-                rows.push(row("Join, and keep its folder on this computer".into(), String::new(), Icon::Folder));
+                rows.push(row(if v.cal { "Join, and put it in my calendar" } else { "Join, and keep its folder on this computer" }.into(), String::new(), Icon::Folder));
             }
             return List { title, rows, sel, empty: "Only the people who share this cabinet can look inside. Whoever set it up can add you.", foot: vec!["Enter: do it   Esc: close"] };
         }
         let kept = self.kept(&v.id);
         let top = match &kept {
+            Some(_) if v.cal => row("Open the calendar".into(), shared::status(&v.id).map_or("starting...".into(), |s| s.text.chars().take(40).collect()), Icon::Folder),
+            None if v.cal => row("Put it in my calendar".into(), "K".into(), Icon::Folder),
             Some(_) => row(format!("On this computer: {}", shared::status(&v.id).map_or("starting...".into(), |s| s.text)), String::new(), Icon::Folder),
             None => row("Keep this folder on this computer".into(), "K".into(), Icon::Folder),
         };
@@ -303,13 +314,19 @@ impl App {
             .chain(self.cab.files.iter().map(|f| {
                 let by = first_name(&f.by);
                 match f.there {
-                    true => row(f.path.clone(), format!("{by}, {}  {}", dtnet::ago(f.time), human(f.size)), Icon::Thing(KIND_FILE)),
-                    false => row(format!("({})", f.path), format!("removed by {by}, {}", dtnet::ago(f.time)), Icon::None),
+                    true => row(if v.cal { event_name(&f.path) } else { f.path.clone() }, format!("{by}, {}  {}", dtnet::ago(f.time), human(f.size)), Icon::Thing(KIND_FILE)),
+                    false => row(format!("({})", if v.cal { event_name(&f.path) } else { f.path.clone() }), format!("removed by {by}, {}", dtnet::ago(f.time)), Icon::None),
                 }
             }))
             .collect();
+        let second = match (kept.is_some(), v.cal) {
+            (true, false) => "O: open the folder   K: stop keeping it on this computer",
+            (false, false) => "K: keep the folder on this computer, always up to date",
+            (true, true) => "O: open its folder   K: take it out of my calendar",
+            (false, true) => "K: put it in my own calendar, with reminders",
+        };
         let first = if sel > 0 && self.cab.files.get(sel - 1).is_some_and(|f| !f.there) { "U: bring back all they removed then   H: only this one" } else { "Enter: open   H: earlier versions   P: who shares it   Esc: close" };
-        List { title, rows, sel, empty: "", foot: vec![first, if kept.is_some() { "O: open the folder   K: stop keeping it on this computer" } else { "K: keep the folder on this computer, always up to date" }] }
+        List { title, rows, sel, empty: "", foot: vec![first, second] }
     }
 
     pub fn cab_old_list(&self, path: &str, sel: usize) -> List {
@@ -357,7 +374,7 @@ impl App {
                         self.cab.naming = true;
                         self.chat.input = "/cabinet ".into();
                         self.cab.want = None;
-                        self.say(pal::TITLE, "Give the cabinet a name.".into());
+                        self.say(pal::TITLE, "Give it a name.".into());
                         return self.open_chat(true);
                     }
                     if let Some((id, _)) = self.cab.spare.get(sel - 2).cloned() {
@@ -373,7 +390,10 @@ impl App {
                     return self.keep_cabinet();
                 }
                 if sel == 0 {
-                    return if self.kept(&v.id).is_some() { self.cabinet_char('o', 0) } else { self.keep_cabinet() };
+                    return if self.kept(&v.id).is_some() && v.cal {
+                        self.overlay = Overlay::None;
+                        dtui::spawn(&format!("dtcal --show {}", v.id))
+                    } else if self.kept(&v.id).is_some() { self.cabinet_char('o', 0) } else { self.keep_cabinet() };
                 }
                 let Some(f) = self.cab.files.get(sel - 1).cloned() else { return };
                 if !f.there {
@@ -381,6 +401,7 @@ impl App {
                 }
                 let here = self.kept(&v.id).map(|k| k.dir.join(&f.path)).filter(|p| proto::cabinet::path_ok(&f.path) && p.is_file());
                 match here {
+                    Some(_) if v.cal => dtui::spawn(&format!("dtcal --show {}", v.id)),
                     Some(p) => dtui::spawn(&format!("xdg-open '{}'", p.display().to_string().replace('\'', "'\\''"))),
                     None => self.say(pal::TITLE, "That file isn't on this computer yet. K keeps the folder here.".into()),
                 }
@@ -429,7 +450,11 @@ impl App {
     /// Start keeping the folder, and see that something looks after it.
     fn keep_cabinet(&mut self) {
         let (Some(v), Screen::World(s)) = (&self.cab.view, &self.screen) else { return };
-        match shared::keep(&self.addr, &s.world_key, &s.name, &v.id, &v.name) {
+        match shared::keep(&self.addr, &s.world_key, &s.name, &v.id, &v.name, v.cal) {
+            Ok(k) if v.cal => {
+                dtui::spawn("dtsync");
+                self.say(pal::TITLE, format!("{} is in your calendar now, with its reminders. The clock on the panel opens it.", k.name));
+            }
             Ok(k) => {
                 dtui::spawn("dtsync");
                 self.say(pal::TITLE, format!("{} is now kept in {}. Whatever anyone changes there, everyone gets.", k.name, k.dir.display()));

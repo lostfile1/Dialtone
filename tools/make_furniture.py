@@ -260,6 +260,15 @@ for y in (5, 13, 21):
     box(d, 3, y, 12, y + 7, GRY3, edge=GRY2, hi=WHT)
     d.rectangle((6, y + 1, 9, y + 2), fill=CRM, outline=None); d.line((5, y + 5, 10, y + 5), fill=K)
 box(d, 3, 0, 11, 3, YEL, hi=CRM); dots(im, K, (2, 31), (13, 31))
+# calendar on an easel
+im, d = piece(1, 2)
+d.line((4, 20, 2, 31), fill=WOOD2); d.line((11, 20, 13, 31), fill=WOOD2); d.line((7, 20, 7, 30), fill=K); d.line((3, 26, 12, 26), fill=WOOD)
+box(d, 0, 2, 15, 21, WHT); d.rectangle((1, 3, 14, 7), fill=RED); d.line((1, 7, 14, 7), fill=RED2)
+dots(im, K, (4, 1), (4, 2), (11, 1), (11, 2)); d.line((4, 5, 11, 5), fill=WHT)
+for y in (10, 13, 16):
+    for x in (2, 5, 8, 11):
+        d.rectangle((x, y, x + 1, y + 1), fill=GRY)
+d.rectangle((8, 13, 9, 14), fill=PNK); d.rectangle((5, 16, 6, 17), fill=TEAL); d.line((1, 20, 14, 20), fill=GRY3)
 
 ROWS = (len(cells) + 7) // 8
 sheet = Image.new("RGBA", (8 * 48, ROWS * 64), (0, 0, 0, 0))

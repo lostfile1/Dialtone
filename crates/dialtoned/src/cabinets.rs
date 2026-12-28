@@ -42,6 +42,14 @@ pub struct Cabinet {
     mark: String,
     #[serde(default)]
     lock: Option<Lock>,
+    /// it is a calendar: the same thing in other clothes
+    #[serde(default)]
+    cal: bool,
+}
+
+/// Furniture that holds shared files.
+pub fn holds(kind: &str) -> bool {
+    matches!(kind, "cabinet" | "calendar")
 }
 
 /// Hash, size and, if locked, the sealed description of a new version.
@@ -210,7 +218,7 @@ impl State {
     /// The piece, if it is a cabinet within reach.
     fn cab_near(&self, id: u32, piece: Option<u32>) -> Option<u32> {
         let p = &self.clients[&id].player;
-        let near = |f: &&Furn| f.kind == "cabinet" && (f.x - p.x).abs() <= 2 && (f.y - p.y).abs() <= 2;
+        let near = |f: &&Furn| holds(&f.kind) && (f.x - p.x).abs() <= 2 && (f.y - p.y).abs() <= 2;
         self.room(id).furniture.iter().filter(near).filter(|f| piece.is_none_or(|p| p == f.id)).min_by_key(|f| (f.x - p.x).abs() + (f.y - p.y).abs()).map(|f| f.id)
     }
     /// Is this player standing at that cabinet?
@@ -233,24 +241,29 @@ impl State {
             self.alter(&old, |c| c.at = None);
         }
         let Some(cab) = self.clients.get_mut(&id).unwrap().lifted.take() else { return };
-        if self.cabs.get(&cab).is_some_and(|c| c.at.is_none()) {
+        let cal = self.is_cal(room, piece);
+        if self.cabs.get(&cab).is_some_and(|c| c.at.is_none() && c.cal == cal) {
             self.alter(&cab, |c| c.at = Some((room.into(), piece)));
         }
+    }
+    fn is_cal(&self, room: &str, piece: u32) -> bool {
+        self.world.rooms.get(room).is_some_and(|r| r.furniture.iter().any(|f| f.id == piece && f.kind == "calendar"))
     }
     /// `/cabinet NAME`: set one up in the piece beside us, or rename it.
     pub fn name_cabinet(&mut self, id: u32, key: &str, name: &str) {
         let name = clean_text(name.trim(), 40);
-        let Some(piece) = self.cab_near(id, None) else { return self.info(id, "Stand by a filing cabinet first. It is in the furniture list.") };
+        let Some(piece) = self.cab_near(id, None) else { return self.info(id, "Stand by a filing cabinet or calendar first. They are in the furniture list.") };
         if name.is_empty() {
             return self.info(id, "Give it a name: /cabinet NAME");
         }
         let room = self.clients[&id].room.clone();
+        let cal = self.is_cal(&room, piece);
         if let Some(cab) = self.cab_at(&room, piece) {
             if !self.runs(&cab, key) {
-                return self.info(id, "Only whoever set this cabinet up can rename it.");
+                return self.info(id, "Only whoever set this up can rename it.");
             }
             self.alter(&cab, |c| (c.name = name.clone(), c.mark = nonce()));
-            return self.info(id, &format!("This cabinet is now called {name}."));
+            return self.info(id, &format!("This is now called {name}."));
         }
         if !self.builds_here(id) {
             return self.info(id, "Only someone who builds here can set up a cabinet.");
@@ -260,12 +273,12 @@ impl State {
         }
         let cab = nonce()[..32].to_string();
         let me = self.clients[&id].player.name.clone();
-        self.cabs.insert(cab.clone(), Cabinet { name: name.clone(), by: key.into(), by_name: me.clone(), open: false, people: vec![(key.into(), me)], at: Some((room, piece)), files: BTreeMap::new(), mark: nonce(), lock: None });
+        self.cabs.insert(cab.clone(), Cabinet { name: name.clone(), by: key.into(), by_name: me.clone(), open: false, people: vec![(key.into(), me)], at: Some((room, piece)), files: BTreeMap::new(), mark: nonce(), lock: None, cal });
         if !self.save_cab(&cab) {
             self.cabs.remove(&cab);
             return self.info(id, "This world could not store it.");
         }
-        self.info(id, &format!("{name} is ready. K keeps its folder on your computer, and P is for who shares it."));
+        self.info(id, &if cal { format!("{name} is ready. K puts it in your own calendar, and P is for who shares it.") } else { format!("{name} is ready. K keeps its folder on your computer, and P is for who shares it.") });
         self.show_cabinet(id, key, piece, "");
     }
 
@@ -284,6 +297,7 @@ impl State {
                 manage,
                 member,
                 open: c.open,
+                cal: c.cal,
                 people: if inside { c.people.clone() } else { vec![] },
                 lock: c.lock_for(key),
                 files: if !inside {
@@ -300,14 +314,15 @@ impl State {
                 id: cab,
             }
         });
-        let spare = if view.is_none() && self.builds_here(id) { self.cabs.iter().filter(|(k, c)| c.at.as_ref().is_none_or(|a| !self.stands(a)) && self.runs(k, key)).map(|(k, c)| (k.clone(), c.name.clone())).collect() } else { vec![] };
+        let cal = self.is_cal(&self.clients[&id].room, piece);
+        let spare = if view.is_none() && self.builds_here(id) { self.cabs.iter().filter(|(k, c)| c.cal == cal && c.at.as_ref().is_none_or(|a| !self.stands(a)) && self.runs(k, key)).map(|(k, c)| (k.clone(), c.name.clone())).collect() } else { vec![] };
         self.tell(id, &S2C::Cabinet { piece, view, spare });
         for m in rest {
             self.tell(id, &m);
         }
     }
     fn stands(&self, at: &(String, u32)) -> bool {
-        self.world.rooms.get(&at.0).is_some_and(|r| r.furniture.iter().any(|f| f.id == at.1 && f.kind == "cabinet"))
+        self.world.rooms.get(&at.0).is_some_and(|r| r.furniture.iter().any(|f| f.id == at.1 && holds(&f.kind)))
     }
 
     pub fn cab_msg(&mut self, id: u32, key: &str, msg: C2S) {
@@ -315,7 +330,8 @@ impl State {
             C2S::Cabinet { piece, mark } => self.show_cabinet(id, key, piece, &mark),
             C2S::CabinetPut { piece, id: cab } => {
                 let room = self.clients[&id].room.clone();
-                let free = self.cabs.get(&cab).is_some_and(|c| c.at.as_ref().is_none_or(|a| !self.stands(a)));
+                let cal = self.is_cal(&room, piece);
+                let free = self.cabs.get(&cab).is_some_and(|c| c.cal == cal && c.at.as_ref().is_none_or(|a| !self.stands(a)));
                 if free && self.runs(&cab, key) && self.builds_here(id) && self.cab_near(id, Some(piece)).is_some() && self.cab_at(&room, piece).is_none() {
                     self.alter(&cab, |c| c.at = Some((room, piece)));
                 }
@@ -340,7 +356,7 @@ impl State {
         let Some(c) = self.cabs.get(cab) else { return };
         let (runs, member) = (self.runs(cab, key), c.has(key));
         let me = self.clients[&id].player.name.clone();
-        let name = c.name.clone();
+        let (name, c_cal) = (c.name.clone(), c.cal);
         match act {
             Act::Join => {
                 if c.lock.is_some() {
@@ -413,7 +429,7 @@ impl State {
                     }
                     c.mark = nonce();
                 });
-                self.info(p.0, &format!("{me} shares the locked cabinet {name} with you now. Click it, then K to keep its folder on your computer."));
+                self.info(p.0, &shares(&me, &name, "locked ", c_cal));
             }
             Act::Open { .. } | Act::Add { .. } if c.lock.is_some() => self.info(id, "This cabinet is locked. Whoever locked it has to let people in."),
             Act::Open { yes } => {
@@ -425,7 +441,7 @@ impl State {
                     return;
                 }
                 self.alter(cab, |c| c.people.push(p));
-                self.info(who, &format!("{me} shares the cabinet {name} with you now. Click it, then K to keep its folder on your computer."));
+                self.info(who, &shares(&me, &name, "", c_cal));
             }
             Act::Drop { key: k } => {
                 if k == c.by {
@@ -532,6 +548,10 @@ impl State {
     }
 }
 
+fn shares(who: &str, name: &str, lock: &str, cal: bool) -> String {
+    if cal { format!("{who} shares the {lock}calendar {name} with you now. Click it, then K to put it in your own calendar.") } else { format!("{who} shares the {lock}cabinet {name} with you now. Click it, then K to keep its folder on your computer.") }
+}
+
 /// Talk with someone's `dtsync` until it hangs up.
 pub fn attend(state: &Mutex<State>, key: &str, name: &str, sealer: &mut Sealer, opener: &mut Opener, rd: &mut BufReader<TcpStream>, out: &mut TcpStream) -> std::io::Result<()> {
     let mut asks = Bucket::new(150.0, 600.0);
@@ -607,7 +627,7 @@ fn take_in(tmp: &std::path::Path, hash: &str, size: u64, opener: &mut Opener, rd
 mod tests {
     use super::*;
     fn cab() -> Cabinet {
-        Cabinet { name: "T".into(), by: "k".into(), by_name: "z".into(), open: false, people: vec![], at: None, files: BTreeMap::new(), mark: String::new(), lock: None }
+        Cabinet { name: "T".into(), by: "k".into(), by_name: "z".into(), open: false, people: vec![], at: None, files: BTreeMap::new(), mark: String::new(), lock: None, cal: false }
     }
     #[test]
     fn versions() {
