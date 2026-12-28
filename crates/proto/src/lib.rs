@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 pub mod arcade;
 pub mod cabinet;
 pub mod lock;
+pub mod voice;
 pub mod checkers;
 pub mod doc;
 pub mod furniture;
@@ -321,6 +322,10 @@ pub enum C2S {
     History,
     Version { version: u64 },
     Restore { version: u64 },
+    /// A moment of our own voice, for those near us.
+    Voice { data: String },
+    /// Do we want to hear others?
+    Listen { on: bool },
     /// Sent now and then so an idle visitor is not taken for a dead one.
     Ping,
     /// Hold up one of your own files; only its name is sent.
@@ -421,7 +426,13 @@ pub enum S2C {
     Look { id: u32, look: Look, sprite: Option<String> },
     Held { id: u32, held: Option<Held> },
     Grant { item: Item },
-    Role { can_build: bool },
+    /// `staff`: may keep order here
+    Role {
+        can_build: bool,
+        #[serde(default)]
+        staff: bool,
+    },
+    Voice { id: u32, data: String },
     FileOffer { xfer: u32, from: u32, name: String, size: u64, eph: String, sig: String },
     /// Tells the sender their offer was delivered, and its transfer number.
     FileSent { xfer: u32 },

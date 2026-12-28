@@ -3,7 +3,9 @@
 //! Each world is its own authority: it has its own key, its own rooms and
 //! its own owner. Nothing here talks to any central service.
 
+mod backup;
 mod cabinets;
+mod order;
 
 use proto::doc::{difference, DocHost, INSERT_MAX};
 use proto::furniture::{builtin, Furn, FurnDef, Kind, Made, MADE_MAX, MADE_PER_KEY, PIECES_MAX};
@@ -229,6 +231,8 @@ struct World {
     /// may anyone drop files here, or only builders?
     #[serde(default)]
     open_drops: bool,
+    #[serde(default)]
+    order: order::Order,
     /// may visitors make a room of their own with /home?
     #[serde(default)]
     homes: bool,
@@ -332,6 +336,9 @@ struct Client {
     feeds: VecDeque<Feed>,
     /// the table they are at: its furniture id, in the room they are in
     table: Option<u32>,
+    /// when they last said something out loud, and whether they hear others
+    spoke: Option<Instant>,
+    listens: bool,
     /// an arcade game under way: how it started, and when
     coin: Option<(u64, Instant)>,
     /// a filing cabinet they have picked up and not put down yet
@@ -358,6 +365,9 @@ struct MadeHere {
 
 struct State {
     world: World,
+    backup: order::Backups,
+    /// put out a moment ago, and until when
+    kicked: HashMap<String, Instant>,
     clients: HashMap<u32, Client>,
     next_id: u32,
     path: PathBuf,
@@ -713,7 +723,7 @@ impl State {
         t.changed = now();
     }
     fn can_edit(&self, thing: &str, key: &str) -> bool {
-        self.world.things.get(thing).is_some_and(|t| t.open) || self.can_build(key) || self.world.rooms.values().any(|r| r.keepers.iter().any(|k| k == key) && r.items.iter().any(|i| i.thing.as_deref() == Some(thing)))
+        self.muted(key).is_none() && (self.world.things.get(thing).is_some_and(|t| t.open) || self.can_build(key) || self.world.rooms.values().any(|r| r.keepers.iter().any(|k| k == key) && r.items.iter().any(|i| i.thing.as_deref() == Some(thing))))
     }
     /// Tell everyone at a thing who is there and what they may do.
     fn seats(&self, thing: &str) {
@@ -895,7 +905,7 @@ fn add_interior(world: &mut World, from: &str, x: i32, y: i32, name: &str) {
 fn new_world() -> World {
     let (w, h) = (40, 30);
     let mut world = World {
-        name: "A New World".into(), things: BTreeMap::new(), rooms: BTreeMap::new(), owner: None, builders: vec![], bans: vec![], mail: vec![], scores: vec![], tracks: vec![], retired: HashSet::new(), open_drops: false, homes: false,
+        name: "A New World".into(), things: BTreeMap::new(), rooms: BTreeMap::new(), owner: None, builders: vec![], bans: vec![], mail: vec![], scores: vec![], tracks: vec![], retired: HashSet::new(), open_drops: false, homes: false, order: Default::default(),
         tileset: None, w: 0, h: 0, tiles: String::new(), portals: vec![], items: vec![],
     };
     world.rooms.insert(MAIN.into(), Room::new(w, h, default_map(w, h)));
@@ -1042,6 +1052,13 @@ impl Bucket {
 /// Set when we have been asked to stop.
 static STOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Set when a backup was asked for from outside.
+static BACKUP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+extern "C" fn asked_for_backup(_: libc::c_int) {
+    BACKUP.store(true, Ordering::Relaxed);
+}
+
 extern "C" fn asked_to_stop(_: libc::c_int) {
     STOP.store(true, Ordering::Relaxed);
 }
@@ -1052,6 +1069,8 @@ fn main() {
     let (mut name, mut owner, mut tiles) = (None, None, None);
     let mut max_players = 64;
     let mut shared_max = 1u64 << 30;
+    let (mut backups, mut no_backups) = (None, false);
+    let mut action: Option<Option<String>> = None;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -1061,9 +1080,13 @@ fn main() {
             "--owner" => owner = args.next(),
             "--tiles" => tiles = args.next(),
             "--max" => max_players = args.next().and_then(|n| n.parse().ok()).expect("--max NUMBER"),
+            "--backups" => backups = args.next().map(PathBuf::from),
+            "--no-backups" => no_backups = true,
+            "--list-backups" => action = Some(None),
+            "--restore" => action = Some(Some(args.next().expect("--restore NAME or latest"))),
             "--shared" => shared_max = args.next().and_then(|n| n.parse::<u64>().ok()).expect("--shared MEGABYTES") << 20,
             _ => {
-                eprintln!("usage: dialtoned [--listen ADDR:PORT] [--data world.json] [--name NAME] [--owner PUBKEY]\n                 [--max PLAYERS] [--shared MEGABYTES] [--tiles SHEET.png | --tiles none]");
+                eprintln!("usage: dialtoned [--listen ADDR:PORT] [--data world.json] [--name NAME] [--owner PUBKEY]\n                 [--max PLAYERS] [--shared MEGABYTES] [--tiles SHEET.png | --tiles none]\n                 [--backups FOLDER | --no-backups]\n       dialtoned [--data world.json] [--backups FOLDER] --list-backups | --restore NAME | --restore latest");
                 std::process::exit(2);
             }
         }
@@ -1072,6 +1095,35 @@ fn main() {
         eprintln!("dialtoned: {m}");
         std::process::exit(1)
     };
+
+    let root = backups.unwrap_or_else(|| data.with_extension("backups"));
+    if action == Some(None) {
+        let all = backup::list(&root);
+        if all.is_empty() {
+            println!("no backups in {}", root.display());
+        }
+        for (n, m) in all {
+            println!("{n}  {} MB  {}", m.size().div_ceil(1 << 20), m.world);
+        }
+        return;
+    }
+    // two programs writing one world would spoil it
+    let lock = std::fs::File::create(data.with_extension("lock")).unwrap_or_else(|e| die(format!("can't write beside {}: {e}", data.display())));
+    {
+        use std::os::fd::AsRawFd;
+        // SAFETY: the descriptor is open for as long as `lock` lives
+        if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+            die(format!("{} is in use by another dialtoned. Stop that one first", data.display()));
+        }
+    }
+    if let Some(Some(which)) = action {
+        match backup::restore(&data, &root, &which) {
+            Ok((n, aside)) => println!("{} is as it was at {n} (UTC). What was there before is in {}", data.display(), aside.display()),
+            Err(e) => die(e),
+        }
+        return;
+    }
+    let backup = order::Backups { root, off: no_backups, ..Default::default() };
 
     let mut world = match std::fs::read_to_string(&data) {
         Ok(s) => load_world(&s, &data).unwrap_or_else(|e| die(format!("{} is not a valid world: {e}", data.display()))),
@@ -1100,7 +1152,7 @@ fn main() {
         None => println!("owner:     unclaimed - the first key to log in becomes the owner"),
     }
 
-    let state = Arc::new(Mutex::new(State { world, made: BTreeMap::new(), clients: HashMap::new(), next_id: 1, path: data, ident: ident.clone(), xfers: HashMap::new(), next_xfer: 1, uploads: HashMap::new(), jukes: HashMap::new(), tables: HashMap::new(), max_players, cabs: BTreeMap::new(), shared_max, dirty: false }));
+    let state = Arc::new(Mutex::new(State { world, backup, kicked: HashMap::new(), made: BTreeMap::new(), clients: HashMap::new(), next_id: 1, path: data, ident: ident.clone(), xfers: HashMap::new(), next_xfer: 1, uploads: HashMap::new(), jukes: HashMap::new(), tables: HashMap::new(), max_players, cabs: BTreeMap::new(), shared_max, dirty: false }));
     {
         let mut st = state.lock().unwrap();
         st.load_made();
@@ -1130,6 +1182,12 @@ fn main() {
     for s in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
         // SAFETY: the handler only sets a flag
         unsafe { libc::signal(s, asked_to_stop as extern "C" fn(libc::c_int) as libc::sighandler_t) };
+    }
+    // SAFETY: as above
+    unsafe { libc::signal(libc::SIGUSR1, asked_for_backup as extern "C" fn(libc::c_int) as libc::sighandler_t) };
+    {
+        let state = state.clone();
+        std::thread::spawn(move || order::keep_backups(&state));
     }
     {
         let state = state.clone();
@@ -1200,8 +1258,11 @@ fn serve(stream: TcpStream, state: Arc<Mutex<State>>, ident: Arc<Identity>) -> s
     }
     // the same key can be written in upper or lower case; keep one form
     let key = key.to_lowercase();
-    if state.lock().unwrap().world.bans.contains(&key) {
-        return sealer.send(&mut out, &S2C::Error { text: "This world's owner has banned your key.".into() });
+    let ip = stream.peer_addr()?.ip();
+    // looking in for mail and folders is only refused to the banned
+    let refused = { let st = state.lock().unwrap(); if quiet && !st.world.bans.contains(&key) { None } else { st.refused(&key, ip) } };
+    if let Some(text) = refused {
+        return sealer.send(&mut out, &S2C::Error { text });
     }
     let name = format!("{}#{}", clean_nick(&nick), tag(&key));
 
@@ -1278,8 +1339,9 @@ fn serve(stream: TcpStream, state: Arc<Mutex<State>>, ident: Arc<Identity>) -> s
         st.cast(MAIN, &S2C::Join { player: player.clone() });
         println!("+ {}", player.name);
         let visible_to = visible_to.into_iter().take(500).collect();
-        st.clients.insert(id, Client { tx, player, room: MAIN.into(), visible_to, desk: None, feeds: VecDeque::new(), table: None, coin: None, lifted: None, sock: stream.try_clone()? });
+        st.clients.insert(id, Client { tx, player, room: MAIN.into(), visible_to, desk: None, feeds: VecDeque::new(), table: None, spoke: None, listens: true, coin: None, lifted: None, sock: stream.try_clone()? });
         st.tell(id, &st.music_in(MAIN));
+        st.came(id);
         let mails = st.take_mail(&key);
         if !mails.is_empty() {
             st.tell(id, &S2C::Mail { mails });
@@ -1302,11 +1364,19 @@ fn serve(stream: TcpStream, state: Arc<Mutex<State>>, ident: Arc<Identity>) -> s
     let mut actions = Bucket::new(40.0, 80.0);
     let mut talk = Bucket::new(1.0, 8.0);
     let mut edits = Bucket::new(100.0, 200.0);
+    let mut voice = Bucket::new(26.0, 40.0);
     let mut warned = Instant::now() - Duration::from_secs(60);
     while let Ok(msg) = opener.recv::<C2S>(&mut rd) {
         // file chunks are bounded by the size that was agreed instead
         let ok = match &msg {
             C2S::FileChunk { .. } | C2S::DropChunk { .. } | C2S::Edit { .. } => true,
+            // 25 packets make a second; more than that is not speech
+            C2S::Voice { .. } => {
+                if !voice.take() {
+                    continue;
+                }
+                true
+            }
             C2S::Chat { .. } | C2S::Whisper { .. } | C2S::MailSend { .. } | C2S::FileOffer { .. } | C2S::SetPortal { .. } | C2S::DropFile { .. } | C2S::Upload { .. } | C2S::AddTrack { .. } | C2S::Queue { .. } | C2S::Skip | C2S::Tape { .. } => talk.take(),
             _ => actions.take(),
         };
@@ -1348,7 +1418,12 @@ fn serve(stream: TcpStream, state: Arc<Mutex<State>>, ident: Arc<Identity>) -> s
 
 fn handle(st: &mut State, id: u32, key: &str, msg: C2S, last_move: &mut Instant) {
     let (px, py) = { let p = &st.clients[&id].player; (p.x, p.y) };
+    if st.hushed(id, key, &msg) {
+        return;
+    }
     match msg {
+        C2S::Voice { data } => st.voice(id, data),
+        C2S::Listen { on } => st.clients.get_mut(&id).unwrap().listens = on,
         C2S::Move { x, y } => {
             let step = x.abs_diff(px).saturating_add(y.abs_diff(py)) == 1;
             if !step || last_move.elapsed() < Duration::from_millis(70) || !st.room(id).open(x, y) {
@@ -2036,7 +2111,11 @@ fn command(st: &mut State, id: u32, is_owner: bool, cmd: &str) {
     let verb = parts.next().unwrap_or("");
     let rest = parts.next().unwrap_or("").trim();
     let (px, py) = { let p = &st.clients[&id].player; (p.x, p.y) };
-    const OWNER_ONLY: [&str; 15] = ["drops", "homes", "keeper", "unportal", "name", "builder", "builders", "kick", "ban", "unban", "bans", "item", "door", "undoor", "rooms"];
+    const OWNER_ONLY: [&str; 11] = ["drops", "homes", "keeper", "unportal", "name", "builder", "builders", "item", "door", "undoor", "rooms"];
+    if st.order_command(id, key, verb, rest) {
+        return;
+    }
+    let staff = st.rank(key) > 0;
     if OWNER_ONLY.contains(&verb) && !is_owner {
         return st.info(id, "Only the world's owner can do that.");
     }
@@ -2046,12 +2125,15 @@ fn command(st: &mut State, id: u32, is_owner: bool, cmd: &str) {
             st.info(id, &format!("Here now: {}", names.join(", ")));
         }
         "help" => {
-            st.info(id, "Anyone: /who  /msg NAME TEXT  /mail NAME TEXT  /friend NAME  /send NAME FILE  /accept  /decline  /pickup");
+            st.info(id, "Anyone: /who  /msg NAME TEXT  /mail NAME TEXT  /friend NAME  /send NAME FILE  /accept  /decline  /pickup  /ignore NAME  /report NAME WHAT");
             st.info(id, "Builders: /note TEXT  /board NAME  /doc NAME  /share (let everyone edit the one you stand on)  /cabinet NAME  /calendar NAME");
             if is_owner {
                 st.info(id, "Owner: /keeper NAME (lets them build in the room you are in)  /homes (visitors may make their own room with /home)");
                 st.info(id, "Owner: /door ROOM  /undoor  /rooms  /portal ADDR LABEL  /unportal  /name NAME  /item KIND NAME  /drops");
-                st.info(id, "Owner: /builder NAME  /builders  /kick NAME  /ban NAME  /unban KEY  /bans");
+                st.info(id, "Owner: /builder NAME  /builders  /helper NAME (lets them keep order)  /helpers  /voices (on or off)  /backup  /backups");
+            }
+            if staff {
+                st.info(id, "Keeping order: /mute NAME MINUTES WHY  /unmute NAME  /mutes  /kick NAME WHY  /ban NAME WHY  /unban NAME  /bans  /newcomers  /log");
             }
         }
         "cabinet" | "calendar" => st.name_cabinet(id, key, rest),
@@ -2123,7 +2205,7 @@ fn command(st: &mut State, id: u32, is_owner: bool, cmd: &str) {
                 }
                 st.save();
                 if st.clients[&who].room == here {
-                    st.tell(who, &S2C::Role { can_build: st.builds_here(who) });
+                    st.tell(who, &st.role(who));
                 }
                 st.info(id, &format!("{n} {} build in this room.", if now { "can now" } else { "can no longer" }));
             }
@@ -2243,12 +2325,16 @@ fn command(st: &mut State, id: u32, is_owner: bool, cmd: &str) {
             // clear away something you put down (the owner can clear anything)
             let (room, by) = { let c = &st.clients[&id]; (c.room.clone(), c.player.key.clone()) };
             match st.room(id).items.iter().find(|i| i.x == px && i.y == py) {
-                Some(i) if (is_owner || i.by == by) && i.thing.is_some() && rest != "yes" => {
+                Some(i) if (staff || i.by == by) && i.thing.is_some() && rest != "yes" => {
                     let n = i.name.clone();
                     st.info(id, &format!("That erases {n} for everyone. Type /pickup yes to do it."));
                 }
-                Some(i) if is_owner || i.by == by => {
+                Some(i) if staff || i.by == by => {
+                    let (what, others) = (clean_text(&i.name, 40), i.by != by && !i.by.is_empty());
                     st.clear_spot(&room, px, py);
+                    if others {
+                        st.note_by(id, format!("cleared away \"{what}\" in {room}"));
+                    }
                     st.show_items(&room);
                     st.info(id, "Cleared away.");
                 }
@@ -2272,7 +2358,7 @@ fn command(st: &mut State, id: u32, is_owner: bool, cmd: &str) {
                     true
                 };
                 st.save();
-                st.tell(who, &S2C::Role { can_build: st.builds_here(who) });
+                st.tell(who, &st.role(who));
                 if let Some(t) = st.clients[&who].desk.clone() {
                     st.seats(&t);
                 }
@@ -2283,35 +2369,6 @@ fn command(st: &mut State, id: u32, is_owner: bool, cmd: &str) {
         "builders" => {
             let l: Vec<String> = st.world.builders.iter().map(|k| tag(k)).collect();
             st.info(id, &format!("Builder keys: {}", if l.is_empty() { "none".into() } else { l.join(" ") }));
-        }
-        "kick" | "ban" => match st.find(rest) {
-            Ok(who) if who == id => st.info(id, "That's you."),
-            Ok(who) => {
-                let (k, n) = { let p = &st.clients[&who].player; (p.key.clone(), p.name.clone()) };
-                if verb == "ban" && !st.world.bans.contains(&k) {
-                    st.world.bans.push(k.clone());
-                    st.world.builders.retain(|b| *b != k);
-                    st.save();
-                }
-                // a ban is on the key, so close every session that key has open
-                for c in st.clients.values().filter(|c| c.player.key == k) {
-                    let _ = c.sock.shutdown(std::net::Shutdown::Both);
-                }
-                st.info(id, &format!("{n} was {}.", if verb == "ban" { "banned" } else { "kicked" }));
-            }
-            Err(e) => st.info(id, &e),
-        },
-        "unban" => {
-            let before = st.world.bans.len();
-            if !rest.is_empty() {
-                st.world.bans.retain(|b| !b.starts_with(rest));
-            }
-            st.save();
-            st.info(id, &format!("Removed {} ban(s).", before - st.world.bans.len()));
-        }
-        "bans" => {
-            let l: Vec<String> = st.world.bans.iter().map(|k| tag(k)).collect();
-            st.info(id, &format!("Banned keys: {}", if l.is_empty() { "none".into() } else { l.join(" ") }));
         }
         _ => st.info(id, "Unknown command. Try /help"),
     }

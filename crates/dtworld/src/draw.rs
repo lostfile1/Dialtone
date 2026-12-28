@@ -501,6 +501,9 @@ impl App {
             let (dir, at) = s.motion.get(&p.id).copied().unwrap_or((0, u32::MAX));
             let walking = self.frame.wrapping_sub(at) < 2;
             self.draw_avatar(x, y, p.look, p.sprite.as_deref(), &p.key, dir, walking && self.frame.is_multiple_of(2));
+            if self.talking(p.id) {
+                self.draw_talk(x, y);
+            }
             if let Some(hd) = &p.held {
                 self.draw_icon(hd.kind, x + 21, y + 13);
                 if hd.kind == KIND_FILE {
@@ -575,15 +578,16 @@ impl App {
         } else if s.build {
             &["Click: paint", "1-8: tile", "F: furniture", "Right-click: lift", "B: stop building"]
         } else if s.can_build {
-            &["Enter: chat", "B: build", "U: furniture", "I: inventory", "Tab: wardrobe", "F: friends", "M: mail", "E: explore"]
+            &["Enter: chat", "V: talk", "B: build", "U: furniture", "I: inventory", "Tab: wardrobe", "F: friends", "M: mail", "E: explore"]
         } else {
-            &["Enter: chat", "I: inventory", "Tab: wardrobe", "F: friends", "M: mail", "E: explore"]
+            &["Enter: chat", "V: talk", "I: inventory", "Tab: wardrobe", "F: friends", "M: mail", "E: explore"]
         };
         let hint = &dtui::hints(all, per);
         match self.log.last().filter(|_| self.heard.1.elapsed() < FRESH) {
             Some((col, text)) => ui.text(b, 10, mh + 5, *col, pal::FACE, &text.chars().take(per).collect::<String>()),
             None => ui.text(b, 10, mh + 5, pal::SHADE, pal::FACE, hint),
         }
+        self.draw_mic();
         self.draw_tour();
     }
 }

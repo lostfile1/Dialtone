@@ -54,7 +54,7 @@ impl Tour {
     }
 }
 
-const MINE: [&str; 3] = ["Go in", "Who can come", "Copy its address, to send to someone"];
+const MINE: [&str; 4] = ["Go in", "Who can come", "Copy its address, to send to someone", "Backups"];
 
 impl App {
     /// Start from the beginning.
@@ -266,7 +266,8 @@ impl App {
     }
     pub fn mine_list(&self, sel: usize) -> List {
         let (made, open) = (own::exists(), own::open());
-        let right = [if own::running() { "running" } else if made { "asleep" } else { "not made yet" }, if open { "anyone with its address" } else { "only this computer" }, if open { "" } else { "let others in first" }];
+        let last = own::backups().first().map_or("none yet".to_string(), |b| format!("newest {}", dtnet::ago(b.1)));
+        let right = [if own::running() { "running" } else if made { "asleep" } else { "not made yet" }, if open { "anyone with its address" } else { "only this computer" }, if open { "" } else { "let others in first" }, &last];
         let rows = MINE.iter().zip(right).map(|(l, r)| Row { left: l.to_string(), right: r.to_string(), icon: Icon::None }).collect();
         let foot = if open { vec!["People on your network can come now. From further away, your router must pass on port 4040.", "Those you don't want: /ban NAME. Who may build: /builder NAME."] } else { vec!["It runs here while you use Dialtone, and nobody else can reach it.", "Enter: do it   Esc: close"] };
         List { title: "My world".into(), rows, sel, empty: "", foot }
@@ -290,6 +291,10 @@ impl App {
                     Err(e) => self.say(pal::HOT, format!("Could not change that: {e}.")),
                 }
             }
+            3 => {
+                self.sure = None;
+                self.overlay = Overlay::Backups(0);
+            }
             _ => match own::invite().filter(|_| own::open()) {
                 Some(a) => {
                     self.lend(&a);
@@ -298,6 +303,38 @@ impl App {
                 }
                 None => self.say(pal::HOT, "Nobody could use it yet: choose \"Who can come\" first.".into()),
             },
+        }
+    }
+
+    pub fn backup_list(&self, sel: usize) -> List {
+        let mut rows = vec![Row { left: "Make one now".into(), right: String::new(), icon: Icon::None }];
+        rows.extend(own::backups().into_iter().map(|(_, t)| Row { left: format!("As it was {}", dtnet::ago(t)), right: String::new(), icon: Icon::Folder }));
+        let foot = if self.sure == Some(sel) && sel > 0 { vec!["Enter again: put your whole world back to how it was then. Everyone in it is cut off for a moment. What there is now is set aside, not lost."] } else { vec!["One is made every day while your world runs.", "Enter: go back to that one   Esc: back"] };
+        List { title: "Backups of my world".into(), rows, sel, empty: "", foot }
+    }
+    pub fn backup_choose(&mut self, sel: usize) {
+        if sel == 0 {
+            match own::backup() {
+                Ok(()) => self.say(pal::TITLE, "Making a backup. It will be in this list in a moment.".into()),
+                Err(e) => self.say(pal::HOT, format!("Could not make one: {e}.")),
+            }
+            return;
+        }
+        if self.sure.replace(sel) != Some(sel) {
+            return;
+        }
+        self.sure = None;
+        let Some((name, _)) = own::backups().get(sel - 1).cloned() else { return };
+        let inside = self.addr == own::ADDR && matches!(self.screen, Screen::World(_));
+        self.overlay = Overlay::None;
+        match own::restore(&name) {
+            Ok(t) => {
+                if inside {
+                    self.go(own::ADDR, None);
+                }
+                self.say(pal::TITLE, t);
+            }
+            Err(e) => self.say(pal::HOT, format!("Could not go back: {e}.")),
         }
     }
 

@@ -87,6 +87,7 @@ in becomes the owner, so on a public address always pass it.
 | `--data FILE` | the world, default `world.json`; its key goes beside it as `.key`, dropped files in `.files/`, version history in `.history/`, made furniture in `.furniture/`, songs in `.music/`, cabinets and calendars in `.cabinets/` |
 | `--max N` | most players at once, default 64 (the owner always gets in) |
 | `--shared MEGABYTES` | how much its cabinets and calendars may hold, default 1024 |
+| `--backups FOLDER` | where daily backups go; `--no-backups` makes none |
 | `--tiles SHEET.png` | the world's own tiles: 128x16, eight 16x16 tiles in the order grass, water, wall, floor, path, tree, sand, flowers. `--tiles none` goes back. See `examples/night-tiles.png` |
 
 It prints an invite, `HOST:PORT/KEY`. Someone who types the whole thing is
@@ -106,7 +107,8 @@ certain to reach your world and nobody else's.
 | Tab | wardrobe, including your own 16x16 `~/Dialtone/avatar.png` |
 | B | build, if you may: click to paint, `1`-`8` pick a tile |
 | Esc, twice | back to your list of worlds |
-| F7 | your own world, and who can come |
+| F7 | your own world, who can come, and its backups |
+| V | talk out loud: tap for on and off, or hold it while you speak |
 
 On the start screen the same things are on F2-F6.
 
@@ -266,6 +268,54 @@ Each event is an ordinary iCalendar (`.ics`) file, yours in
 `~/Dialtone/Calendar` and shared ones in `~/Dialtone/Shared`. Other programs
 can read them, and `.ics` files you put there show up.
 
+### Talking out loud
+
+Tap **V** to turn your microphone on, and again to turn it off; or hold it
+down only while you speak. People in the same room hear you, louder the nearer
+they are, up to 16 tiles away. White arcs show who is talking.
+
+The microphone is off until you press V, and off again when you leave a world.
+While it is on, a red sign and the window's title say so. Use headphones, or
+others hear themselves. "Voices" in Settings turns off hearing everyone.
+Recording uses `parec`, `pw-cat` or `arecord`, whichever you have.
+
+### Keeping order
+
+Anyone can click a person and **ignore** them, in every world from then on, or
+**report** them to those who look after this one.
+
+The owner can choose helpers with `/helper NAME`. Owner and helpers get more in
+the same menu, or type:
+
+| Command | Does |
+|---------|------|
+| `/mute NAME MINUTES WHY` | no talking, writing or drawing here for a while; `/unmute`, `/mutes` |
+| `/kick NAME WHY` | out, for two minutes at least |
+| `/ban NAME WHY` | out for good, also if they have left already; `/unban`, `/bans` |
+| `/newcomers` | let in only people who have been here before, or everyone again |
+| `/log`, `/log 40`, `/log NAME` | who did what, and why |
+
+Helpers can't do these to the owner or to each other. Making a new key doesn't
+get around a ban for a week, as newcomers from the same place are kept out too.
+The owner can turn off talking out loud for the whole world with `/voices`.
+
+### Backups
+
+A world makes a whole copy of itself once a day while it runs, and keeps the
+last three, one a day for a week and one a week for four weeks. Unchanged files
+are shared between them, so they take little space. For your own world, F7 >
+Backups lists them and goes back to one.
+
+For `dialtoned`, they are in `world.backups/` beside the world. **Put them on
+another disk** with `--backups FOLDER`; on the same one they don't help when it
+breaks. The owner can type `/backup` and `/backups`. To go back:
+
+    dialtoned --data world.json --backups FOLDER --list-backups
+    dialtoned --data world.json --backups FOLDER --restore latest
+
+Every file is checked first, and what was there is set aside. A backup holds
+the world's key, so keep it private.
+
 ### Whiteboards and documents
 
 `/board NAME` or `/doc NAME` puts one where you stand; Space opens it in its
@@ -424,4 +474,8 @@ derive, and carry the sender and time inside the seal.
   only once, and those can't be changed here. There is no import from or
   link to online calendars.
 - Reminders need `dtsync` and the panel to be running.
+- Voices have about the quality of a good telephone line, take some 200
+  kilobits a second for each person talking, and up to 8 are heard in a room.
+  They are encrypted on the way, but the host could listen, as with room chat.
+- A muted person can still write privately to the owner and helpers.
 - X11 only.

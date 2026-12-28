@@ -57,6 +57,10 @@ pub fn clock(ms: u32) -> String {
 }
 
 impl Sound {
+    /// Someone nearby said something.
+    pub fn talk(&mut self, who: u32, pcm: Vec<i16>, gain: f32, pan: f32) {
+        self.engine().voice(who, pcm, gain, pan);
+    }
     pub fn new() -> Sound {
         let mut s = Sound { engine: None, fx: true, vol: 6, now: None, queue: vec![], tracks: vec![], on: None, part: None, asked: HashSet::new(), bad: HashSet::new(), gain: -1.0 };
         s.settings();

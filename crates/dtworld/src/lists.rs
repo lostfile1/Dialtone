@@ -18,6 +18,7 @@ pub enum Overlay {
     Welcome,
     /// our own world, and who can come
     Mine(usize),
+    Backups(usize),
     /// a filing cabinet; the earlier versions of a file in it; who shares
     /// it; and choosing whom to add
     Cabinet(usize),
@@ -185,7 +186,7 @@ impl App {
                 };
                 List {
                     title: name.unwrap_or_else(|| "They have left".into()),
-                    rows: PERSON.iter().map(|p| row(p.to_string(), String::new(), Icon::None)).collect(),
+                    rows: self.person_rows(*id).into_iter().map(|p| row(p.into(), String::new(), Icon::None)).collect(),
                     sel: *sel,
                     empty: "",
                     foot: vec!["Enter or click: do it   Esc: close"],
@@ -207,6 +208,7 @@ impl App {
             },
             Overlay::Jukebox(sel) => self.jukebox_list(*sel),
             Overlay::Mine(sel) => self.mine_list(*sel),
+            Overlay::Backups(sel) => self.backup_list(*sel),
             Overlay::Cabinet(sel) => self.cabinet_list(*sel),
             Overlay::CabOld(path, sel) => self.cab_old_list(path, *sel),
             Overlay::CabPeople(sel) => self.cab_people_list(*sel),
@@ -259,6 +261,19 @@ impl App {
         out
     }
 
+    /// What can be done about a person; more for those who keep order.
+    fn person_rows(&self, id: u32) -> Vec<&'static str> {
+        let mut v = PERSON.to_vec();
+        if let Screen::World(s) = &self.screen {
+            v.push(if s.players.get(&id).is_some_and(|p| self.voice.ignores(&p.key)) { "Stop ignoring them" } else { "Ignore them" });
+            v.push("Report them...");
+            if s.staff {
+                v.extend(["Mute them for an hour", "Put them out", "Ban them..."]);
+            }
+        }
+        v
+    }
+
     pub fn others(&self) -> Vec<(u32, String)> {
         let Screen::World(s) = &self.screen else { return vec![] };
         let mut v: Vec<(u32, String)> = s.players.values().filter(|p| p.id != s.you).map(|p| (p.id, p.name.clone())).collect();
@@ -278,7 +293,7 @@ impl App {
     fn set_sel(&mut self, i: usize) {
         match &mut self.overlay {
             Overlay::Bag => self.bag.sel = i,
-            Overlay::GiveTo(s) | Overlay::Person(_, s) | Overlay::Friends(s) | Overlay::Explore(s) | Overlay::Jukebox(s) | Overlay::Mine(s) | Overlay::Cabinet(s) | Overlay::CabOld(_, s) | Overlay::CabPeople(s) | Overlay::CabAdd(s) => *s = i,
+            Overlay::GiveTo(s) | Overlay::Person(_, s) | Overlay::Friends(s) | Overlay::Explore(s) | Overlay::Jukebox(s) | Overlay::Mine(s) | Overlay::Backups(s) | Overlay::Cabinet(s) | Overlay::CabOld(_, s) | Overlay::CabPeople(s) | Overlay::CabAdd(s) => *s = i,
             Overlay::None | Overlay::Wardrobe(_) | Overlay::Furnish | Overlay::Welcome => {}
         }
     }
@@ -316,6 +331,7 @@ impl App {
                     Overlay::GiveTo(_) => Overlay::Bag,
                     Overlay::CabOld(..) | Overlay::CabPeople(_) => Overlay::Cabinet(0),
                     Overlay::CabAdd(_) => Overlay::CabPeople(0),
+                    Overlay::Backups(_) => Overlay::Mine(3),
                     _ => Overlay::None,
                 }
             }
@@ -421,6 +437,14 @@ impl App {
                 let Screen::World(s) = &self.screen else { return };
                 let Some((key, name)) = s.players.get(&id).map(|p| (p.key.clone(), p.name.clone())) else { return };
                 match sel {
+                    5 => self.ignore(&key, &name),
+                    // these want a reason, and a moment's thought
+                    6 | 9 => {
+                        self.chat.input = format!("/{} {name} ", if sel == 6 { "report" } else { "ban" });
+                        self.open_chat(true);
+                    }
+                    7 => self.send(C2S::Chat { text: format!("/mute {name} 60") }),
+                    8 => self.send(C2S::Chat { text: format!("/kick {name}") }),
                     0 | 1 => {
                         self.chat.input = format!("/{} {name} ", if sel == 0 { "msg" } else { "mail" });
                         self.open_chat(true);
@@ -443,6 +467,7 @@ impl App {
             }
             Overlay::Jukebox(sel) => self.jukebox_choose(sel),
             Overlay::Mine(sel) => self.mine_choose(sel),
+            Overlay::Backups(sel) => self.backup_choose(sel),
             Overlay::Cabinet(_) | Overlay::CabOld(..) | Overlay::CabPeople(_) | Overlay::CabAdd(_) => self.cabinet_choose(),
             Overlay::Explore(sel) => {
                 if let Some(f) = self.found.get(sel).cloned() {

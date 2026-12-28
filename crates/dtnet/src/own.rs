@@ -44,12 +44,10 @@ pub fn start() -> Result<(), String> {
     let d = dir();
     std::fs::create_dir_all(&d).map_err(|e| format!("can't make a folder for it: {e}"))?;
     let me = identity().map_err(|e| e.to_string())?.public_hex();
-    let beside = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("dialtoned"))).filter(|p| p.exists());
-    let program = beside.unwrap_or_else(|| "dialtoned".into());
     let listen = format!("{}:{DEFAULT_PORT}", if open() { "0.0.0.0" } else { "127.0.0.1" });
     // the shell notes the number of the process it then becomes
     let mut c = Command::new("sh");
-    c.current_dir(&d).arg("-c").arg("(echo \"$(exec sh -c 'echo $PPID')\" >pid; exec \"$@\" >log 2>&1) &").arg("sh").arg(program).args(["--listen", &listen, "--data", "world.json", "--owner", &me]);
+    c.current_dir(&d).arg("-c").arg("(echo \"$(exec sh -c 'echo $PPID')\" >pid; exec \"$@\" >log 2>&1) &").arg("sh").arg(program()).args(["--listen", &listen, "--data", "world.json", "--owner", &me]);
     if !exists() {
         c.arg("--name").arg(format!("{}'s place", nick()));
     }
@@ -95,4 +93,41 @@ pub fn invite() -> Option<String> {
     // the address this computer goes out by; nothing is sent to find it
     let ip = std::net::UdpSocket::bind("0.0.0.0:0").and_then(|s| s.connect("192.0.2.1:9").and_then(|_| s.local_addr())).map(|a| a.ip().to_string()).unwrap_or_else(|_| "YOUR-ADDRESS".into());
     Some(format!("{ip}:{DEFAULT_PORT}/{key}"))
+}
+
+fn program() -> PathBuf {
+    std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("dialtoned"))).filter(|p| p.exists()).unwrap_or_else(|| "dialtoned".into())
+}
+
+/// Its backups, newest first: what each is called, and when it was made.
+pub fn backups() -> Vec<(String, u64)> {
+    let mut v: Vec<(String, u64)> = std::fs::read_dir(dir().join("world.backups")).into_iter().flatten().flatten().filter_map(|e| {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let m: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(e.path().join("manifest.json")).ok()?).ok()?;
+        (!name.ends_with(".partial")).then_some((name, m["made"].as_u64()?))
+    }).collect();
+    v.sort_by(|a, b| (b.1, &b.0).cmp(&(a.1, &a.0)));
+    v
+}
+
+/// Ask for a backup now. It is made in the background.
+pub fn backup() -> Result<(), String> {
+    start()?;
+    let pid = running_pid().ok_or("it isn't running")?;
+    Command::new("kill").args(["-USR1", &pid]).status().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Go back to one. What there is now is set aside, not lost; the text says
+/// where.
+pub fn restore(name: &str) -> Result<String, String> {
+    let was = running();
+    stop();
+    let o = Command::new(program()).current_dir(dir()).args(["--data", "world.json", "--restore", name]).output().map_err(|e| e.to_string());
+    if was {
+        start()?;
+    }
+    let o = o?;
+    let text = |b: &[u8]| clean_text(String::from_utf8_lossy(b).trim(), 300);
+    if o.status.success() { Ok(text(&o.stdout)) } else { Err(text(&o.stderr).trim_start_matches("dialtoned: ").into()) }
 }

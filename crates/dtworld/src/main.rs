@@ -15,6 +15,7 @@ mod games;
 mod lists;
 mod music;
 mod tour;
+mod voice;
 
 use dtnet::{Friend, Me};
 use dtui::{pal, Key, Res, Ui};
@@ -60,6 +61,8 @@ struct Session {
     rx: Receiver<Option<S2C>>,
     you: u32,
     can_build: bool,
+    /// may we keep order here?
+    staff: bool,
     items: Vec<WorldItem>,
     /// per player: which way they face (0 down, 1 left, 2 right, 3 up) and
     /// the animation frame they last stepped on
@@ -106,6 +109,11 @@ enum News {
 }
 
 struct App {
+    voice: voice::Voice,
+    /// the backup that Enter was pressed on once
+    sure: Option<usize>,
+    /// the last thing a world told us before hanging up
+    bye: Option<(String, Instant)>,
     /// when Esc was pressed with nothing left to close
     leaving: Option<Instant>,
     tour: tour::Tour,
@@ -203,7 +211,7 @@ fn connect(addr: &str, expect: Option<&str>, ident: &Identity, me: &Me) -> Resul
     });
     let name = clean_text(&name, 40);
     let s = Session {
-        link: Outbox { out: stream, sealer }, rx, you, can_build, items, motion: HashMap::new(), name, world_key, room, doors, tile_hash: tileset, w, h, tiles,
+        link: Outbox { out: stream, sealer }, rx, you, can_build, staff: false, items, motion: HashMap::new(), name, world_key, room, doors, tile_hash: tileset, w, h, tiles,
         players: people(players), portals, furniture, blocked: Default::default(), build: false, brush: T_WALL, path: VecDeque::new(), last_step: Instant::now(),
     };
     Ok((s, owner))
@@ -322,7 +330,7 @@ fn main() -> Res<()> {
     let furnish = furnish::Furnish::new(&ui, win)?;
     let (news_tx, news_rx) = channel();
     let mut app = App {
-        leaving: None, tour: tour::Tour::default(), cab: cabinet::Cab::default(), addr: String::new(),
+        voice: voice::Voice::new(&keys), sure: None, bye: None, leaving: None, tour: tour::Tour::default(), cab: cabinet::Cab::default(), addr: String::new(),
         games: games::Games::new(&ui, &keys)?, sound: music::Sound::new(), a_reload: ui.atom("_DT_RELOAD"), chat, desk, furnish, log: vec![], alerts: vec![], heard: (0, Instant::now()), pos: (44, 58),
         ui, win, buf, w, h, ident, me, nick: dtnet::nick(), screen: Screen::Menu, bookmarks: dtnet::bookmarks(), friends: dtnet::friends(), whereabouts: vec![],
         share: dtui::setting("share").as_deref() == Some("on"), sel: 0, input: String::new(), msg: String::new(), frame: 0, look: Look::default(), sprite: None,
@@ -376,6 +384,7 @@ fn main() -> Res<()> {
                 Event::PropertyNotify(e) if e.atom == app.a_reload => {
                     app.ui.theme = dtui::Theme::load();
                     app.sound.settings();
+                    app.voice_settings();
                     if dtui::setting("tour").as_deref() == Some("again") {
                         app.welcome();
                     }
@@ -434,6 +443,7 @@ fn main() -> Res<()> {
         app.raise_alerts();
         app.mind_volume();
         app.mind_tour();
+        dirty |= app.pump_voice();
         app.pump_desk();
         dirty |= app.pump_cabinet();
         app.pump_game();
@@ -516,6 +526,7 @@ impl App {
                 self.close_desk();
                 self.close_game();
                 self.drop_transfers();
+                self.voice_moved_on();
                 self.cab.moved_on();
                 self.addr = addr.to_string();
                 dtnet::shared::found_at(&s.world_key, addr);
@@ -530,6 +541,7 @@ impl App {
                 }
                 self.screen = Screen::World(Box::new(s));
                 self.dress_world();
+                self.voice_arrived();
                 self.furniture_moved_on();
                 let h = self.holding.clone();
                 self.hold(h);
@@ -555,6 +567,7 @@ impl App {
     }
 
     fn leave(&mut self, why: &str) {
+        self.voice_moved_on();
         self.leaving = None;
         self.close_game();
         self.close_desk();
@@ -747,7 +760,8 @@ impl App {
             changed = true;
             match m {
                 None => {
-                    self.leave("The connection to that world was lost.");
+                    let why = self.bye.take().filter(|b| b.1.elapsed() < Duration::from_secs(5)).map(|b| b.0);
+                    self.leave(&why.unwrap_or_else(|| "The connection to that world was lost.".into()));
                     break;
                 }
                 Some(m) => {
@@ -811,6 +825,7 @@ impl App {
                     self.cab.moved_on();
                 }
             }
+            S2C::Chat { from, .. } if s.players.values().any(|p| p.name == from && self.voice.ignores(&p.key)) => {}
             S2C::Chat { from, text } => {
                 // someone else saying our name
                 let mine = s.players.get(&s.you).is_some_and(|p| p.name == from);
@@ -829,7 +844,10 @@ impl App {
             S2C::Items { items } => s.items = items,
             S2C::Doors { doors } => s.doors = doors,
             S2C::Info { text } => self.log.push((pal::TITLE, clean_text(&text, 400))),
-            S2C::Error { text } => self.log.push((pal::HOT, clean_text(&text, 400))),
+            S2C::Error { text } => {
+                self.bye = Some((clean_text(&text, 300), Instant::now()));
+                self.log.push((pal::HOT, clean_text(&text, 400)))
+            }
             S2C::Look { id, look, sprite } => {
                 if let Some(p) = s.players.get_mut(&id) {
                     p.look = look;
@@ -841,11 +859,17 @@ impl App {
                     p.held = held;
                 }
             }
-            S2C::Role { can_build } => {
+            S2C::Voice { id, data } => self.voice_msg(id, &data),
+            S2C::Role { can_build, staff } => {
+                s.staff = staff;
+                if s.can_build == can_build {
+                    return None;
+                }
                 s.can_build = can_build;
                 s.build &= can_build;
                 self.log.push((pal::TITLE, if can_build { "You can build here now: press B.".into() } else { "You can no longer build here.".into() }));
             }
+            S2C::Whisper { from_key, .. } if self.voice.ignores(&from_key) => {}
             S2C::Whisper { from_key, from_name, data } => {
                 let name = dtnet::true_name(&from_name, &from_key);
                 match pm_open(&self.ident, &from_key, &data) {
@@ -966,6 +990,7 @@ impl App {
             },
             "/msg" | "/mail" => fail(self, format!("Usage: {verb} NAME TEXT")),
             "/r" => fail(self, "Usage: /r TEXT - answers the last private message.".into()),
+            "/ignore" => self.ignore_command(&a),
             "/friend" => match self.person(&a) {
                 Ok((k, n)) => self.befriend(k, n),
                 Err(e) => fail(self, e),
@@ -1131,6 +1156,7 @@ impl App {
                         'r' if self.furnish.carry.is_some() => self.flip_carry(),
                         'f' if s.build => self.open_furnish(),
                         'u' => self.open_furnish(),
+                        'v' => self.voice_key(),
                         'j' => self.open_jukebox(),
                         'f' => self.function(3),
                         'm' => self.function(4),

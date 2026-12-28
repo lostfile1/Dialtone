@@ -182,6 +182,9 @@ impl App {
                     }
                     return;
                 }
+                if self.voice.ignores(&from_key) {
+                    return self.refuse(xfer);
+                }
                 self.alerts.push((format!("File from {from_name}"), format!("{} ({}). Accept or decline in chat.", clean_text(&name, 60), human(size)), self.talk_window()));
                 self.say(pal::HOT, format!("{from_name} wants to give you \"{}\" ({}). Type /accept or /decline.", clean_text(&name, 60), human(size)));
                 self.incoming.push(Incoming { xfer, from_key, from_name, name, size, their_eph: eph, sink: None });

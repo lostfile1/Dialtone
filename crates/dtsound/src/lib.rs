@@ -4,10 +4,12 @@
 //! The player program runs only while something is sounding.
 
 mod fx;
+mod mic;
 mod song;
 mod tunes;
 
 pub use fx::Fx;
+pub use mic::Mic;
 pub use song::probe;
 
 use std::collections::HashMap;
@@ -33,6 +35,58 @@ enum Cmd {
     Play(Music, Instant),
     Stop,
     Gain(f32),
+    /// a piece of someone's voice, at 16000 Hz
+    Voice(u32, Vec<i16>, f32, f32),
+}
+
+/// Someone talking. What comes over the network comes unevenly, so a
+/// little is kept in hand.
+struct Talker {
+    who: u32,
+    pcm: std::collections::VecDeque<f32>,
+    /// how far between the first two samples we are
+    between: f32,
+    going: bool,
+    l: f32,
+    r: f32,
+}
+
+/// begin when this much is in hand, and never fall further behind than this
+const IN_HAND: usize = 1600;
+const BEHIND: usize = 8000;
+
+impl Talker {
+    fn mix(&mut self, out: &mut [f32]) {
+        if !self.going {
+            if self.pcm.len() < IN_HAND {
+                return;
+            }
+            self.going = true;
+        }
+        if self.pcm.len() > BEHIND {
+            self.pcm.drain(..self.pcm.len() - IN_HAND);
+        }
+        let step = 16_000.0 / RATE as f32;
+        for o in out.chunks_mut(2) {
+            let (Some(a), Some(b)) = (self.pcm.front(), self.pcm.get(1)) else {
+                // it ran dry: they paused, or the network did
+                self.going = false;
+                return;
+            };
+            let v = a + (b - a) * self.between;
+            o[0] += v * self.l;
+            o[1] += v * self.r;
+            self.between += step;
+            while self.between >= 1.0 {
+                self.between -= 1.0;
+                self.pcm.pop_front();
+            }
+        }
+    }
+    /// The last words are said even if there are too few to begin with.
+    fn done(&self, since: Duration) -> bool {
+        self.pcm.len() < 2 || (!self.going && since > Duration::from_millis(400))
+    }
 }
 
 /// A piece of music being played.
@@ -82,6 +136,10 @@ impl Engine {
     /// Play a piece that began at `since`, joining it where it is by now.
     pub fn play(&self, m: Music, since: Instant) {
         let _ = self.tx.send(Cmd::Play(m, since));
+    }
+    /// Something someone said, to be heard as soon as it can be.
+    pub fn voice(&self, who: u32, pcm: Vec<i16>, gain: f32, pan: f32) {
+        let _ = self.tx.send(Cmd::Voice(who, pcm, gain, pan));
     }
     pub fn stop(&self) {
         let _ = self.tx.send(Cmd::Stop);
@@ -144,6 +202,7 @@ fn mix(rx: Receiver<Cmd>) {
     let mut sounds: HashMap<Fx, Arc<Vec<f32>>> = HashMap::new();
     let mut voices: Vec<(Arc<Vec<f32>>, usize, f32, f32)> = vec![];
     let mut music: Option<Box<dyn Source>> = None;
+    let mut talkers: Vec<(Talker, Instant)> = vec![];
     // songs are got ready on the side, so the sound never stumbles
     let (ready_tx, ready_rx) = channel::<Ready>();
     let mut asked = 0u64;
@@ -156,7 +215,7 @@ fn mix(rx: Receiver<Cmd>) {
     let mut due = Instant::now();
     let mut quiet_since = Instant::now();
     loop {
-        let idle = voices.is_empty() && music.is_none() && !pending;
+        let idle = voices.is_empty() && talkers.is_empty() && music.is_none() && !pending;
         let first = if idle && player.is_none() {
             match rx.recv() {
                 Ok(c) => Some(c),
@@ -209,9 +268,19 @@ fn mix(rx: Receiver<Cmd>) {
                     pending = false;
                 }
                 Cmd::Gain(g) => want = g.clamp(0.0, 1.0),
+                Cmd::Voice(who, pcm, g, pan) => {
+                    let i = talkers.iter().position(|t| t.0.who == who).unwrap_or_else(|| {
+                        talkers.push((Talker { who, pcm: Default::default(), between: 0.0, going: false, l: 0.0, r: 0.0 }, Instant::now()));
+                        talkers.len() - 1
+                    });
+                    let (t, at) = &mut talkers[i];
+                    *at = Instant::now();
+                    (t.l, t.r) = (g * (1.0 - pan).min(1.0), g * (1.0 + pan).min(1.0));
+                    t.pcm.extend(pcm.iter().map(|s| *s as f32 / 32768.0));
+                }
             }
         }
-        if voices.is_empty() && music.is_none() && !pending {
+        if voices.is_empty() && talkers.is_empty() && music.is_none() && !pending {
             if player.is_some() && quiet_since.elapsed() > Duration::from_secs(5) {
                 if let Some(mut p) = player.take() {
                     drop(p.stdin.take());
@@ -258,6 +327,8 @@ fn mix(rx: Receiver<Cmd>) {
             }
             for s in out.chunks_mut(2) {
                 // slide to a new loudness rather than jump
+                // and give way to people talking
+                let want = if talkers.is_empty() { want } else { want * 0.35 };
                 gain += (want - gain) * 0.0004;
                 s[0] *= gain;
                 s[1] *= gain;
@@ -271,6 +342,14 @@ fn mix(rx: Receiver<Cmd>) {
             *at += BLOCK;
         }
         voices.retain(|v| v.1 < v.0.len());
+        for (t, at) in &mut talkers {
+            // a short word may be all there is
+            if !t.going && at.elapsed() > Duration::from_millis(150) && t.pcm.len() >= 2 {
+                t.going = true;
+            }
+            t.mix(&mut out);
+        }
+        talkers.retain(|(t, at)| !t.done(at.elapsed()));
         let bytes: Vec<u8> = out.iter().flat_map(|v| {
             // bend loud peaks over instead of cutting them off flat
             let v = if v.abs() > 0.8 { v.signum() * (0.8 + 0.2 * ((v.abs() - 0.8) / 0.2).tanh()) } else { *v };
