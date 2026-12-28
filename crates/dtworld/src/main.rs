@@ -11,6 +11,7 @@ mod draw;
 mod files;
 mod furnish;
 mod lists;
+mod music;
 
 use dtnet::{Friend, Me};
 use dtui::{pal, Key, Res, Ui};
@@ -102,6 +103,9 @@ enum News {
 }
 
 struct App {
+    sound: music::Sound,
+    /// for noticing that Settings has changed something
+    a_reload: Atom,
     furnish: furnish::Furnish,
     chat: chat::Chat,
     desk: desk::Desk,
@@ -270,13 +274,14 @@ fn main() -> Res<()> {
     let buf = ui.conn.generate_id()?;
     ui.conn.create_pixmap(ui.depth, buf, win, w as u16, h as u16)?;
     ui.conn.map_window(win)?;
+    ui.conn.change_window_attributes(ui.root, &ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE))?;
     let keys = ui.keymap()?;
     let chat = chat::Chat::new(&ui, h)?;
     let desk = desk::Desk::new(&ui)?;
     let furnish = furnish::Furnish::new(&ui, win)?;
     let (news_tx, news_rx) = channel();
     let mut app = App {
-        chat, desk, furnish, log: vec![], alerts: vec![], heard: (0, Instant::now()), pos: (44, 58),
+        sound: music::Sound::new(), a_reload: ui.atom("_DT_RELOAD"), chat, desk, furnish, log: vec![], alerts: vec![], heard: (0, Instant::now()), pos: (44, 58),
         ui, win, buf, w, h, ident, me, nick: dtnet::nick(), screen: Screen::Menu, bookmarks: dtnet::bookmarks(), friends: dtnet::friends(), whereabouts: vec![],
         share: dtui::setting("share").as_deref() == Some("on"), sel: 0, input: String::new(), msg: String::new(), frame: 0, look: Look::default(), sprite: None,
         picture_error: String::new(), tileset: None, holding: Holding::Nothing, overlay: Overlay::None, bag: Bag::default(), found: vec![], exploring: false, peeking: false,
@@ -311,6 +316,12 @@ fn main() -> Res<()> {
                 Event::MotionNotify(e) if e.event == app.desk.win => app.desk_drag(e.event_x as i32, e.event_y as i32),
                 Event::ButtonRelease(e) if e.event == app.desk.win => app.lift_pen(),
                 Event::Expose(e) if e.window == app.desk.win => app.desk.dirty = true,
+                Event::PropertyNotify(e) if e.atom == app.a_reload => {
+                    app.ui.theme = dtui::Theme::load();
+                    app.sound.settings();
+                    app.tune_in();
+                    app.mind_volume();
+                }
                 Event::SelectionNotify(e) => app.pasted(e.property),
                 Event::SelectionRequest(e) => app.lend_clipboard(e),
                 Event::ButtonPress(e) if e.event == app.chat.win => match e.detail {
@@ -355,6 +366,7 @@ fn main() -> Res<()> {
         dirty |= app.hear();
         app.walk();
         app.raise_alerts();
+        app.mind_volume();
         app.pump_desk();
         app.draw_desk();
         if app.log.len() != app.heard.0 {
@@ -421,6 +433,10 @@ impl App {
                 self.overlay = Overlay::None;
                 self.close_desk();
                 self.drop_transfers();
+                self.sound.moved_on();
+                if matches!(self.screen, Screen::World(_)) {
+                    self.sound_here(dtsound::Fx::Portal, 0.5);
+                }
                 // coming from the start screen, bring chat up beside the
                 // world; if you closed it while travelling, leave it closed
                 if matches!(self.screen, Screen::Menu) {
@@ -457,6 +473,7 @@ impl App {
         self.drop_transfers();
         self.screen = Screen::Menu;
         self.overlay = Overlay::None;
+        self.sound.moved_on();
         self.msg = why.into();
         self.set_tiles(None);
         self.close_chat();
@@ -681,9 +698,10 @@ impl App {
                     p.x = x;
                     p.y = y;
                 }
-                if id == s.you {
-                    return s.portals.iter().find(|p| p.x == x && p.y == y).cloned();
-                }
+                let mine = id == s.you;
+                let portal = if mine { s.portals.iter().find(|p| p.x == x && p.y == y).cloned() } else { None };
+                self.footstep(x, y, mine);
+                return portal;
             }
             S2C::Room { room, w, h, tiles, players, portals, items, doors, furniture, can_build } => {
                 if let Some(t) = read_map(w, h, &tiles) {
@@ -696,6 +714,7 @@ impl App {
                     s.motion.clear();
                     self.furnish.carry = None;
                     self.furniture_changed();
+                    self.sound_here(dtsound::Fx::Door, 0.55);
                 }
             }
             S2C::Chat { from, text } => {
@@ -771,6 +790,7 @@ impl App {
                         Err(e) => (pal::HOT, format!("Could not save {}: {e}", item.name)),
                     };
                     self.log.push(note);
+                    self.sound_here(dtsound::Fx::Take, 0.6);
                 }
             }
             S2C::Gave { id } => {
@@ -783,6 +803,7 @@ impl App {
             }
             m @ (S2C::Board { .. } | S2C::Drawn { .. } | S2C::Erased { .. } | S2C::Wiped { .. } | S2C::Doc { .. } | S2C::Edited { .. } | S2C::Cursor { .. } | S2C::Seats { .. } | S2C::ThingGone { .. } | S2C::History { .. } | S2C::Version { .. }) => self.desk_msg(m),
             m @ (S2C::Placed { .. } | S2C::Unplaced { .. } | S2C::Catalogue { .. } | S2C::Uploaded { .. } | S2C::Discarded { .. } | S2C::Made { .. }) => self.furn_msg(m),
+            m @ (S2C::Tracks { .. } | S2C::Music { .. } | S2C::TrackChunk { .. }) => self.music_msg(m),
             m => self.file_msg(m),
         }
         None
@@ -996,6 +1017,7 @@ impl App {
                         'r' if self.furnish.carry.is_some() => self.flip_carry(),
                         'f' if s.build => self.open_furnish(),
                         'u' => self.open_furnish(),
+                        'j' => self.open_jukebox(),
                         'f' => self.function(3),
                         'm' => self.function(4),
                         'e' => self.function(2),
@@ -1136,6 +1158,10 @@ impl App {
         if let Some(p) = person {
             self.overlay = Overlay::Person(p.id, 0);
             return;
+        }
+        // the jukebox stands a tile taller than its floor
+        if self.jukebox().is_some_and(|(jx, jy)| tx == jx && (ty == jy || ty == jy - 1)) {
+            return self.open_jukebox();
         }
         let path = route(s, tx, ty);
         if let Screen::World(s) = &mut self.screen {

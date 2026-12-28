@@ -33,7 +33,7 @@ to live in it from.
 | `dtfurn`     | Furniture Maker, a small pixel editor |
 | `dtfiles`    | File manager |
 | `dtsettings` | Colours, clock, nickname, key backup |
-| `proto`, `dtnet`, `dtui`, `dtlaunch` | Libraries: protocol and crypto, client networking and records, drawing, shortcuts |
+| `proto`, `dtnet`, `dtui`, `dtlaunch`, `dtsound` | Libraries: protocol and crypto, client networking and records, drawing, shortcuts |
 
 Everything is Rust. The desktop draws with plain X11 requests (`x11rb`), so
 there is no toolkit to install.
@@ -69,7 +69,7 @@ in becomes the owner, so on a public address always pass it.
 | Option | Does |
 |--------|------|
 | `--listen ADDR:PORT` | default `0.0.0.0:4040` |
-| `--data FILE` | the world, default `world.json`; its key goes beside it as `.key`, dropped files in `.files/`, version history in `.history/`, made furniture in `.furniture/` |
+| `--data FILE` | the world, default `world.json`; its key goes beside it as `.key`, dropped files in `.files/`, version history in `.history/`, made furniture in `.furniture/`, songs in `.music/` |
 | `--max N` | most players at once, default 64 (the owner always gets in) |
 | `--tiles SHEET.png` | the world's own tiles: 128x16, eight 16x16 tiles in the order grass, water, wall, floor, path, tree, sand, flowers. `--tiles none` goes back. See `examples/night-tiles.png` |
 
@@ -86,6 +86,7 @@ certain to reach your world and nobody else's.
 | I | inventory |
 | Space | take what you are standing on |
 | F, M, E | friends, mail, explore |
+| J | the jukebox, if there is one |
 | Tab | wardrobe, including your own 16x16 `~/Dialtone/avatar.png` |
 | B | build, if you may: click to paint, `1`-`8` pick a tile |
 | Esc | back to your list of worlds |
@@ -141,6 +142,26 @@ to 3 tiles each way, plus one more in height for tall things. You can use any
 paint program instead. A world keeps up to 400 made pieces, 60 from each
 person. Whoever made one can remove it when no room uses it; the owner can
 remove it at any time, from every room.
+
+### Sound and the jukebox
+
+You hear footsteps (different on grass, floor and sand), doors, portals and
+furniture being moved, quieter and to one side when they are further off.
+
+Put a **jukebox** in a room from the furniture list, then click it or press J.
+Everyone in the room hears the same song at the same moment, and someone who
+walks in joins it where it is. It has five tunes of its own, written for
+Dialtone.
+
+- **Enter** plays a song, or puts it in the queue if one is on.
+- **A** goes to your files; J there brings an MP3, Ogg, FLAC or WAV into this
+  world's jukeboxes (up to 16 MB and 20 minutes, where you may build). Bring
+  only music you may share: visitors' computers get a copy to play.
+- **S** skips: whoever chose the song can, and anyone who builds there.
+- **+** and **-** set your own volume, which is also louder nearer the box.
+
+Effects and music can be turned off in Settings. Sound goes through whichever
+of `pacat`, `pw-cat` or `aplay` is installed; without one, all is silent.
 
 ### Whiteboards and documents
 
@@ -270,7 +291,7 @@ derive, and carry the sender and time inside the seal.
 - Private messages use long-term keys: someone who steals your key and has
   recorded the traffic could read old ones.
 - Files are up to 16 MB; four on their way out at once. A world keeps up to
-  512 MB of dropped files.
+  512 MB of dropped files and songs together, and 100 songs.
 - Both people must be in the same room to hand things over.
 - Boards hold 4,000 marks and documents 100,000 characters; a world holds
   100 of them. Drawing and typing are saved every 3 seconds, so a crash can

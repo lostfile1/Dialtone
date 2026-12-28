@@ -8,7 +8,7 @@ use x11rb::protocol::xproto::*;
 use x11rb::protocol::Event;
 
 const W: i32 = 420;
-const H: i32 = 556;
+const H: i32 = 588;
 const ROW: i32 = 30;
 const THEME_Y: i32 = 40;
 
@@ -34,7 +34,9 @@ fn main() -> Res<()> {
     let mut current = dtui::setting("theme").unwrap_or_else(|| "teal".into());
     let clock_y = THEME_Y + THEMES.len() as i32 * ROW + 40;
     let note_y = clock_y + 66;
-    let nick_y = note_y + 70;
+    let world_y = note_y + 32;
+    let nick_y = world_y + 70;
+    let music = || dtui::setting("music").as_deref() != Some("0");
     let on = |k: &str| dtui::setting(k).as_deref() != Some("off");
     let key_y = nick_y + 82;
     let mut ask = Ask::Nothing;
@@ -57,9 +59,11 @@ fn main() -> Res<()> {
         ui.text(win, 14, clock_y - 22, pal::BLACK, pal::FACE, "Clock");
         ui.button(win, 14, clock_y, 120, 26, "24 hour", ui.theme.clock24);
         ui.button(win, 142, clock_y, 120, 26, "12 hour", !ui.theme.clock24);
-        ui.text(win, 14, note_y - 22, pal::BLACK, pal::FACE, "Notices");
+        ui.text(win, 14, note_y - 22, pal::BLACK, pal::FACE, "Notices and world sounds");
         ui.button(win, 14, note_y, 150, 26, if on("popups") { "Pop-ups: on" } else { "Pop-ups: off" }, on("popups"));
         ui.button(win, 172, note_y, 150, 26, if on("sounds") { "Sounds: on" } else { "Sounds: off" }, on("sounds"));
+        ui.button(win, 14, world_y, 150, 26, if on("fx") { "Effects: on" } else { "Effects: off" }, on("fx"));
+        ui.button(win, 172, world_y, 150, 26, if music() { "Music: on" } else { "Music: off" }, music());
         ui.text(win, 14, nick_y - 22, pal::BLACK, pal::FACE, "Nickname in worlds (type to change)");
         ui.bevel(win, 14, nick_y, W - 28, 26, false, pal::WHITE);
         ui.text(win, 22, nick_y + (26 - ui.ch as i32) / 2, pal::BLACK, pal::WHITE, &format!("{nick}_"));
@@ -98,6 +102,13 @@ fn main() -> Res<()> {
                 } else if y >= note_y && y < note_y + 26 && x >= 14 && x < 322 {
                     let k = if x < 168 { "popups" } else { "sounds" };
                     dtui::set_setting(k, if on(k) { "off" } else { "on" });
+                    changed = true;
+                } else if y >= world_y && y < world_y + 26 && x >= 14 && x < 322 {
+                    if x < 168 {
+                        dtui::set_setting("fx", if on("fx") { "off" } else { "on" });
+                    } else {
+                        dtui::set_setting("music", if music() { "0" } else { "6" });
+                    }
                     changed = true;
                 } else if ask == Ask::Nothing && y >= key_y && y < key_y + 26 && x >= 14 && x < 322 {
                     let file = dtnet::backup_path().display().to_string();

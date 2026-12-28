@@ -38,6 +38,12 @@ pub struct Dropping {
     ready: bool,
 }
 
+impl Dropping {
+    pub fn new(name: String, data: Vec<u8>) -> Dropping {
+        Dropping { name, data, pos: 0, ready: false }
+    }
+}
+
 /// A file being picked up off the ground.
 pub struct Ground(Partial);
 
@@ -76,7 +82,7 @@ impl Drop for Partial {
     }
 }
 
-fn load(path: &Path) -> Result<(String, Vec<u8>), String> {
+pub fn load(path: &Path) -> Result<(String, Vec<u8>), String> {
     let m = std::fs::metadata(path).map_err(|e| format!("Can't read {}: {e}", path.display()))?;
     if !m.is_file() || m.len() == 0 || m.len() > FILE_MAX {
         return Err(format!("It must be a file of 1 byte to {}.", human(FILE_MAX)));
@@ -155,7 +161,7 @@ impl App {
         match load(path) {
             Ok((name, data)) => {
                 self.send(C2S::DropFile { name: name.clone(), size: data.len() as u64 });
-                self.dropping = Some(Dropping { name, data, pos: 0, ready: false });
+                self.dropping = Some(Dropping::new(name, data));
             }
             Err(e) => self.say(pal::HOT, e),
         }
@@ -236,7 +242,7 @@ impl App {
             }
             S2C::DropEnd { why } => {
                 if let Some(d) = self.dropping.take() {
-                    self.say(pal::HOT, format!("Can't drop {} here: {}.", d.name, clean_text(&why, 100)));
+                    self.say(pal::HOT, format!("{} was not taken here: {}.", d.name, clean_text(&why, 100)));
                 } else {
                     self.say(pal::HOT, format!("The dropped file was lost: {}.", clean_text(&why, 100)));
                 }

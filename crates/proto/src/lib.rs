@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 
 pub mod doc;
 pub mod furniture;
+pub mod jukebox;
 use furniture::{Furn, FurnDef, Made};
 
 pub const DEFAULT_PORT: u16 = 4040;
@@ -267,6 +268,15 @@ pub enum C2S {
     /// Take one out of it, and out of every room.
     Discard { kind: String },
     GetMade { kinds: Vec<String> },
+    /// What can this world's jukeboxes play?
+    Tracks,
+    /// Choose a song for the room we are in, or move on to the next.
+    Queue { track: String },
+    Skip,
+    /// Bring in a song; answered with DropReady, then sent in DropChunks.
+    AddTrack { name: String, size: u64, len_ms: u32 },
+    GetTrack { track: String },
+    RemoveTrack { track: String },
     /// Open the board or document you are standing on.
     Open,
     CloseThing,
@@ -340,6 +350,10 @@ pub enum S2C {
     /// kind, what it is, and the name of who made it
     Catalogue { made: Vec<(String, FurnDef, String)> },
     Uploaded { kind: String },
+    Tracks { tracks: Vec<jukebox::Track> },
+    /// What this room is listening to, and what comes next: name, chooser.
+    Music { now: Option<jukebox::Playing>, queue: Vec<(jukebox::Track, String)> },
+    TrackChunk { track: String, size: u64, data: String, last: bool },
     Discarded { kind: String },
     Made { kind: String, made: Made },
     Board { id: String, name: String, can_edit: bool, strokes: Vec<Stroke> },

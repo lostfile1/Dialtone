@@ -5,9 +5,10 @@
 
 use proto::doc::{difference, DocHost, INSERT_MAX};
 use proto::furniture::{builtin, Furn, FurnDef, Kind, Made, MADE_MAX, MADE_PER_KEY, PIECES_MAX};
+use proto::jukebox::{self, Playing, Track};
 use proto::*;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io::BufReader;
 use std::net::{IpAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
@@ -131,6 +132,30 @@ enum Change {
     Restore,
 }
 
+#[derive(Serialize, Deserialize, Clone)]
+struct Song {
+    track: Track,
+    size: u64,
+    by_key: String,
+}
+
+/// What one room's jukebox is doing.
+#[derive(Default)]
+struct Juke {
+    /// the song, when it began, and the key and name of who chose it
+    now: Option<(Track, Instant, String, String)>,
+    queue: VecDeque<(Track, String, String)>,
+}
+
+/// A song on its way to one listener, sent a little at a time so that
+/// chat and movement are not held up behind it.
+struct Feed {
+    track: String,
+    file: std::fs::File,
+    size: u64,
+    sent: u64,
+}
+
 #[derive(Serialize, Deserialize)]
 struct StoredMail {
     to: String,
@@ -156,6 +181,9 @@ struct World {
     bans: Vec<String>,
     #[serde(default)]
     mail: Vec<StoredMail>,
+    /// songs people have brought for the jukeboxes
+    #[serde(default)]
+    tracks: Vec<Song>,
     /// ids of items that were given away, so the old copy is dead here
     #[serde(default)]
     retired: HashSet<String>,
@@ -251,6 +279,8 @@ struct Upload {
     name: String,
     size: u64,
     got: u64,
+    /// a song for the jukebox, of this length, and not for the ground
+    song: Option<u32>,
 }
 
 struct Client {
@@ -260,6 +290,7 @@ struct Client {
     visible_to: Vec<String>,
     /// id of the board or document they have open
     desk: Option<String>,
+    feeds: VecDeque<Feed>,
     /// kept so an owner can kick: closing it ends the session
     sock: TcpStream,
 }
@@ -291,6 +322,7 @@ struct State {
     xfers: HashMap<u32, Xfer>,
     next_xfer: u32,
     uploads: HashMap<u32, Upload>,
+    jukes: HashMap<String, Juke>,
     max_players: usize,
     /// drawing and typing are written out every few seconds, not each time
     dirty: bool,
@@ -423,6 +455,75 @@ impl State {
     fn file_path(&self, id: &str) -> PathBuf {
         self.path.with_extension("files").join(id)
     }
+    fn song_path(&self, id: &str) -> PathBuf {
+        self.path.with_extension("music").join(id)
+    }
+    /// Where a file is kept while it is still arriving.
+    fn upload_path(&self, u: &Upload) -> PathBuf {
+        if u.song.is_some() { self.song_path(&u.id) } else { self.file_path(&u.id) }
+    }
+    /// How much space dropped files and songs take, with those on the way.
+    fn stored(&self) -> u64 {
+        let ground: u64 = self.world.rooms.values().flat_map(|r| &r.items).filter_map(|i| i.file.as_ref()).map(|f| f.size).sum();
+        ground + self.world.tracks.iter().map(|t| t.size).sum::<u64>() + self.uploads.values().map(|u| u.size).sum::<u64>()
+    }
+
+    // ---- jukeboxes ----
+    fn track(&self, id: &str) -> Option<Track> {
+        jukebox::builtin(id).or_else(|| self.world.tracks.iter().find(|t| t.track.id == id).map(|t| t.track.clone()))
+    }
+    fn has_jukebox(&self, room: &str) -> bool {
+        self.world.rooms.get(room).is_some_and(|r| r.furniture.iter().any(|f| f.kind == "jukebox"))
+    }
+    fn music_in(&self, room: &str) -> S2C {
+        let j = self.jukes.get(room);
+        let now = j.and_then(|j| j.now.as_ref()).map(|(t, since, _, by)| Playing { track: t.clone(), at_ms: since.elapsed().as_millis() as u32, by: by.clone() });
+        S2C::Music { now, queue: j.map(|j| j.queue.iter().map(|(t, _, by)| (t.clone(), by.clone())).collect()).unwrap_or_default() }
+    }
+    fn next_song(&mut self, room: &str) {
+        let Some(j) = self.jukes.get_mut(room) else { return };
+        j.now = j.queue.pop_front().map(|(t, k, by)| (t, Instant::now(), k, by));
+        if j.now.is_none() {
+            self.jukes.remove(room);
+        }
+        let m = self.music_in(room);
+        self.cast(room, &m);
+    }
+    /// Move on from songs that are over, and stop where nobody listens or
+    /// the jukebox has gone.
+    fn mind_jukeboxes(&mut self) {
+        for room in self.jukes.keys().cloned().collect::<Vec<_>>() {
+            if !self.clients.values().any(|c| c.room == room) || !self.has_jukebox(&room) {
+                self.jukes.remove(&room);
+                self.cast(&room, &S2C::Music { now: None, queue: vec![] });
+            } else if self.jukes[&room].now.as_ref().is_none_or(|(t, since, _, _)| since.elapsed().as_millis() as u64 >= t.len_ms as u64 + 400) {
+                self.next_song(&room);
+            }
+        }
+    }
+    /// Send the next pieces of songs to whoever has caught up.
+    fn feed(&mut self) {
+        use std::io::Read;
+        for c in self.clients.values_mut() {
+            while c.tx.waiting.load(Ordering::Relaxed) < 256 << 10 {
+                let Some(f) = c.feeds.front_mut() else { break };
+                let mut buf = vec![0u8; FILE_CHUNK];
+                let mut n = 0;
+                while n < buf.len() {
+                    match f.file.read(&mut buf[n..]) {
+                        Ok(0) | Err(_) => break,
+                        Ok(k) => n += k,
+                    }
+                }
+                f.sent += n as u64;
+                let last = n == 0 || f.sent >= f.size;
+                c.tx.send(serde_json::to_string(&S2C::TrackChunk { track: f.track.clone(), size: f.size, data: hex(&buf[..n]), last }).unwrap());
+                if last {
+                    c.feeds.pop_front();
+                }
+            }
+        }
+    }
     /// Remove whatever lies at a spot, and its stored file if it has one.
     fn clear_spot(&mut self, room: &str, x: i32, y: i32) {
         let Some(r) = self.world.rooms.get_mut(room) else { return };
@@ -538,7 +639,7 @@ impl State {
     }
     fn stop_upload(&mut self, id: u32, why: &str) {
         if let Some(u) = self.uploads.remove(&id) {
-            let _ = std::fs::remove_file(self.file_path(&u.id));
+            let _ = std::fs::remove_file(self.upload_path(&u));
             self.tell(id, &S2C::DropEnd { why: why.into() });
         }
     }
@@ -588,6 +689,7 @@ impl State {
         self.cast(&old, &S2C::Leave { id });
         let r = &self.world.rooms[room];
         self.tell(id, &S2C::Room { room: room.into(), w: r.w, h: r.h, tiles: hex(&r.map), players: self.people_in(room), portals: r.portals.clone(), items: r.items.clone(), doors: r.door_list(), furniture: r.furniture.clone(), can_build: self.builds_here(id) });
+        self.tell(id, &self.music_in(room));
         for c in self.clients.values().filter(|c| c.room == room && c.player.id != id) {
             c.tx.send(serde_json::to_string(&S2C::Join { player: player.clone() }).unwrap());
         }
@@ -671,7 +773,7 @@ fn add_interior(world: &mut World, from: &str, x: i32, y: i32, name: &str) {
 fn new_world() -> World {
     let (w, h) = (40, 30);
     let mut world = World {
-        name: "A New World".into(), things: BTreeMap::new(), rooms: BTreeMap::new(), owner: None, builders: vec![], bans: vec![], mail: vec![], retired: HashSet::new(), open_drops: false, homes: false,
+        name: "A New World".into(), things: BTreeMap::new(), rooms: BTreeMap::new(), owner: None, builders: vec![], bans: vec![], mail: vec![], tracks: vec![], retired: HashSet::new(), open_drops: false, homes: false,
         tileset: None, w: 0, h: 0, tiles: String::new(), portals: vec![], items: vec![],
     };
     world.rooms.insert(MAIN.into(), Room::new(w, h, default_map(w, h)));
@@ -838,10 +940,16 @@ fn main() {
         None => println!("owner:     unclaimed - the first key to log in becomes the owner"),
     }
 
-    let state = Arc::new(Mutex::new(State { world, made: BTreeMap::new(), clients: HashMap::new(), next_id: 1, path: data, ident: ident.clone(), xfers: HashMap::new(), next_xfer: 1, uploads: HashMap::new(), max_players, dirty: false }));
+    let state = Arc::new(Mutex::new(State { world, made: BTreeMap::new(), clients: HashMap::new(), next_id: 1, path: data, ident: ident.clone(), xfers: HashMap::new(), next_xfer: 1, uploads: HashMap::new(), jukes: HashMap::new(), max_players, dirty: false }));
     {
         let mut st = state.lock().unwrap();
         st.load_made();
+        // songs that were still arriving when we last stopped
+        for p in std::fs::read_dir(st.path.with_extension("music")).into_iter().flatten().flatten().map(|e| e.path()) {
+            if p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("new-")) {
+                let _ = std::fs::remove_file(p);
+            }
+        }
         for r in st.world.rooms.keys().cloned().collect::<Vec<_>>() {
             st.settle(&r);
         }
@@ -854,6 +962,19 @@ fn main() {
             let mut st = state.lock().unwrap();
             if st.dirty {
                 st.save();
+            }
+        });
+    }
+    {
+        let state = state.clone();
+        std::thread::spawn(move || {
+            for n in 0u32.. {
+                std::thread::sleep(Duration::from_millis(40));
+                let mut st = state.lock().unwrap();
+                st.feed();
+                if n % 6 == 0 {
+                    st.mind_jukeboxes();
+                }
             }
         });
     }
@@ -979,7 +1100,8 @@ fn serve(stream: TcpStream, state: Arc<Mutex<State>>, ident: Arc<Identity>) -> s
         st.cast(MAIN, &S2C::Join { player: player.clone() });
         println!("+ {}", player.name);
         let visible_to = visible_to.into_iter().take(500).collect();
-        st.clients.insert(id, Client { tx, player, room: MAIN.into(), visible_to, desk: None, sock: stream.try_clone()? });
+        st.clients.insert(id, Client { tx, player, room: MAIN.into(), visible_to, desk: None, feeds: VecDeque::new(), sock: stream.try_clone()? });
+        st.tell(id, &st.music_in(MAIN));
         let mails = st.take_mail(&key);
         if !mails.is_empty() {
             st.tell(id, &S2C::Mail { mails });
@@ -1007,7 +1129,7 @@ fn serve(stream: TcpStream, state: Arc<Mutex<State>>, ident: Arc<Identity>) -> s
         // file chunks are bounded by the size that was agreed instead
         let ok = match &msg {
             C2S::FileChunk { .. } | C2S::DropChunk { .. } | C2S::Edit { .. } => true,
-            C2S::Chat { .. } | C2S::Whisper { .. } | C2S::MailSend { .. } | C2S::FileOffer { .. } | C2S::SetPortal { .. } | C2S::DropFile { .. } | C2S::Upload { .. } => talk.take(),
+            C2S::Chat { .. } | C2S::Whisper { .. } | C2S::MailSend { .. } | C2S::FileOffer { .. } | C2S::SetPortal { .. } | C2S::DropFile { .. } | C2S::Upload { .. } | C2S::AddTrack { .. } | C2S::Queue { .. } | C2S::Skip => talk.take(),
             _ => actions.take(),
         };
         // an edit can't just be skipped, or the two copies would differ; no
@@ -1242,6 +1364,87 @@ fn handle(st: &mut State, id: u32, key: &str, msg: C2S, last_move: &mut Instant)
             st.dirty = true;
             st.cast(&room, &S2C::Unplaced { id: piece });
         }
+        C2S::Tracks => {
+            let tracks = st.world.tracks.iter().map(|t| t.track.clone()).collect();
+            st.tell(id, &S2C::Tracks { tracks });
+        }
+        C2S::Queue { track } => {
+            let (room, name) = { let c = &st.clients[&id]; (c.room.clone(), c.player.name.clone()) };
+            if !st.has_jukebox(&room) {
+                return st.info(id, "There is no jukebox in this room.");
+            }
+            let Some(t) = st.track(&track) else { return st.info(id, "This world doesn't have that song any more.") };
+            let j = st.jukes.entry(room.clone()).or_default();
+            if j.queue.len() >= jukebox::QUEUE_MAX || j.queue.iter().filter(|q| q.1 == key).count() >= jukebox::QUEUE_PER_KEY {
+                return st.info(id, "There is enough waiting already. Let some of it play first.");
+            }
+            j.queue.push_back((t, key.into(), name));
+            if j.now.is_none() {
+                st.next_song(&room);
+            } else {
+                let m = st.music_in(&room);
+                st.cast(&room, &m);
+            }
+        }
+        C2S::Skip => {
+            let room = st.clients[&id].room.clone();
+            let Some(by) = st.jukes.get(&room).and_then(|j| j.now.as_ref()).map(|n| n.2.clone()) else { return };
+            if by != key && !st.builds_here(id) {
+                return st.info(id, "Only whoever chose this song, or someone who builds here, can skip it.");
+            }
+            st.next_song(&room);
+        }
+        C2S::AddTrack { name, size, len_ms } => {
+            let no = |st: &State, why: &str| st.tell(id, &S2C::DropEnd { why: why.into() });
+            if !st.builds_here(id) {
+                return no(st, "you can bring in songs only where you may build");
+            }
+            if st.uploads.contains_key(&id) {
+                return no(st, "one at a time, please");
+            }
+            if size == 0 || size > FILE_MAX || !(1000..=jukebox::LEN_MAX).contains(&len_ms) {
+                return no(st, "songs must be up to 16 MB and 20 minutes");
+            }
+            if st.world.tracks.len() >= jukebox::TRACKS_MAX || st.stored() + size > GROUND_MAX {
+                return no(st, "this world has no more space for songs");
+            }
+            let fid = format!("new-{}", &nonce()[..24]);
+            let path = st.song_path(&fid);
+            let made = path.parent().map(std::fs::create_dir_all).transpose().and_then(|_| std::fs::File::create(&path));
+            let Ok(file) = made else { return no(st, "this world could not store it") };
+            let name = clean_text(&name, 60);
+            st.uploads.insert(id, Upload { file, id: fid, room: String::new(), x: 0, y: 0, name, size, got: 0, song: Some(len_ms) });
+            st.tell(id, &S2C::DropReady);
+        }
+        C2S::GetTrack { track } => {
+            let Some(size) = st.world.tracks.iter().find(|t| t.track.id == track).map(|t| t.size) else { return };
+            let Ok(file) = std::fs::File::open(st.song_path(&track)) else { return };
+            let c = st.clients.get_mut(&id).unwrap();
+            if c.feeds.len() < 4 && !c.feeds.iter().any(|f| f.track == track) {
+                c.feeds.push_back(Feed { track, file, size, sent: 0 });
+            }
+        }
+        C2S::RemoveTrack { track } => {
+            let Some(by) = st.world.tracks.iter().find(|t| t.track.id == track).map(|t| t.by_key.clone()) else { return st.info(id, "The built-in tunes stay.") };
+            if by != key && !st.is_owner(key) {
+                return st.info(id, "Only whoever brought that song, or the owner, can remove it.");
+            }
+            st.world.tracks.retain(|t| t.track.id != track);
+            let _ = std::fs::remove_file(st.song_path(&track));
+            st.save();
+            for room in st.jukes.keys().cloned().collect::<Vec<_>>() {
+                let j = st.jukes.get_mut(&room).unwrap();
+                j.queue.retain(|q| q.0.id != track);
+                if j.now.as_ref().is_some_and(|n| n.0.id == track) {
+                    st.next_song(&room);
+                } else {
+                    let m = st.music_in(&room);
+                    st.cast(&room, &m);
+                }
+            }
+            let tracks = st.world.tracks.iter().map(|t| t.track.clone()).collect();
+            st.tell(id, &S2C::Tracks { tracks });
+        }
         C2S::Catalogue => {
             let made = st.made.iter().map(|(k, m)| (k.clone(), m.made.def.clone(), m.by_name.clone())).collect();
             st.tell(id, &S2C::Catalogue { made });
@@ -1313,8 +1516,7 @@ fn handle(st: &mut State, id: u32, key: &str, msg: C2S, last_move: &mut Instant)
             if st.uploads.contains_key(&id) {
                 return no(st, "one at a time, please");
             }
-            let used: u64 = st.world.rooms.values().flat_map(|r| &r.items).filter_map(|i| i.file.as_ref()).map(|f| f.size).sum::<u64>() + st.uploads.values().map(|u| u.size).sum::<u64>();
-            if size == 0 || size > FILE_MAX || used + size > GROUND_MAX {
+            if size == 0 || size > FILE_MAX || st.stored() + size > GROUND_MAX {
                 return no(st, "it is empty, too big, or this world has no space left");
             }
             if st.room(id).items.iter().any(|i| i.x == px && i.y == py) {
@@ -1325,7 +1527,7 @@ fn handle(st: &mut State, id: u32, key: &str, msg: C2S, last_move: &mut Instant)
             let made = path.parent().map(std::fs::create_dir_all).transpose().and_then(|_| std::fs::File::create(&path));
             let Ok(file) = made else { return no(st, "this world could not store it") };
             let room = st.clients[&id].room.clone();
-            st.uploads.insert(id, Upload { file, id: fid, room, x: px, y: py, name: clean_text(&name, 100), size, got: 0 });
+            st.uploads.insert(id, Upload { file, id: fid, room, x: px, y: py, name: clean_text(&name, 100), size, got: 0, song: None });
             st.tell(id, &S2C::DropReady);
         }
         C2S::DropChunk { data, last } => {
@@ -1338,6 +1540,9 @@ fn handle(st: &mut State, id: u32, key: &str, msg: C2S, last_move: &mut Instant)
             }
             if last {
                 let u = st.uploads.remove(&id).unwrap();
+                if let Some(len_ms) = u.song {
+                    return song_arrived(st, id, key, u, len_ms);
+                }
                 let spot_free = st.world.rooms.get(&u.room).is_some_and(|r| !r.items.iter().any(|i| i.x == u.x && i.y == u.y));
                 if !spot_free {
                     let _ = std::fs::remove_file(st.file_path(&u.id));
@@ -1398,6 +1603,34 @@ fn handle(st: &mut State, id: u32, key: &str, msg: C2S, last_move: &mut Instant)
         }
         C2S::Ping | C2S::Hello { .. } | C2S::Login { .. } | C2S::Describe => {}
     }
+}
+
+/// A song has come in whole: check it, name it by its contents, keep it.
+fn song_arrived(st: &mut State, id: u32, key: &str, u: Upload, len_ms: u32) {
+    let from = st.song_path(&u.id);
+    drop(u.file);
+    let data = std::fs::read(&from).unwrap_or_default();
+    if !jukebox::sounds_like_music(&data) {
+        let _ = std::fs::remove_file(&from);
+        return st.tell(id, &S2C::DropEnd { why: "it is not an MP3, Ogg, FLAC or WAV file".into() });
+    }
+    let hash = sha256_hex(&data);
+    if st.world.tracks.iter().any(|t| t.track.id == hash) {
+        let _ = std::fs::remove_file(&from);
+        st.info(id, "This world already has that song.");
+    } else {
+        if let Err(e) = std::fs::rename(&from, st.song_path(&hash)) {
+            eprintln!("could not keep a song: {e}");
+            let _ = std::fs::remove_file(&from);
+            return st.tell(id, &S2C::DropEnd { why: "this world could not store it".into() });
+        }
+        let by = st.clients[&id].player.name.clone();
+        st.info(id, &format!("{} is in the jukebox now.", u.name));
+        st.world.tracks.push(Song { track: Track { id: hash, name: u.name, len_ms, by }, size: data.len() as u64, by_key: key.into() });
+        st.save();
+    }
+    let tracks = st.world.tracks.iter().map(|t| t.track.clone()).collect();
+    st.tell(id, &S2C::Tracks { tracks });
 }
 
 /// Bring an earlier version back. What was there goes into the history

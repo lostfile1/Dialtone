@@ -510,6 +510,9 @@ impl App {
         for f in standing {
             self.draw_piece(f, cx, cy);
         }
+        if let Some((jx, jy)) = self.jukebox() {
+            self.draw_notes(jx * TS - cx, (jy - 1) * TS - cy);
+        }
         // names last, so no wardrobe hides them
         for p in people {
             let (x, y) = (p.x * TS - cx, p.y * TS - cy - if self.seated(s, p.x, p.y) { 7 } else { 0 });

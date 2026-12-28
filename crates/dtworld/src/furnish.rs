@@ -242,14 +242,23 @@ impl App {
     pub fn furn_msg(&mut self, m: S2C) {
         match m {
             S2C::Placed { piece } => {
+                self.sound_at(dtsound::Fx::Thud, piece.x, piece.y, 0.5);
                 if let Screen::World(s) = &mut self.screen {
                     s.furniture.push(piece);
                 }
                 self.furniture_changed();
             }
             S2C::Unplaced { id } => {
-                if let Screen::World(s) = &mut self.screen {
-                    s.furniture.retain(|f| f.id != id);
+                let at = match &mut self.screen {
+                    Screen::World(s) => {
+                        let at = s.furniture.iter().find(|f| f.id == id).map(|f| (f.x, f.y));
+                        s.furniture.retain(|f| f.id != id);
+                        at
+                    }
+                    Screen::Menu => None,
+                };
+                if let Some((x, y)) = at {
+                    self.sound_at(dtsound::Fx::Lift, x, y, 0.5);
                 }
                 self.furniture_changed();
             }

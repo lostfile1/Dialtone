@@ -13,6 +13,7 @@ pub enum Overlay {
     Person(u32, usize),
     Friends(usize),
     Explore(usize),
+    Jukebox(usize),
     /// the furniture picker, which draws itself
     Furnish,
 }
@@ -158,7 +159,7 @@ impl App {
                     .collect(),
                 sel: self.bag.sel,
                 empty: "Nothing here.",
-                foot: vec!["Enter: hold up / open folder   Backspace: up   Esc: close", "G: give to someone   D: drop a copy here   O: open file"],
+                foot: vec!["Enter: hold up / open folder   Backspace: up   Esc: close", "G: give   D: drop a copy here   J: into the jukebox   O: open"],
             },
             Overlay::GiveTo(sel) => List {
                 title: format!("Give {} to...", self.bag_name()),
@@ -194,6 +195,7 @@ impl App {
                 empty: "No friends yet. Click someone in a world, then Add as friend.",
                 foot: vec!["Enter: go to them   L: letter   X: remove   R: look again", if self.share { "S: friends CAN see where you are (from your next visit)" } else { "S: friends can NOT see where you are" }],
             },
+            Overlay::Jukebox(sel) => self.jukebox_list(*sel),
             Overlay::Explore(sel) => List {
                 title: if self.exploring { "Explore (following portals...)".into() } else { format!("Explore: {} worlds", self.found.len()) },
                 rows: self.found.iter().map(|f| row(f.name.clone(), format!("{} here  via {}", f.here, f.via.chars().take(16).collect::<String>()), Icon::None)).collect(),
@@ -236,7 +238,7 @@ impl App {
     fn set_sel(&mut self, i: usize) {
         match &mut self.overlay {
             Overlay::Bag => self.bag.sel = i,
-            Overlay::GiveTo(s) | Overlay::Person(_, s) | Overlay::Friends(s) | Overlay::Explore(s) => *s = i,
+            Overlay::GiveTo(s) | Overlay::Person(_, s) | Overlay::Friends(s) | Overlay::Explore(s) | Overlay::Jukebox(s) => *s = i,
             Overlay::None | Overlay::Wardrobe(_) | Overlay::Furnish => {}
         }
     }
@@ -303,7 +305,18 @@ impl App {
                     dtui::spawn(&if p.is_dir() { format!("dtfiles '{quoted}'") } else { format!("xdg-open '{quoted}'") });
                 }
             }
+            (Overlay::Bag, 'j') => {
+                self.overlay = Overlay::None;
+                match self.bag.rows.get(sel) {
+                    Some(BagRow::File(p, _)) => {
+                        let p = p.clone();
+                        self.add_song(&p);
+                    }
+                    _ => self.say(pal::HOT, "Choose a sound file for the jukebox.".into()),
+                }
+            }
             (Overlay::Bag, 'i') => self.overlay = Overlay::None,
+            (Overlay::Jukebox(_), c) => self.jukebox_char(c, sel),
             (Overlay::Friends(_), 's') => {
                 self.share = !self.share;
                 dtui::set_setting("share", if self.share { "on" } else { "off" });
@@ -380,6 +393,7 @@ impl App {
                     }
                 }
             }
+            Overlay::Jukebox(sel) => self.jukebox_choose(sel),
             Overlay::Explore(sel) => {
                 if let Some(f) = self.found.get(sel).cloned() {
                     self.go(&f.addr, Some(&f.key));
