@@ -124,7 +124,7 @@ A visitor can have a room to decorate in two ways:
 ![room](screenshot-room.png)
 
 Press B to build, then F (or U at any time) for the furniture list. There are
-35 pieces to start with.
+36 pieces to start with.
 
 - **Click** puts the piece down, and again for another. The outline is red
   where it won't fit. **R** turns it round.
@@ -162,6 +162,25 @@ Dialtone.
 
 Effects and music can be turned off in Settings. Sound goes through whichever
 of `pacat`, `pw-cat` or `aplay` is installed; without one, all is silent.
+
+### Games
+
+![games](screenshot-games.png)
+
+Two pieces from the furniture list can be played. Click one, or press Space
+beside it.
+
+- **Checkers table.** Take a seat and wait for someone, or play the computer.
+  Click a piece, then where it goes. If you can take a piece you must, and
+  men that reach the far side become kings. Anyone else can watch. If you
+  walk away the game stays set out, and whoever takes the seat plays on.
+- **Arcade cabinet.** Crosstalk: tones come down the line in two kinds, and
+  you can only hear one at a time. Left and Right move, Space switches. It
+  waits for you while you are in another window. Each world keeps the ten
+  best scores, one for each person.
+
+The world referees both. It checks each checkers move, and it plays your
+arcade game again from the keys you pressed, so a made-up score is refused.
 
 ### Whiteboards and documents
 
@@ -301,4 +320,7 @@ derive, and carry the sender and time inside the seal.
 - Notices come from the world browser, so it has to be running.
 - A room holds 400 pieces of furniture. Furniture can be mirrored but not
   turned to face away.
+- Checkers games are forgotten when the world restarts; arcade scores are kept.
+- The world can tell a made-up arcade score from a played one, but not a
+  person from a program that plays well.
 - X11 only.

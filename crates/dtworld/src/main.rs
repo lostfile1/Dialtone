@@ -10,6 +10,7 @@ mod desk;
 mod draw;
 mod files;
 mod furnish;
+mod games;
 mod lists;
 mod music;
 
@@ -103,6 +104,7 @@ enum News {
 }
 
 struct App {
+    games: games::Games,
     sound: music::Sound,
     /// for noticing that Settings has changed something
     a_reload: Atom,
@@ -281,7 +283,7 @@ fn main() -> Res<()> {
     let furnish = furnish::Furnish::new(&ui, win)?;
     let (news_tx, news_rx) = channel();
     let mut app = App {
-        sound: music::Sound::new(), a_reload: ui.atom("_DT_RELOAD"), chat, desk, furnish, log: vec![], alerts: vec![], heard: (0, Instant::now()), pos: (44, 58),
+        games: games::Games::new(&ui, &keys)?, sound: music::Sound::new(), a_reload: ui.atom("_DT_RELOAD"), chat, desk, furnish, log: vec![], alerts: vec![], heard: (0, Instant::now()), pos: (44, 58),
         ui, win, buf, w, h, ident, me, nick: dtnet::nick(), screen: Screen::Menu, bookmarks: dtnet::bookmarks(), friends: dtnet::friends(), whereabouts: vec![],
         share: dtui::setting("share").as_deref() == Some("on"), sel: 0, input: String::new(), msg: String::new(), frame: 0, look: Look::default(), sprite: None,
         picture_error: String::new(), tileset: None, holding: Holding::Nothing, overlay: Overlay::None, bag: Bag::default(), found: vec![], exploring: false, peeking: false,
@@ -307,10 +309,21 @@ fn main() -> Res<()> {
                 Event::KeyPress(e) => {
                     let st = u16::from(e.state);
                     let k = keys.lookup(e.detail, st & 1 != 0);
-                    if e.event == app.desk.win {
+                    if e.event == app.games.win {
+                        app.game_key(k)
+                    } else if e.event == app.desk.win {
                         app.desk_key(k, st & 1 != 0, st & 4 != 0, e.time)
                     } else if e.event == app.chat.win { app.chat_key(k, st & 4 != 0) } else { app.key(k, st & 4 != 0) }
                 }
+                Event::ButtonPress(e) if e.event == app.games.win => {
+                    if e.detail == 1 {
+                        app.game_click(e.event_x as i32, e.event_y as i32)
+                    }
+                }
+                Event::FocusIn(e) if e.event == app.games.win => (app.games.focus, app.games.dirty) = (true, true),
+                Event::FocusOut(e) if e.event == app.games.win => (app.games.focus, app.games.dirty) = (false, true),
+                Event::Expose(e) if e.window == app.games.win => app.games.dirty = true,
+                Event::ConfigureNotify(e) if e.window == app.games.win => {}
                 Event::ButtonPress(e) if e.event == app.desk.win => app.desk_press(e.event_x as i32, e.event_y as i32, e.detail, u16::from(e.state) & 1 != 0, e.time),
                 Event::MotionNotify(e) if e.event == app.win => app.furnish.mouse = (e.event_x as i32, e.event_y as i32),
                 Event::MotionNotify(e) if e.event == app.desk.win => app.desk_drag(e.event_x as i32, e.event_y as i32),
@@ -353,6 +366,8 @@ fn main() -> Res<()> {
                 Event::ClientMessage(e) if e.data.as_data32()[0] == del => {
                     if e.window == app.chat.win {
                         app.close_chat();
+                    } else if e.window == app.games.win {
+                        app.close_game();
                     } else if e.window == app.desk.win {
                         app.close_desk();
                     } else {
@@ -368,6 +383,8 @@ fn main() -> Res<()> {
         app.raise_alerts();
         app.mind_volume();
         app.pump_desk();
+        app.pump_game();
+        app.draw_game();
         app.draw_desk();
         if app.log.len() != app.heard.0 {
             let n = app.log.len();
@@ -432,6 +449,7 @@ impl App {
                 self.input.clear();
                 self.overlay = Overlay::None;
                 self.close_desk();
+                self.close_game();
                 self.drop_transfers();
                 self.sound.moved_on();
                 if matches!(self.screen, Screen::World(_)) {
@@ -469,6 +487,7 @@ impl App {
     }
 
     fn leave(&mut self, why: &str) {
+        self.close_game();
         self.close_desk();
         self.drop_transfers();
         self.screen = Screen::Menu;
@@ -545,7 +564,8 @@ impl App {
         let at = self.ui.active_window();
         let looking = at == self.win || at == self.chat.win;
         for (title, text, go) in std::mem::take(&mut self.alerts) {
-            if go == dtui::Go::Mail || !looking {
+            // a game only raises one when its own window is out of mind
+            if go == dtui::Go::Mail || go == dtui::Go::Window(self.games.win) || !looking {
                 self.ui.notify(&title, &text, go);
             }
         }
@@ -715,6 +735,7 @@ impl App {
                     self.furnish.carry = None;
                     self.furniture_changed();
                     self.sound_here(dtsound::Fx::Door, 0.55);
+                    self.games_left_behind();
                 }
             }
             S2C::Chat { from, text } => {
@@ -803,6 +824,7 @@ impl App {
             }
             m @ (S2C::Board { .. } | S2C::Drawn { .. } | S2C::Erased { .. } | S2C::Wiped { .. } | S2C::Doc { .. } | S2C::Edited { .. } | S2C::Cursor { .. } | S2C::Seats { .. } | S2C::ThingGone { .. } | S2C::History { .. } | S2C::Version { .. }) => self.desk_msg(m),
             m @ (S2C::Placed { .. } | S2C::Unplaced { .. } | S2C::Catalogue { .. } | S2C::Uploaded { .. } | S2C::Discarded { .. } | S2C::Made { .. }) => self.furn_msg(m),
+            m @ (S2C::Table { .. } | S2C::TableGone | S2C::Coin { .. } | S2C::Scores { .. }) => self.game_msg(m),
             m @ (S2C::Tracks { .. } | S2C::Music { .. } | S2C::TrackChunk { .. }) => self.music_msg(m),
             m => self.file_msg(m),
         }
@@ -1033,6 +1055,12 @@ impl App {
     fn take(&mut self) {
         if let Screen::World(s) = &self.screen {
             let spot = s.players.get(&s.you).map(|p| (p.x, p.y));
+            // nothing underfoot, but a game beside us
+            if !s.items.iter().any(|i| Some((i.x, i.y)) == spot) {
+                if let Some((kind, piece, _, _)) = self.game_near() {
+                    return self.open_game(&kind, piece);
+                }
+            }
             if s.items.iter().any(|i| Some((i.x, i.y)) == spot && i.thing.is_some()) {
                 self.desk.asked = true;
                 return self.send(C2S::Open);
@@ -1158,6 +1186,14 @@ impl App {
         if let Some(p) = person {
             self.overlay = Overlay::Person(p.id, 0);
             return;
+        }
+        // a game: walk up to it and sit down to it
+        if let Some((kind, piece, gx, gy)) = self.game_at(tx, ty) {
+            let path = route(s, gx, gy);
+            if let Screen::World(s) = &mut self.screen {
+                s.path = path.into();
+            }
+            return self.open_game(&kind, piece);
         }
         // the jukebox stands a tile taller than its floor
         if self.jukebox().is_some_and(|(jx, jy)| tx == jx && (ty == jy || ty == jy - 1)) {

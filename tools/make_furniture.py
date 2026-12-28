@@ -245,6 +245,15 @@ im, d = piece(1, 1)
 d.rounded_rectangle((0, 1, 15, 14), 3, fill=WOOD, outline=K); box(d, 0, 7, 15, 14, WOOD, lo=WOOD2)
 d.line((3, 2, 3, 13), fill=YEL2); d.line((12, 2, 12, 13), fill=YEL2); box(d, 6, 6, 9, 10, YEL)
 
+# checkers table
+im, d = piece(1, 1)
+box(d, 2, 11, 4, 15, WOOD2); box(d, 11, 11, 13, 15, WOOD2)
+box(d, 0, 0, 15, 11, WOOD, hi=WOOD3); d.line((1, 11, 14, 11), fill=WOOD2)
+for y in range(4):
+    for x in range(6):
+        d.rectangle((2 + x * 2, 2 + y * 2, 3 + x * 2, 3 + y * 2), fill=CRM if (x + y) % 2 else (70, 42, 24))
+dots(im, RED, (4, 2), (8, 2)); dots(im, WHT, (6, 8), (10, 8))
+
 ROWS = (len(cells) + 7) // 8
 sheet = Image.new("RGBA", (8 * 48, ROWS * 64), (0, 0, 0, 0))
 for i, c in enumerate(cells):

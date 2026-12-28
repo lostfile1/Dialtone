@@ -11,6 +11,8 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 
+pub mod arcade;
+pub mod checkers;
 pub mod doc;
 pub mod furniture;
 pub mod jukebox;
@@ -268,6 +270,21 @@ pub enum C2S {
     /// Take one out of it, and out of every room.
     Discard { kind: String },
     GetMade { kinds: Vec<String> },
+    /// Look at a checkers table, and stop looking.
+    Table { piece: u32 },
+    LeaveTable,
+    /// Take a side (0 dark, 1 light), or get up again.
+    Sit { side: u8 },
+    StandUp,
+    /// Let the computer have the other side.
+    Computer,
+    Play { from: u8, to: u8 },
+    /// Set the pieces out again; in a game under way, this gives it up.
+    Again,
+    /// Start a game on the arcade cabinet, or hand in a finished one.
+    Coin,
+    Tape { tape: arcade::Tape },
+    Scores,
     /// What can this world's jukeboxes play?
     Tracks,
     /// Choose a song for the room we are in, or move on to the next.
@@ -351,6 +368,11 @@ pub enum S2C {
     Catalogue { made: Vec<(String, FurnDef, String)> },
     Uploaded { kind: String },
     Tracks { tracks: Vec<jukebox::Track> },
+    Table { piece: u32, game: checkers::Game, seats: [Option<String>; 2], you: Option<u8>, end: Option<checkers::End> },
+    TableGone,
+    Coin { seed: u64 },
+    /// The world's best, and which of them was just made by you.
+    Scores { best: Vec<arcade::Score>, new: Option<u32> },
     /// What this room is listening to, and what comes next: name, chooser.
     Music { now: Option<jukebox::Playing>, queue: Vec<(jukebox::Track, String)> },
     TrackChunk { track: String, size: u64, data: String, last: bool },

@@ -82,7 +82,7 @@ pub const MADE_PER_KEY: usize = 60;
 
 use Kind::*;
 /// (kind, name, w, h, up, what it is), in the order of the picture sheet.
-pub const BUILTIN: [(&str, &str, i32, i32, i32, Kind); 35] = [
+pub const BUILTIN: [(&str, &str, i32, i32, i32, Kind); 36] = [
     ("chair", "Chair", 1, 1, 0, Seat),
     ("armchair", "Armchair", 1, 1, 0, Seat),
     ("sofa", "Sofa", 2, 1, 0, Seat),
@@ -118,6 +118,7 @@ pub const BUILTIN: [(&str, &str, i32, i32, i32, Kind); 35] = [
     ("fishtank", "Fish tank", 2, 1, 1, Solid),
     ("clock", "Grandfather clock", 1, 1, 1, Solid),
     ("chest", "Chest", 1, 1, 0, Solid),
+    ("checkers", "Checkers table", 1, 1, 0, Solid),
 ];
 
 pub fn builtin(kind: &str) -> Option<FurnDef> {

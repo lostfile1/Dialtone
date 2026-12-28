@@ -6,6 +6,7 @@
 use proto::doc::{difference, DocHost, INSERT_MAX};
 use proto::furniture::{builtin, Furn, FurnDef, Kind, Made, MADE_MAX, MADE_PER_KEY, PIECES_MAX};
 use proto::jukebox::{self, Playing, Track};
+use proto::{arcade, checkers};
 use proto::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
@@ -147,6 +148,39 @@ struct Juke {
     queue: VecDeque<(Track, String, String)>,
 }
 
+/// Who is on one side of a checkers table.
+#[derive(Clone, PartialEq)]
+enum Seat {
+    Person(u32, String),
+    Computer,
+}
+
+/// A checkers table with a game on it.
+struct Table {
+    game: checkers::Game,
+    seats: [Option<Seat>; 2],
+    /// the side that gave up
+    gave_up: Option<u8>,
+    moved: Instant,
+    /// the end has been told to the room
+    told: bool,
+}
+
+impl Table {
+    fn end(&self) -> Option<checkers::End> {
+        self.gave_up.map(|s| checkers::End::Won(1 - s)).or_else(|| self.game.end())
+    }
+    fn side(&self, id: u32) -> Option<u8> {
+        self.seats.iter().position(|s| matches!(s, Some(Seat::Person(i, _)) if *i == id)).map(|s| s as u8)
+    }
+    fn name(&self, side: u8) -> Option<String> {
+        self.seats[side as usize].as_ref().map(|s| match s {
+            Seat::Person(_, n) => n.clone(),
+            Seat::Computer => "The computer".into(),
+        })
+    }
+}
+
 /// A song on its way to one listener, sent a little at a time so that
 /// chat and movement are not held up behind it.
 struct Feed {
@@ -181,6 +215,9 @@ struct World {
     bans: Vec<String>,
     #[serde(default)]
     mail: Vec<StoredMail>,
+    /// the best at the arcade cabinet
+    #[serde(default)]
+    scores: Vec<arcade::Score>,
     /// songs people have brought for the jukeboxes
     #[serde(default)]
     tracks: Vec<Song>,
@@ -291,6 +328,10 @@ struct Client {
     /// id of the board or document they have open
     desk: Option<String>,
     feeds: VecDeque<Feed>,
+    /// the table they are at: its furniture id, in the room they are in
+    table: Option<u32>,
+    /// an arcade game under way: how it started, and when
+    coin: Option<(u64, Instant)>,
     /// kept so an owner can kick: closing it ends the session
     sock: TcpStream,
 }
@@ -323,6 +364,7 @@ struct State {
     next_xfer: u32,
     uploads: HashMap<u32, Upload>,
     jukes: HashMap<String, Juke>,
+    tables: HashMap<(String, u32), Table>,
     max_players: usize,
     /// drawing and typing are written out every few seconds, not each time
     dirty: bool,
@@ -466,6 +508,78 @@ impl State {
     fn stored(&self) -> u64 {
         let ground: u64 = self.world.rooms.values().flat_map(|r| &r.items).filter_map(|i| i.file.as_ref()).map(|f| f.size).sum();
         ground + self.world.tracks.iter().map(|t| t.size).sum::<u64>() + self.uploads.values().map(|u| u.size).sum::<u64>()
+    }
+
+    // ---- games ----
+    fn show_table(&self, at: &(String, u32), only: Option<u32>) {
+        let Some(t) = self.tables.get(at) else { return };
+        for c in self.clients.values().filter(|c| c.room == at.0 && c.table == Some(at.1) && only.is_none_or(|o| o == c.player.id)) {
+            let you = t.side(c.player.id);
+            self.tell(c.player.id, &S2C::Table { piece: at.1, game: t.game.clone(), seats: [t.name(0), t.name(1)], you, end: t.end() });
+        }
+    }
+    /// Get up from a table and stop watching it.
+    fn leave_table(&mut self, id: u32) {
+        let Some(c) = self.clients.get_mut(&id) else { return };
+        let Some(piece) = c.table.take() else { return };
+        let at = (c.room.clone(), piece);
+        self.stand_from(id, &at);
+        // nobody there: put the pieces away
+        if !self.clients.values().any(|c| c.room == at.0 && c.table == Some(piece)) {
+            self.tables.remove(&at);
+        }
+    }
+    fn stand_from(&mut self, id: u32, at: &(String, u32)) {
+        let Some(t) = self.tables.get_mut(at) else { return };
+        for s in &mut t.seats {
+            if matches!(s, Some(Seat::Person(i, _)) if *i == id) {
+                *s = None;
+            }
+        }
+        // the computer doesn't stay to play by itself
+        if !t.seats.iter().any(|s| matches!(s, Some(Seat::Person(..)))) {
+            t.seats = [None, None];
+        }
+        self.show_table(at, None);
+    }
+    /// Tell the room when a game between two is over.
+    fn table_news(&mut self, at: &(String, u32)) {
+        let Some(t) = self.tables.get_mut(at) else { return };
+        let Some(end) = t.end().filter(|_| !t.told) else { return };
+        t.told = true;
+        let (Some(a), Some(b)) = (t.name(0), t.name(1)) else { return };
+        let text = match end {
+            checkers::End::Draw => format!("{a} and {b} drew at checkers."),
+            checkers::End::Won(0) => format!("{a} beat {b} at checkers."),
+            checkers::End::Won(_) => format!("{b} beat {a} at checkers."),
+        };
+        self.cast(&at.0, &S2C::Info { text });
+    }
+    /// Clear away tables that were taken out, and let the computer move
+    /// after a moment's thought.
+    fn mind_tables(&mut self) {
+        for at in self.tables.keys().cloned().collect::<Vec<_>>() {
+            let there = self.world.rooms.get(&at.0).is_some_and(|r| r.furniture.iter().any(|f| f.id == at.1 && f.kind == "checkers"));
+            if !there {
+                self.tables.remove(&at);
+                for c in self.clients.values_mut().filter(|c| c.room == at.0 && c.table == Some(at.1)) {
+                    c.table = None;
+                    c.tx.send(serde_json::to_string(&S2C::TableGone).unwrap());
+                }
+                continue;
+            }
+            let t = self.tables.get_mut(&at).unwrap();
+            let turn = t.game.turn as usize;
+            if t.seats[turn] == Some(Seat::Computer) && t.end().is_none() && t.moved.elapsed() > Duration::from_millis(800) {
+                let luck = t.moved.elapsed().subsec_nanos();
+                if let Some(m) = t.game.think(luck) {
+                    t.game.play(m.from, m.to);
+                }
+                t.moved = Instant::now();
+                self.show_table(&at, None);
+                self.table_news(&at);
+            }
+        }
     }
 
     // ---- jukeboxes ----
@@ -680,6 +794,7 @@ impl State {
     }
     /// Move a player into a room and show it to them.
     fn enter(&mut self, id: u32, room: &str, x: i32, y: i32) {
+        self.leave_table(id);
         let old = self.clients[&id].room.clone();
         let c = self.clients.get_mut(&id).unwrap();
         c.room = room.to_string();
@@ -773,7 +888,7 @@ fn add_interior(world: &mut World, from: &str, x: i32, y: i32, name: &str) {
 fn new_world() -> World {
     let (w, h) = (40, 30);
     let mut world = World {
-        name: "A New World".into(), things: BTreeMap::new(), rooms: BTreeMap::new(), owner: None, builders: vec![], bans: vec![], mail: vec![], tracks: vec![], retired: HashSet::new(), open_drops: false, homes: false,
+        name: "A New World".into(), things: BTreeMap::new(), rooms: BTreeMap::new(), owner: None, builders: vec![], bans: vec![], mail: vec![], scores: vec![], tracks: vec![], retired: HashSet::new(), open_drops: false, homes: false,
         tileset: None, w: 0, h: 0, tiles: String::new(), portals: vec![], items: vec![],
     };
     world.rooms.insert(MAIN.into(), Room::new(w, h, default_map(w, h)));
@@ -940,7 +1055,7 @@ fn main() {
         None => println!("owner:     unclaimed - the first key to log in becomes the owner"),
     }
 
-    let state = Arc::new(Mutex::new(State { world, made: BTreeMap::new(), clients: HashMap::new(), next_id: 1, path: data, ident: ident.clone(), xfers: HashMap::new(), next_xfer: 1, uploads: HashMap::new(), jukes: HashMap::new(), max_players, dirty: false }));
+    let state = Arc::new(Mutex::new(State { world, made: BTreeMap::new(), clients: HashMap::new(), next_id: 1, path: data, ident: ident.clone(), xfers: HashMap::new(), next_xfer: 1, uploads: HashMap::new(), jukes: HashMap::new(), tables: HashMap::new(), max_players, dirty: false }));
     {
         let mut st = state.lock().unwrap();
         st.load_made();
@@ -974,6 +1089,7 @@ fn main() {
                 st.feed();
                 if n % 6 == 0 {
                     st.mind_jukeboxes();
+                    st.mind_tables();
                 }
             }
         });
@@ -1100,7 +1216,7 @@ fn serve(stream: TcpStream, state: Arc<Mutex<State>>, ident: Arc<Identity>) -> s
         st.cast(MAIN, &S2C::Join { player: player.clone() });
         println!("+ {}", player.name);
         let visible_to = visible_to.into_iter().take(500).collect();
-        st.clients.insert(id, Client { tx, player, room: MAIN.into(), visible_to, desk: None, feeds: VecDeque::new(), sock: stream.try_clone()? });
+        st.clients.insert(id, Client { tx, player, room: MAIN.into(), visible_to, desk: None, feeds: VecDeque::new(), table: None, coin: None, sock: stream.try_clone()? });
         st.tell(id, &st.music_in(MAIN));
         let mails = st.take_mail(&key);
         if !mails.is_empty() {
@@ -1129,7 +1245,7 @@ fn serve(stream: TcpStream, state: Arc<Mutex<State>>, ident: Arc<Identity>) -> s
         // file chunks are bounded by the size that was agreed instead
         let ok = match &msg {
             C2S::FileChunk { .. } | C2S::DropChunk { .. } | C2S::Edit { .. } => true,
-            C2S::Chat { .. } | C2S::Whisper { .. } | C2S::MailSend { .. } | C2S::FileOffer { .. } | C2S::SetPortal { .. } | C2S::DropFile { .. } | C2S::Upload { .. } | C2S::AddTrack { .. } | C2S::Queue { .. } | C2S::Skip => talk.take(),
+            C2S::Chat { .. } | C2S::Whisper { .. } | C2S::MailSend { .. } | C2S::FileOffer { .. } | C2S::SetPortal { .. } | C2S::DropFile { .. } | C2S::Upload { .. } | C2S::AddTrack { .. } | C2S::Queue { .. } | C2S::Skip | C2S::Tape { .. } => talk.take(),
             _ => actions.take(),
         };
         // an edit can't just be skipped, or the two copies would differ; no
@@ -1153,6 +1269,7 @@ fn serve(stream: TcpStream, state: Arc<Mutex<State>>, ident: Arc<Identity>) -> s
 
     let mut st = state.lock().unwrap();
     st.stand_up(id);
+    st.leave_table(id);
     if let Some(c) = st.clients.remove(&id) {
         println!("- {}", c.player.name);
         st.cast(&c.room, &S2C::Leave { id });
@@ -1364,6 +1481,62 @@ fn handle(st: &mut State, id: u32, key: &str, msg: C2S, last_move: &mut Instant)
             st.dirty = true;
             st.cast(&room, &S2C::Unplaced { id: piece });
         }
+        C2S::Table { piece } => {
+            let room = st.clients[&id].room.clone();
+            if !st.room(id).furniture.iter().any(|f| f.id == piece && f.kind == "checkers") {
+                return;
+            }
+            if st.clients[&id].table != Some(piece) {
+                st.leave_table(id);
+            }
+            st.clients.get_mut(&id).unwrap().table = Some(piece);
+            let at = (room, piece);
+            st.tables.entry(at.clone()).or_insert_with(|| Table { game: checkers::Game::default(), seats: [None, None], gave_up: None, moved: Instant::now(), told: false });
+            st.show_table(&at, Some(id));
+        }
+        C2S::LeaveTable => st.leave_table(id),
+        C2S::Sit { .. } | C2S::StandUp | C2S::Computer | C2S::Play { .. } | C2S::Again => {
+            let c = &st.clients[&id];
+            let Some(piece) = c.table else { return };
+            let at = (c.room.clone(), piece);
+            at_table(st, id, &at, msg);
+        }
+        C2S::Coin => {
+            if !st.room(id).furniture.iter().any(|f| f.kind == "arcade") {
+                return st.info(id, "There is no arcade cabinet in this room.");
+            }
+            let seed = u64::from_str_radix(&nonce()[..12], 16).unwrap_or(1);
+            st.clients.get_mut(&id).unwrap().coin = Some((seed, Instant::now()));
+            st.tell(id, &S2C::Coin { seed });
+        }
+        C2S::Tape { tape } => {
+            // each coin is good for one game
+            let Some((seed, began)) = st.clients.get_mut(&id).unwrap().coin.take() else { return };
+            let took = began.elapsed().as_millis() as u64;
+            // it can't have been played faster than the game runs
+            let honest = took + 1500 >= tape.ticks() as u64 * arcade::TICK_MS;
+            let Some(score) = tape.replay(seed).filter(|_| honest) else {
+                return st.info(id, "That game could not be checked, so its score doesn't count.");
+            };
+            let name = st.clients[&id].player.name.clone();
+            let top = st.world.scores.first().map(|s| s.score);
+            let mine = st.world.scores.iter().find(|s| s.key == key).map(|s| s.score);
+            // one place each, for your best
+            let better = score > 0 && mine.is_none_or(|m| score > m);
+            if better {
+                st.world.scores.retain(|s| s.key != key);
+                st.world.scores.push(arcade::Score { key: key.into(), name: name.clone(), score, time: now() });
+                st.world.scores.sort_by_key(|s| (std::cmp::Reverse(s.score), s.time));
+                st.world.scores.truncate(arcade::SCORES_MAX);
+                st.dirty = true;
+                if top.is_none_or(|t| score > t) {
+                    st.cast_from(id, &S2C::Info { text: format!("{name} has the best score in this world at Crosstalk: {score}!") });
+                }
+            }
+            let new = better.then_some(score);
+            st.tell(id, &S2C::Scores { best: st.world.scores.clone(), new });
+        }
+        C2S::Scores => st.tell(id, &S2C::Scores { best: st.world.scores.clone(), new: None }),
         C2S::Tracks => {
             let tracks = st.world.tracks.iter().map(|t| t.track.clone()).collect();
             st.tell(id, &S2C::Tracks { tracks });
@@ -1603,6 +1776,62 @@ fn handle(st: &mut State, id: u32, key: &str, msg: C2S, last_move: &mut Instant)
         }
         C2S::Ping | C2S::Hello { .. } | C2S::Login { .. } | C2S::Describe => {}
     }
+}
+
+/// Something done by someone at a checkers table.
+fn at_table(st: &mut State, id: u32, at: &(String, u32), msg: C2S) {
+    let (px, py, name) = { let p = &st.clients[&id].player; (p.x, p.y, p.name.clone()) };
+    let near = st.room(id).furniture.iter().find(|f| f.id == at.1).is_some_and(|f| (f.x - px).abs() <= 2 && (f.y - py).abs() <= 2);
+    let Some(t) = st.tables.get_mut(at) else { return };
+    let mine = t.side(id);
+    match msg {
+        C2S::Sit { side } if side < 2 => {
+            if !near {
+                return st.info(id, "Come closer to the table to sit down.");
+            }
+            // the computer makes way; people don't
+            if matches!(t.seats[side as usize], Some(Seat::Person(..))) {
+                return;
+            }
+            if let Some(m) = mine {
+                t.seats[m as usize] = None;
+            }
+            t.seats[side as usize] = Some(Seat::Person(id, name));
+        }
+        C2S::StandUp => return st.stand_from(id, at),
+        C2S::Computer => {
+            let Some(m) = mine else { return };
+            let other = &mut t.seats[1 - m as usize];
+            match other {
+                None => *other = Some(Seat::Computer),
+                Some(Seat::Computer) => *other = None,
+                Some(Seat::Person(..)) => return,
+            }
+            t.moved = Instant::now();
+        }
+        C2S::Play { from, to } => {
+            // both sides must be there, and it must be our turn
+            if mine != Some(t.game.turn) || t.seats.iter().any(|s| s.is_none()) || t.gave_up.is_some() || !t.game.play(from, to) {
+                return st.show_table(at, Some(id));
+            }
+            t.moved = Instant::now();
+        }
+        C2S::Again => {
+            let Some(m) = mine else { return };
+            let started = t.game != checkers::Game::default();
+            if started && t.end().is_none() && t.seats[1 - m as usize].is_some() {
+                t.gave_up = Some(m);
+            } else {
+                t.game = checkers::Game::default();
+                t.gave_up = None;
+                t.told = false;
+                t.moved = Instant::now();
+            }
+        }
+        _ => return,
+    }
+    st.show_table(at, None);
+    st.table_news(at);
 }
 
 /// A song has come in whole: check it, name it by its contents, keep it.

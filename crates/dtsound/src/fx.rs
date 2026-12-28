@@ -12,10 +12,16 @@ pub enum Fx {
     Thud,
     Lift,
     Take,
+    /// a checkers piece on its board
+    Click,
+    /// the two tones of the arcade game, and a knock
+    ToneLow,
+    ToneHigh,
+    Crash,
 }
 
 #[cfg(test)]
-pub const ALL: [Fx; 8] = [Fx::StepSoft, Fx::StepHard, Fx::StepSand, Fx::Door, Fx::Portal, Fx::Thud, Fx::Lift, Fx::Take];
+pub const ALL: [Fx; 12] = [Fx::StepSoft, Fx::StepHard, Fx::StepSand, Fx::Door, Fx::Portal, Fx::Thud, Fx::Lift, Fx::Take, Fx::Click, Fx::ToneLow, Fx::ToneHigh, Fx::Crash];
 
 fn noise(i: usize, salt: u32) -> f32 {
     let mut h = (i as u32).wrapping_add(salt).wrapping_mul(0x9e3779b1);
@@ -36,6 +42,9 @@ pub fn render(fx: Fx) -> Vec<f32> {
         Fx::Thud => 0.18,
         Fx::Lift => 0.12,
         Fx::Take => 0.3,
+        Fx::Click => 0.05,
+        Fx::ToneLow | Fx::ToneHigh => 0.14,
+        Fx::Crash => 0.4,
     };
     let n = (secs * sr) as usize;
     let mut low = 0.0f32;
@@ -65,6 +74,11 @@ pub fn render(fx: Fx) -> Vec<f32> {
                 (swirl + hush(500.0 + 3000.0 * x, 6) * 0.5) * (x * std::f32::consts::PI).sin()
             }
             Fx::Thud => ((75.0 * t * TAU).sin() + hush(500.0, 7)) * (1.0 - x).powi(2) * 0.9,
+            Fx::Click => ((900.0 * t * TAU).sin() * 0.5 + (240.0 * t * TAU).sin() * 0.6) * (1.0 - x).powi(4),
+            // the pair of notes in a dial tone, and the same a third up
+            Fx::ToneLow => ((350.0 * t * TAU).sin() + (440.0 * t * TAU).sin()) * 0.22 * (1.0 - x),
+            Fx::ToneHigh => ((440.0 * t * TAU).sin() + (554.0 * t * TAU).sin()) * 0.22 * (1.0 - x),
+            Fx::Crash => hush(2400.0 - 2000.0 * x, 8) * 1.1 * (1.0 - x) + (110.0 * (1.0 - x * 0.5) * t * TAU).sin() * 0.3 * (1.0 - x),
             Fx::Lift => ((160.0 + 500.0 * x) * t * TAU).sin() * 0.35 * (x * std::f32::consts::PI).sin(),
             Fx::Take => {
                 let f = if t < 0.09 { 659.0 } else { 988.0 };
