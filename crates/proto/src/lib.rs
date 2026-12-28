@@ -12,6 +12,7 @@ use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 
 pub mod arcade;
+pub mod cabinet;
 pub mod checkers;
 pub mod doc;
 pub mod furniture;
@@ -250,7 +251,19 @@ pub enum C2S {
         /// friends are here. Answered with Lobby instead of Welcome.
         #[serde(default)]
         quiet: bool,
+        /// with `quiet`: leave the mail, stay, and keep cabinets in step
+        #[serde(default)]
+        sync: bool,
     },
+    /// While in step: something about the cabinet `id`.
+    Cab { id: String, ask: cabinet::Ask },
+    /// Look into a cabinet here; `mark` is from the last look.
+    Cabinet { piece: u32, mark: String },
+    /// Put one that stands nowhere into this piece.
+    CabinetPut { piece: u32, id: String },
+    CabinetDo { id: String, act: cabinet::Act },
+    /// The earlier versions of a file.
+    CabinetOld { id: String, path: String },
     /// Instead of Login: ask what this world is, without entering it.
     Describe,
     /// A private message, sealed for `to_key`; the world only routes it.
@@ -417,6 +430,10 @@ pub enum S2C {
     FileEnd { xfer: u32, why: String },
     Info { text: String },
     Error { text: String },
+    Cab { id: String, reply: cabinet::Reply },
+    /// `spare`: cabinets of yours that stand nowhere, if this piece has none
+    Cabinet { piece: u32, view: Option<cabinet::View>, spare: Vec<(String, String)> },
+    CabinetOld { id: String, path: String, old: Vec<cabinet::Old> },
 }
 
 pub fn write_msg<T: Serialize>(w: &mut impl Write, m: &T) -> std::io::Result<()> {
@@ -570,6 +587,19 @@ pub fn now() -> u64 {
 
 pub fn sprite_ok(s: &str) -> bool {
     s.len() == SPRITE_HEX && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// SHA-256 of something that comes in pieces.
+#[derive(Default)]
+pub struct Sum(sha2::Sha256);
+
+impl Sum {
+    pub fn add(&mut self, b: &[u8]) {
+        sha2::Digest::update(&mut self.0, b);
+    }
+    pub fn hex(self) -> String {
+        hex(&sha2::Digest::finalize(self.0))
+    }
 }
 
 pub fn sha256_hex(b: &[u8]) -> String {

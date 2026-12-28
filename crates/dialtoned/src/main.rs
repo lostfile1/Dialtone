@@ -3,6 +3,8 @@
 //! Each world is its own authority: it has its own key, its own rooms and
 //! its own owner. Nothing here talks to any central service.
 
+mod cabinets;
+
 use proto::doc::{difference, DocHost, INSERT_MAX};
 use proto::furniture::{builtin, Furn, FurnDef, Kind, Made, MADE_MAX, MADE_PER_KEY, PIECES_MAX};
 use proto::jukebox::{self, Playing, Track};
@@ -332,6 +334,8 @@ struct Client {
     table: Option<u32>,
     /// an arcade game under way: how it started, and when
     coin: Option<(u64, Instant)>,
+    /// a filing cabinet they have picked up and not put down yet
+    lifted: Option<String>,
     /// kept so an owner can kick: closing it ends the session
     sock: TcpStream,
 }
@@ -366,6 +370,9 @@ struct State {
     jukes: HashMap<String, Juke>,
     tables: HashMap<(String, u32), Table>,
     max_players: usize,
+    /// filing cabinets, and how much all of them may hold
+    cabs: BTreeMap<String, cabinets::Cabinet>,
+    shared_max: u64,
     /// drawing and typing are written out every few seconds, not each time
     dirty: bool,
 }
@@ -1008,6 +1015,7 @@ fn main() {
     let mut data = PathBuf::from("world.json");
     let (mut name, mut owner, mut tiles) = (None, None, None);
     let mut max_players = 64;
+    let mut shared_max = 1u64 << 30;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -1017,8 +1025,9 @@ fn main() {
             "--owner" => owner = args.next(),
             "--tiles" => tiles = args.next(),
             "--max" => max_players = args.next().and_then(|n| n.parse().ok()).expect("--max NUMBER"),
+            "--shared" => shared_max = args.next().and_then(|n| n.parse::<u64>().ok()).expect("--shared MEGABYTES") << 20,
             _ => {
-                eprintln!("usage: dialtoned [--listen ADDR:PORT] [--data world.json] [--name NAME] [--owner PUBKEY]\n                 [--max PLAYERS] [--tiles SHEET.png | --tiles none]");
+                eprintln!("usage: dialtoned [--listen ADDR:PORT] [--data world.json] [--name NAME] [--owner PUBKEY]\n                 [--max PLAYERS] [--shared MEGABYTES] [--tiles SHEET.png | --tiles none]");
                 std::process::exit(2);
             }
         }
@@ -1055,10 +1064,11 @@ fn main() {
         None => println!("owner:     unclaimed - the first key to log in becomes the owner"),
     }
 
-    let state = Arc::new(Mutex::new(State { world, made: BTreeMap::new(), clients: HashMap::new(), next_id: 1, path: data, ident: ident.clone(), xfers: HashMap::new(), next_xfer: 1, uploads: HashMap::new(), jukes: HashMap::new(), tables: HashMap::new(), max_players, dirty: false }));
+    let state = Arc::new(Mutex::new(State { world, made: BTreeMap::new(), clients: HashMap::new(), next_id: 1, path: data, ident: ident.clone(), xfers: HashMap::new(), next_xfer: 1, uploads: HashMap::new(), jukes: HashMap::new(), tables: HashMap::new(), max_players, cabs: BTreeMap::new(), shared_max, dirty: false }));
     {
         let mut st = state.lock().unwrap();
         st.load_made();
+        st.load_cabinets();
         // songs that were still arriving when we last stopped
         for p in std::fs::read_dir(st.path.with_extension("music")).into_iter().flatten().flatten().map(|e| e.path()) {
             if p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("new-")) {
@@ -1127,8 +1137,8 @@ fn serve(stream: TcpStream, state: Arc<Mutex<State>>, ident: Arc<Identity>) -> s
     let world_eph = eph.public_hex();
     write_msg(&mut out, &S2C::Hello { world_key: world_key.clone(), nonce: my_nonce.clone(), eph: world_eph.clone(), sig: ident.sign(&world_msg(&client_nonce, &client_eph, &world_eph)) })?;
     let Some((mut sealer, mut opener)) = eph.session(&client_eph, &world_eph, false) else { return Ok(()) };
-    let (key, nick, sig, look, sprite, visible_to, quiet) = match opener.recv(&mut rd)? {
-        C2S::Login { key, nick, sig, look, sprite, visible_to, quiet } => (key, nick, sig, look, sprite, visible_to, quiet),
+    let (key, nick, sig, look, sprite, visible_to, quiet, sync) = match opener.recv(&mut rd)? {
+        C2S::Login { key, nick, sig, look, sprite, visible_to, quiet, sync } => (key, nick, sig, look, sprite, visible_to, quiet, sync),
         C2S::Describe => {
             let about = {
                 let st = state.lock().unwrap();
@@ -1149,6 +1159,12 @@ fn serve(stream: TcpStream, state: Arc<Mutex<State>>, ident: Arc<Identity>) -> s
     }
     let name = format!("{}#{}", clean_nick(&nick), tag(&key));
 
+    if quiet && sync {
+        let world = state.lock().unwrap().world.name.clone();
+        sealer.send(&mut out, &S2C::Lobby { name: world, here: 0, friends: vec![], mails: vec![] })?;
+        stream.set_read_timeout(Some(Duration::from_secs(60)))?;
+        return cabinets::attend(&state, &key, &name, &mut sealer, &mut opener, &mut rd, &mut out);
+    }
     if quiet {
         let lobby = {
             let mut st = state.lock().unwrap();
@@ -1216,7 +1232,7 @@ fn serve(stream: TcpStream, state: Arc<Mutex<State>>, ident: Arc<Identity>) -> s
         st.cast(MAIN, &S2C::Join { player: player.clone() });
         println!("+ {}", player.name);
         let visible_to = visible_to.into_iter().take(500).collect();
-        st.clients.insert(id, Client { tx, player, room: MAIN.into(), visible_to, desk: None, feeds: VecDeque::new(), table: None, coin: None, sock: stream.try_clone()? });
+        st.clients.insert(id, Client { tx, player, room: MAIN.into(), visible_to, desk: None, feeds: VecDeque::new(), table: None, coin: None, lifted: None, sock: stream.try_clone()? });
         st.tell(id, &st.music_in(MAIN));
         let mails = st.take_mail(&key);
         if !mails.is_empty() {
@@ -1467,6 +1483,9 @@ fn handle(st: &mut State, id: u32, key: &str, msg: C2S, last_move: &mut Instant)
             let r = st.room_mut(id);
             let piece = Furn { id: r.furniture.iter().map(|f| f.id).max().unwrap_or(0) + 1, kind, x, y, flip };
             r.furniture.push(piece.clone());
+            if piece.kind == "cabinet" {
+                st.cab_placed(id, &room, piece.id);
+            }
             st.settle(&room);
             st.dirty = true;
             st.cast(&room, &S2C::Placed { piece });
@@ -1476,6 +1495,7 @@ fn handle(st: &mut State, id: u32, key: &str, msg: C2S, last_move: &mut Instant)
                 return st.info(id, "You can't move furniture here.");
             }
             let room = st.clients[&id].room.clone();
+            st.cab_lifted(id, &room, piece);
             st.room_mut(id).furniture.retain(|f| f.id != piece);
             st.settle(&room);
             st.dirty = true;
@@ -1494,6 +1514,7 @@ fn handle(st: &mut State, id: u32, key: &str, msg: C2S, last_move: &mut Instant)
             st.tables.entry(at.clone()).or_insert_with(|| Table { game: checkers::Game::default(), seats: [None, None], gave_up: None, moved: Instant::now(), told: false });
             st.show_table(&at, Some(id));
         }
+        C2S::Cabinet { .. } | C2S::CabinetPut { .. } | C2S::CabinetDo { .. } | C2S::CabinetOld { .. } => st.cab_msg(id, key, msg),
         C2S::LeaveTable => st.leave_table(id),
         C2S::Sit { .. } | C2S::StandUp | C2S::Computer | C2S::Play { .. } | C2S::Again => {
             let c = &st.clients[&id];
@@ -1774,7 +1795,7 @@ fn handle(st: &mut State, id: u32, key: &str, msg: C2S, last_move: &mut Instant)
             }
             st.tell(to, &S2C::FileChunk { xfer, data, last });
         }
-        C2S::Ping | C2S::Hello { .. } | C2S::Login { .. } | C2S::Describe => {}
+        C2S::Ping | C2S::Cab { .. } | C2S::Hello { .. } | C2S::Login { .. } | C2S::Describe => {}
     }
 }
 
@@ -1963,6 +1984,8 @@ fn on_desk(st: &mut State, id: u32, key: &str, t: &str, msg: C2S) {
 }
 
 fn command(st: &mut State, id: u32, is_owner: bool, cmd: &str) {
+    let key = st.clients[&id].player.key.clone();
+    let key = key.as_str();
     let mut parts = cmd.splitn(2, ' ');
     let verb = parts.next().unwrap_or("");
     let rest = parts.next().unwrap_or("").trim();
@@ -1978,13 +2001,14 @@ fn command(st: &mut State, id: u32, is_owner: bool, cmd: &str) {
         }
         "help" => {
             st.info(id, "Anyone: /who  /msg NAME TEXT  /mail NAME TEXT  /friend NAME  /send NAME FILE  /accept  /decline  /pickup");
-            st.info(id, "Builders: /note TEXT  /board NAME  /doc NAME  /share (let everyone edit the one you stand on)");
+            st.info(id, "Builders: /note TEXT  /board NAME  /doc NAME  /share (let everyone edit the one you stand on)  /cabinet NAME");
             if is_owner {
                 st.info(id, "Owner: /keeper NAME (lets them build in the room you are in)  /homes (visitors may make their own room with /home)");
                 st.info(id, "Owner: /door ROOM  /undoor  /rooms  /portal ADDR LABEL  /unportal  /name NAME  /item KIND NAME  /drops");
                 st.info(id, "Owner: /builder NAME  /builders  /kick NAME  /ban NAME  /unban KEY  /bans");
             }
         }
+        "cabinet" => st.name_cabinet(id, key, rest),
         "door" => {
             let name = clean_text(rest, 24);
             if name.is_empty() || name == "outside" {

@@ -1,0 +1,469 @@
+//! dtsync - keeps folders on this computer in step with filing cabinets in
+//! Dialtone worlds, whether or not you are visiting them.
+//!
+//! It runs in the background and needs no screen: `dtsync --once` does it a
+//! single time, and `dtsync --status` says how each folder is doing.
+
+mod folder;
+
+use dtnet::shared::{self, Kept, Status};
+use dtnet::{Me, Wire};
+use folder::{Folder, Seen};
+use proto::cabinet::{clash, decide, Ask, Base, Entry, Reply, Step, CAB_FILE_MAX};
+use proto::*;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::mpsc::{channel, Sender};
+use std::time::{Duration, Instant};
+
+const EVERY: Duration = Duration::from_secs(2);
+const SETTLE: Duration = Duration::from_millis(1500);
+
+/// The connection to a world broke; anything else is told to the person.
+struct Broken(String);
+
+impl From<String> for Broken {
+    fn from(s: String) -> Broken {
+        Broken(s)
+    }
+}
+
+fn answer(w: &mut Wire, id: &str) -> Result<Reply, Broken> {
+    match w.recv()? {
+        S2C::Cab { id: i, reply } if i == id => Ok(reply),
+        S2C::Error { text } => Err(Broken(text)),
+        _ => Err(Broken("the world sent something odd".into())),
+    }
+}
+
+fn ask(w: &mut Wire, id: &str, ask: Ask) -> Result<Reply, Broken> {
+    w.send(&C2S::Cab { id: id.into(), ask })?;
+    answer(w, id)
+}
+
+/// What we know of one cabinet while we run.
+#[derive(Default)]
+struct Track {
+    folder: Option<Folder>,
+    mark: String,
+    remote: BTreeMap<String, Entry>,
+    /// files that would not go, and when to try again
+    later: HashMap<String, (Instant, String)>,
+    status: Option<Status>,
+    /// gone from our folder when we last looked
+    missing: BTreeSet<String>,
+}
+
+/// What others did, for one notice.
+#[derive(Default)]
+struct News {
+    came: Vec<(String, String)>,
+    went: Vec<(String, String)>,
+    aside: Vec<String>,
+}
+
+fn list(files: &[(String, String)]) -> String {
+    let short = |p: &str| p.rsplit('/').next().unwrap_or(p).to_string();
+    match files {
+        [one] => short(&one.0),
+        [a, b] => format!("{} and {}", short(&a.0), short(&b.0)),
+        _ => format!("{} files", files.len()),
+    }
+}
+
+impl News {
+    fn lines(&self, first: bool) -> Vec<String> {
+        let who = |f: &[(String, String)]| {
+            let names: BTreeSet<String> = f.iter().map(|x| clean_text(x.1.split('#').next().unwrap_or(""), 20)).collect();
+            if names.len() == 1 { names.into_iter().next().unwrap() } else { format!("{} people", names.len()) }
+        };
+        let mut v = vec![];
+        if first && !self.came.is_empty() {
+            v.push(format!("Your copy is ready: {} came.", list(&self.came)));
+        } else if !self.came.is_empty() {
+            v.push(format!("{} put in {}.", who(&self.came), list(&self.came)));
+        }
+        if !self.went.is_empty() {
+            let it = if self.went.len() == 1 { "It" } else { "They" };
+            v.push(format!("{} removed {}. {it} can be brought back at the cabinet.", who(&self.went), list(&self.went)));
+        }
+        for a in self.aside.iter().take(3) {
+            v.push(format!("Someone else changed the same file. Your version is now \"{a}\"."));
+        }
+        v
+    }
+}
+
+/// Bring one file from the world.
+fn fetch(w: &mut Wire, id: &str, hash: &str, size: u64) -> Result<Option<Vec<u8>>, Broken> {
+    let mut data = Vec::with_capacity(size as usize);
+    let (mut asked, mut waiting) = (0u64, 0);
+    let mut whole = true;
+    while waiting > 0 || (asked < size && whole) {
+        // several questions on the way at once, so distance costs little
+        while waiting < 8 && asked < size && whole {
+            w.send(&C2S::Cab { id: id.into(), ask: Ask::Fetch { hash: hash.into(), at: asked } })?;
+            asked += FILE_CHUNK as u64;
+            waiting += 1;
+        }
+        waiting -= 1;
+        match answer(w, id)? {
+            Reply::Piece { data: d } if whole => match unhex(&d) {
+                Some(b) if !b.is_empty() && data.len() + b.len() <= size as usize => data.extend(b),
+                _ => whole = false,
+            },
+            _ => whole = false,
+        }
+    }
+    Ok((whole && data.len() as u64 == size && sha256_hex(&data) == hash).then_some(data))
+}
+
+/// Send one of ours.
+fn store(w: &mut Wire, id: &str, path: &str, base: Option<String>, seen: &Seen, data: &[u8]) -> Result<Reply, Broken> {
+    let r = ask(w, id, Ask::Store { path: path.into(), base, hash: seen.hash.clone(), size: seen.size })?;
+    if !matches!(r, Reply::Ready) {
+        return Ok(r);
+    }
+    for c in data.chunks(FILE_CHUNK) {
+        w.send(&C2S::Cab { id: id.into(), ask: Ask::Chunk { data: hex(c) } })?;
+    }
+    answer(w, id)
+}
+
+/// Bring one folder and its cabinet closer together. Returns whether there
+/// is more to do at once.
+fn round(w: &mut Wire, k: &Kept, t: &mut Track, settle: Duration, tell: &mut dyn FnMut(&str, String)) -> Result<bool, Broken> {
+    let lost = "its folder was moved, removed or isn't mounted, so nothing is being synced. Put it back, or press K twice at the cabinet to start afresh.";
+    if t.folder.as_ref().is_none_or(|f| f.dir != k.dir || !f.there()) {
+        *t = Track { status: t.status.take(), folder: Folder::open(k), ..Track::default() };
+    }
+    let Some(f) = t.folder.as_mut() else {
+        set_status(k, t, false, lost.into());
+        return Ok(false);
+    };
+    match ask(w, &k.id, Ask::List { mark: t.mark.clone() })? {
+        Reply::Same => {}
+        Reply::List { mark, files, .. } => {
+            let good = |e: &Entry| e.hash.as_ref().is_none_or(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()));
+            t.remote = files.into_iter().filter(good).map(|e| (e.path.clone(), e)).collect();
+            t.mark = mark;
+            t.later.clear();
+        }
+        Reply::Shut => {
+            set_status(k, t, false, "you no longer share this cabinet, or it is gone. Your files stay here.".into());
+            return Ok(false);
+        }
+        _ => return Err(Broken("the world sent something odd".into())),
+    }
+    let first = f.memory.files.is_empty();
+    let scan = f.scan(settle);
+    // look once more that it's the right folder: a disk may have gone away
+    // while we were reading it, which must not look like an emptied folder
+    if !f.there() {
+        set_status(k, t, false, lost.into());
+        return Ok(false);
+    }
+    let paths: BTreeSet<String> = f.memory.files.keys().chain(scan.files.keys()).chain(t.remote.keys()).cloned().collect();
+    let mut steps: Vec<(String, Step)> = vec![];
+    for p in paths {
+        if scan.is_unsure(&p) {
+            continue;
+        }
+        let s = decide(f.memory.files.get(&p), scan.files.get(&p).map(|s| s.hash.as_str()), t.remote.get(&p));
+        if s != Step::Nothing {
+            steps.push((p, s));
+        }
+    }
+    // some programs save by removing a file and writing it anew, so one that
+    // is gone is believed only the second time
+    let missing: BTreeSet<String> = steps.iter().filter(|s| matches!(s.1, Step::Remove(_))).map(|s| s.0.clone()).collect();
+    let before = std::mem::replace(&mut t.missing, missing);
+    let all = steps.len();
+    steps.retain(|(p, s)| !matches!(s, Step::Remove(_)) || before.contains(p));
+    let waiting = steps.len() != all;
+    // clear the way first: a file may be making room for a folder
+    steps.sort_by_key(|(_, s)| match s {
+        Step::Remove(_) | Step::Discard | Step::Forget | Step::Agree => 0,
+        Step::Store(_) | Step::Conflict => 1,
+        _ => 2,
+    });
+    let mut left: BTreeSet<String> = BTreeSet::new();
+    let me = dtnet::nick();
+    let (mut news, mut moved, mut again) = (News::default(), false, scan.busy || waiting);
+    let mut problems = scan.problems.clone();
+    let todo = steps.iter().filter(|s| !matches!(s.1, Step::Agree | Step::Forget)).count();
+    for (i, (path, step)) in steps.into_iter().enumerate() {
+        if let Some((when, why)) = t.later.get(&path) {
+            if Instant::now() < *when {
+                problems.push(why.clone());
+                continue;
+            }
+        }
+        if i % 25 == 24 {
+            let _ = t.folder.as_ref().unwrap().save();
+        }
+        if todo > 3 && i % 5 == 0 {
+            set_status(k, t, true, format!("working: about {} files to go", todo.saturating_sub(i)));
+        }
+        let f = t.folder.as_mut().unwrap();
+        let seen = scan.files.get(&path);
+        let mut failed: Option<String> = None;
+        moved = true;
+        match step {
+            Step::Nothing => {}
+            Step::Agree => {
+                if let (Some(s), Some(e)) = (seen, t.remote.get(&path)) {
+                    f.agree(&path, s, e.n);
+                }
+            }
+            Step::Forget => {
+                f.memory.files.remove(&path);
+            }
+            Step::Discard => {
+                let by = t.remote.get(&path).map(|e| e.by.clone()).unwrap_or_default();
+                if seen.is_some_and(|s| f.discard(&path, s)) {
+                    news.went.push((path.clone(), by));
+                } else {
+                    again = true;
+                }
+            }
+            Step::Remove(base) => match ask(w, &k.id, Ask::Remove { path: path.clone(), base })? {
+                Reply::Stored { .. } => {
+                    f.memory.files.remove(&path);
+                    if let Some(e) = t.remote.get_mut(&path) {
+                        e.hash = None;
+                    }
+                    again = true;
+                }
+                Reply::No { why } => failed = Some(format!("{path} could not be removed: {why}")),
+                _ => again = true,
+            },
+            Step::Store(base) => {
+                let Some(s) = seen else { continue };
+                // a file of ours where the others have a folder, or the
+                // other way round: both stay, ours under another name
+                if let Some(other) = t.remote.values().find(|e| e.hash.is_some() && clash(&e.path, &path)).map(|e| e.path.clone()) {
+                    let at = if path.len() > other.len() { other } else { path.clone() };
+                    if let Some(name) = f.set_aside(&path, &at, s, &me) {
+                        news.aside.push(name);
+                        left.insert(path.clone());
+                    }
+                    t.later.clear();
+                    again = true;
+                    continue;
+                }
+                let Some(data) = f.read(&path, s) else {
+                    again = true;
+                    continue;
+                };
+                match store(w, &k.id, &path, base, s, &data)? {
+                    Reply::Stored { n } => {
+                        f.memory.files.insert(path.clone(), Base { hash: s.hash.clone(), n, size: s.size, mtime: s.mtime });
+                        again = true;
+                    }
+                    Reply::No { why } => failed = Some(format!("{path} was not taken: {}", clean_text(&why, 100))),
+                    _ => again = true,
+                }
+            }
+            Step::Conflict => match seen.and_then(|s| f.set_aside(&path, &path, s, &me)) {
+                // the world's version comes in the next round
+                Some(name) => {
+                    news.aside.push(name);
+                    again = true;
+                }
+                None => again = true,
+            },
+            Step::Fetch => {
+                let Some(e) = t.remote.get(&path).cloned() else { continue };
+                let Some(hash) = e.hash.clone() else { continue };
+                if e.size > CAB_FILE_MAX {
+                    failed = Some(format!("{path} is too big"));
+                } else if scan.files.keys().any(|p| clash(p, &path) && !left.contains(p) && f.memory.files.contains_key(p)) {
+                    failed = Some(format!("{path} can't be put next to what is in your folder"));
+                } else {
+                    match fetch(w, &k.id, &hash, e.size)? {
+                        // most likely replaced while we were fetching it
+                        None => failed = Some(format!("{path} did not arrive whole")),
+                        Some(data) => match f.write(&path, &data, &hash, e.n, e.time, seen) {
+                            Ok(true) => news.came.push((path.clone(), e.by)),
+                            Ok(false) => again = true,
+                            Err(e) => failed = Some(e),
+                        },
+                    }
+                }
+            }
+        }
+        match failed {
+            Some(why) => {
+                let why = clean_text(&why, 200);
+                problems.push(why.clone());
+                t.later.insert(path, (Instant::now() + Duration::from_secs(30), why));
+            }
+            None => {
+                t.later.remove(&path);
+            }
+        }
+    }
+    let f = t.folder.as_ref().unwrap();
+    if moved {
+        if let Err(e) = f.save() {
+            problems.push(format!("can't write down what was synced: {e}"));
+        }
+    }
+    for l in news.lines(first) {
+        tell(&k.name, l);
+    }
+    let n = f.memory.files.len();
+    match problems.first() {
+        None if again => {}
+        None => set_status(k, t, true, format!("up to date, {n} file{}", if n == 1 { "" } else { "s" })),
+        Some(p) if problems.len() == 1 => set_status(k, t, false, p.clone()),
+        Some(p) => set_status(k, t, false, format!("{p} (and {} more)", problems.len() - 1)),
+    }
+    Ok(again)
+}
+
+fn set_status(k: &Kept, t: &mut Track, ok: bool, text: String) {
+    let s = Status { ok, text };
+    if t.status.as_ref() != Some(&s) {
+        shared::set_status(&k.id, &s);
+        t.status = Some(s);
+    }
+}
+
+fn connect(k: &Kept, id: &Identity) -> Result<Wire, String> {
+    let mut w = dtnet::dial(&k.addr, Some(&k.world_key), Duration::from_secs(8))?;
+    let me = Me { nick: dtnet::nick(), ..Me::default() };
+    match dtnet::login_sync(&mut w, &k.addr, id, &me)? {
+        S2C::Lobby { .. } => {}
+        _ => return Err("that world is too old for shared folders".into()),
+    }
+    // files can take a while to be written down at the other end
+    w.stream.set_read_timeout(Some(Duration::from_secs(60))).map_err(|e| e.to_string())?;
+    Ok(w)
+}
+
+/// Look after all we keep from one world, until we keep nothing from it.
+fn tend(world_key: String, tell: Sender<(String, String)>) {
+    let Ok(id) = dtnet::identity() else { return };
+    let mut wire: Option<Wire> = None;
+    let mut tracks: HashMap<String, Track> = HashMap::new();
+    let mut wait = 5;
+    loop {
+        let mine: Vec<Kept> = shared::kept().into_iter().filter(|k| k.world_key == world_key).collect();
+        let Some(any) = mine.first() else { return };
+        tracks.retain(|i, _| mine.iter().any(|k| k.id == *i));
+        let r = match wire.take().map_or_else(|| connect(any, &id), Ok) {
+            Err(e) => Err(Broken(e)),
+            Ok(mut w) => {
+                let mut busy = false;
+                let r = mine.iter().try_for_each(|k| {
+                    let t = tracks.entry(k.id.clone()).or_default();
+                    busy |= round(&mut w, k, t, SETTLE, &mut |a, b| drop(tell.send((a.into(), b))))?;
+                    Ok(())
+                });
+                r.map(|()| {
+                    wire = Some(w);
+                    busy
+                })
+            }
+        };
+        match r {
+            Ok(busy) => {
+                wait = 5;
+                std::thread::sleep(if busy { Duration::from_millis(300) } else { EVERY });
+            }
+            Err(Broken(e)) => {
+                for k in &mine {
+                    let t = tracks.entry(k.id.clone()).or_default();
+                    // what was on its way is not lost, only later
+                    set_status(k, t, false, format!("can't reach {} ({}). It will go on by itself.", clean_text(&k.world, 40), clean_text(&e, 80)));
+                }
+                std::thread::sleep(Duration::from_secs(wait));
+                wait = (wait * 2).min(60);
+            }
+        }
+    }
+}
+
+fn once() -> bool {
+    let Ok(id) = dtnet::identity() else { return false };
+    let mut fine = true;
+    for k in shared::kept() {
+        let mut t = Track::default();
+        let r = connect(&k, &id).map_err(Broken).and_then(|mut w| {
+            for _ in 0..20 {
+                if !round(&mut w, &k, &mut t, Duration::ZERO, &mut |a, b| println!("{a}: {b}"))? {
+                    break;
+                }
+            }
+            Ok(())
+        });
+        if let Err(Broken(e)) = r {
+            set_status(&k, &mut t, false, format!("can't reach {}: {}", clean_text(&k.world, 40), clean_text(&e, 80)));
+        }
+        fine &= report(&k);
+    }
+    fine
+}
+
+fn report(k: &Kept) -> bool {
+    let s = shared::status(&k.id).unwrap_or(Status { ok: false, text: "not synced yet".into() });
+    println!("{} in {}: {}\n    {}", clean_text(&k.name, 40), clean_text(&k.world, 40), s.text, k.dir.display());
+    s.ok
+}
+
+/// Only one of us at a time. The lock goes when the program does.
+fn alone() -> Option<std::fs::File> {
+    use std::os::fd::AsRawFd;
+    let _ = std::fs::create_dir_all(shared::dir());
+    let f = std::fs::File::create(shared::dir().join("lock")).ok()?;
+    (unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0).then_some(f)
+}
+
+fn main() {
+    let arg = std::env::args().nth(1);
+    match arg.as_deref() {
+        None | Some("--once") => {}
+        Some("--status") => {
+            let all: Vec<bool> = shared::kept().iter().map(report).collect();
+            std::process::exit(if all.iter().all(|b| *b) { 0 } else { 1 })
+        }
+        _ => {
+            eprintln!("usage: dtsync [--once | --status]");
+            std::process::exit(2)
+        }
+    }
+    let Some(_lock) = alone() else {
+        eprintln!("dtsync is already running.");
+        std::process::exit(if arg.is_some() { 1 } else { 0 })
+    };
+    if arg.is_some() {
+        std::process::exit(if once() { 0 } else { 1 })
+    }
+    // notices are nice to have; without a screen it works all the same
+    let ui = dtui::Ui::new().ok();
+    let (tx, rx) = channel();
+    let mut tending: HashMap<String, std::thread::JoinHandle<()>> = HashMap::new();
+    loop {
+        tending.retain(|_, t| !t.is_finished());
+        for k in shared::kept() {
+            tending.entry(k.world_key.clone()).or_insert_with(|| {
+                let tx = tx.clone();
+                std::thread::spawn(move || tend(k.world_key, tx))
+            });
+        }
+        for (name, text) in rx.try_iter() {
+            if let Some(ui) = &ui {
+                ui.notify(&clean_text(&name, 40), &text, dtui::Go::Nowhere);
+            }
+        }
+        // the desktop we belong to has been closed
+        if let Some(ui) = &ui {
+            use x11rb::protocol::xproto::ConnectionExt;
+            if ui.conn.get_input_focus().ok().and_then(|c| c.reply().ok()).is_none() {
+                return;
+            }
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}

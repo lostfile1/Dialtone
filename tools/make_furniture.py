@@ -253,6 +253,13 @@ for y in range(4):
     for x in range(6):
         d.rectangle((2 + x * 2, 2 + y * 2, 3 + x * 2, 3 + y * 2), fill=CRM if (x + y) % 2 else (70, 42, 24))
 dots(im, RED, (4, 2), (8, 2)); dots(im, WHT, (6, 8), (10, 8))
+# filing cabinet
+im, d = piece(1, 2)
+box(d, 1, 2, 14, 30, GRY, hi=GRY3); d.line((13, 4, 13, 29), fill=GRY2)
+for y in (5, 13, 21):
+    box(d, 3, y, 12, y + 7, GRY3, edge=GRY2, hi=WHT)
+    d.rectangle((6, y + 1, 9, y + 2), fill=CRM, outline=None); d.line((5, y + 5, 10, y + 5), fill=K)
+box(d, 3, 0, 11, 3, YEL, hi=CRM); dots(im, K, (2, 31), (13, 31))
 
 ROWS = (len(cells) + 7) // 8
 sheet = Image.new("RGBA", (8 * 48, ROWS * 64), (0, 0, 0, 0))

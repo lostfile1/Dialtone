@@ -5,6 +5,7 @@
 //! your inventory - which is your real hard drive, with the items worlds
 //! gave you kept in it as ordinary files.
 
+mod cabinet;
 mod chat;
 mod desk;
 mod draw;
@@ -104,6 +105,9 @@ enum News {
 }
 
 struct App {
+    cab: cabinet::Cab,
+    /// where the world we are in is
+    addr: String,
     games: games::Games,
     sound: music::Sound,
     /// for noticing that Settings has changed something
@@ -283,6 +287,7 @@ fn main() -> Res<()> {
     let furnish = furnish::Furnish::new(&ui, win)?;
     let (news_tx, news_rx) = channel();
     let mut app = App {
+        cab: cabinet::Cab::default(), addr: String::new(),
         games: games::Games::new(&ui, &keys)?, sound: music::Sound::new(), a_reload: ui.atom("_DT_RELOAD"), chat, desk, furnish, log: vec![], alerts: vec![], heard: (0, Instant::now()), pos: (44, 58),
         ui, win, buf, w, h, ident, me, nick: dtnet::nick(), screen: Screen::Menu, bookmarks: dtnet::bookmarks(), friends: dtnet::friends(), whereabouts: vec![],
         share: dtui::setting("share").as_deref() == Some("on"), sel: 0, input: String::new(), msg: String::new(), frame: 0, look: Look::default(), sprite: None,
@@ -383,6 +388,7 @@ fn main() -> Res<()> {
         app.raise_alerts();
         app.mind_volume();
         app.pump_desk();
+        dirty |= app.pump_cabinet();
         app.pump_game();
         app.draw_game();
         app.draw_desk();
@@ -451,6 +457,9 @@ impl App {
                 self.close_desk();
                 self.close_game();
                 self.drop_transfers();
+                self.cab.moved_on();
+                self.addr = addr.to_string();
+                dtnet::shared::found_at(&s.world_key, addr);
                 self.sound.moved_on();
                 if matches!(self.screen, Screen::World(_)) {
                     self.sound_here(dtsound::Fx::Portal, 0.5);
@@ -736,6 +745,7 @@ impl App {
                     self.furniture_changed();
                     self.sound_here(dtsound::Fx::Door, 0.55);
                     self.games_left_behind();
+                    self.cab.moved_on();
                 }
             }
             S2C::Chat { from, text } => {
@@ -825,6 +835,7 @@ impl App {
             m @ (S2C::Board { .. } | S2C::Drawn { .. } | S2C::Erased { .. } | S2C::Wiped { .. } | S2C::Doc { .. } | S2C::Edited { .. } | S2C::Cursor { .. } | S2C::Seats { .. } | S2C::ThingGone { .. } | S2C::History { .. } | S2C::Version { .. }) => self.desk_msg(m),
             m @ (S2C::Placed { .. } | S2C::Unplaced { .. } | S2C::Catalogue { .. } | S2C::Uploaded { .. } | S2C::Discarded { .. } | S2C::Made { .. }) => self.furn_msg(m),
             m @ (S2C::Table { .. } | S2C::TableGone | S2C::Coin { .. } | S2C::Scores { .. }) => self.game_msg(m),
+            m @ (S2C::Cabinet { .. } | S2C::CabinetOld { .. }) => self.cabinet_msg(m),
             m @ (S2C::Tracks { .. } | S2C::Music { .. } | S2C::TrackChunk { .. }) => self.music_msg(m),
             m => self.file_msg(m),
         }
@@ -1060,6 +1071,9 @@ impl App {
                 if let Some((kind, piece, _, _)) = self.game_near() {
                     return self.open_game(&kind, piece);
                 }
+                if let Some(piece) = self.cabinet_near() {
+                    return self.open_cabinet(piece);
+                }
             }
             if s.items.iter().any(|i| Some((i.x, i.y)) == spot && i.thing.is_some()) {
                 self.desk.asked = true;
@@ -1194,6 +1208,13 @@ impl App {
                 s.path = path.into();
             }
             return self.open_game(&kind, piece);
+        }
+        if let Some((piece, gx, gy)) = self.cabinet_at(tx, ty) {
+            let path = route(s, gx, gy);
+            if let Screen::World(s) = &mut self.screen {
+                s.path = path.into();
+            }
+            return self.open_cabinet(piece);
         }
         // the jukebox stands a tile taller than its floor
         if self.jukebox().is_some_and(|(jx, jy)| tx == jx && (ty == jy || ty == jy - 1)) {

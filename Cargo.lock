@@ -299,6 +299,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "dtsync"
+version = "0.1.0"
+dependencies = [
+ "dtnet",
+ "dtui",
+ "libc",
+ "proto",
+ "serde",
+ "serde_json",
+ "x11rb",
+]
+
+[[package]]
 name = "dtui"
 version = "0.1.0"
 dependencies = [

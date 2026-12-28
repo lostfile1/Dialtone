@@ -14,6 +14,12 @@ pub enum Overlay {
     Friends(usize),
     Explore(usize),
     Jukebox(usize),
+    /// a filing cabinet; the earlier versions of a file in it; who shares
+    /// it; and choosing whom to add
+    Cabinet(usize),
+    CabOld(String, usize),
+    CabPeople(usize),
+    CabAdd(usize),
     /// the furniture picker, which draws itself
     Furnish,
 }
@@ -196,6 +202,10 @@ impl App {
                 foot: vec!["Enter: go to them   L: letter   X: remove   R: look again", if self.share { "S: friends CAN see where you are (from your next visit)" } else { "S: friends can NOT see where you are" }],
             },
             Overlay::Jukebox(sel) => self.jukebox_list(*sel),
+            Overlay::Cabinet(sel) => self.cabinet_list(*sel),
+            Overlay::CabOld(path, sel) => self.cab_old_list(path, *sel),
+            Overlay::CabPeople(sel) => self.cab_people_list(*sel),
+            Overlay::CabAdd(sel) => self.cab_add_list(*sel),
             Overlay::Explore(sel) => List {
                 title: if self.exploring { "Explore (following portals...)".into() } else { format!("Explore: {} worlds", self.found.len()) },
                 rows: self.found.iter().map(|f| row(f.name.clone(), format!("{} here  via {}", f.here, f.via.chars().take(16).collect::<String>()), Icon::None)).collect(),
@@ -219,7 +229,7 @@ impl App {
         Boxed { x, y: y + ch + 14, w, full_h, row_h, rows, top: (l.sel + 1).saturating_sub(rows as usize) }
     }
 
-    fn others(&self) -> Vec<(u32, String)> {
+    pub fn others(&self) -> Vec<(u32, String)> {
         let Screen::World(s) = &self.screen else { return vec![] };
         let mut v: Vec<(u32, String)> = s.players.values().filter(|p| p.id != s.you).map(|p| (p.id, p.name.clone())).collect();
         v.sort_by(|a, b| a.1.cmp(&b.1));
@@ -238,7 +248,7 @@ impl App {
     fn set_sel(&mut self, i: usize) {
         match &mut self.overlay {
             Overlay::Bag => self.bag.sel = i,
-            Overlay::GiveTo(s) | Overlay::Person(_, s) | Overlay::Friends(s) | Overlay::Explore(s) | Overlay::Jukebox(s) => *s = i,
+            Overlay::GiveTo(s) | Overlay::Person(_, s) | Overlay::Friends(s) | Overlay::Explore(s) | Overlay::Jukebox(s) | Overlay::Cabinet(s) | Overlay::CabOld(_, s) | Overlay::CabPeople(s) | Overlay::CabAdd(s) => *s = i,
             Overlay::None | Overlay::Wardrobe(_) | Overlay::Furnish => {}
         }
     }
@@ -255,7 +265,7 @@ impl App {
         if y >= g.y && y < g.y + g.rows * g.row_h && i < l.rows.len() {
             // first click selects, a click on the selection does it; short
             // menus of actions do it straight away
-            if i == l.sel || matches!(self.overlay, Overlay::Person(..) | Overlay::GiveTo(_)) {
+            if i == l.sel || matches!(self.overlay, Overlay::Person(..) | Overlay::GiveTo(_) | Overlay::CabAdd(_)) {
                 self.set_sel(i);
                 self.choose();
             } else {
@@ -271,7 +281,14 @@ impl App {
             Key::Up => self.set_sel(l.sel.saturating_sub(1)),
             Key::Down => self.set_sel((l.sel + 1).min(n.saturating_sub(1))),
             Key::Enter if n > 0 => self.choose(),
-            Key::Escape => self.overlay = if matches!(self.overlay, Overlay::GiveTo(_)) { Overlay::Bag } else { Overlay::None },
+            Key::Escape => {
+                self.overlay = match self.overlay {
+                    Overlay::GiveTo(_) => Overlay::Bag,
+                    Overlay::CabOld(..) | Overlay::CabPeople(_) => Overlay::Cabinet(0),
+                    Overlay::CabAdd(_) => Overlay::CabPeople(0),
+                    _ => Overlay::None,
+                }
+            }
             Key::Backspace if self.overlay == Overlay::Bag => {
                 if let Some(p) = self.bag.dir.parent().map(|p| p.to_path_buf()) {
                     self.cd(p);
@@ -317,6 +334,7 @@ impl App {
             }
             (Overlay::Bag, 'i') => self.overlay = Overlay::None,
             (Overlay::Jukebox(_), c) => self.jukebox_char(c, sel),
+            (Overlay::Cabinet(_) | Overlay::CabOld(..) | Overlay::CabPeople(_) | Overlay::CabAdd(_), c) => self.cabinet_char(c, sel),
             (Overlay::Friends(_), 's') => {
                 self.share = !self.share;
                 dtui::set_setting("share", if self.share { "on" } else { "off" });
@@ -394,6 +412,7 @@ impl App {
                 }
             }
             Overlay::Jukebox(sel) => self.jukebox_choose(sel),
+            Overlay::Cabinet(_) | Overlay::CabOld(..) | Overlay::CabPeople(_) | Overlay::CabAdd(_) => self.cabinet_choose(),
             Overlay::Explore(sel) => {
                 if let Some(f) = self.found.get(sel).cloned() {
                     self.go(&f.addr, Some(&f.key));

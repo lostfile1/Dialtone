@@ -31,6 +31,7 @@ to live in it from.
 | `dtdesk`     | Desktop icons |
 | `dtapps`     | Picks applications to make shortcuts to |
 | `dtfurn`     | Furniture Maker, a small pixel editor |
+| `dtsync`     | Keeps shared folders in step, in the background |
 | `dtfiles`    | File manager |
 | `dtsettings` | Colours, clock, nickname, key backup |
 | `proto`, `dtnet`, `dtui`, `dtlaunch`, `dtsound` | Libraries: protocol and crypto, client networking and records, drawing, shortcuts |
@@ -124,7 +125,7 @@ A visitor can have a room to decorate in two ways:
 ![room](screenshot-room.png)
 
 Press B to build, then F (or U at any time) for the furniture list. There are
-36 pieces to start with.
+37 pieces to start with.
 
 - **Click** puts the piece down, and again for another. The outline is red
   where it won't fit. **R** turns it round.
@@ -181,6 +182,33 @@ beside it.
 
 The world referees both. It checks each checkers move, and it plays your
 arcade game again from the keys you pressed, so a made-up score is refused.
+
+### Shared folders
+
+![cabinet](screenshot-cabinet.png)
+
+A **filing cabinet** holds a folder that a group keeps together. Put one in a
+room from the furniture list, click it and give it a name. Then:
+
+- **K** keeps the folder on your computer, in `~/Dialtone/Shared`. From then
+  on it is an ordinary folder: whatever anyone adds, changes or removes in it
+  reaches everyone else in a few seconds.
+- **P** shows who shares it. Whoever set it up adds people who are in the
+  room (**A**), takes them out (**X**), or lets anyone who comes to it join.
+- **H** on a file shows its earlier versions, to bring one back. **U** on a
+  removed file brings back everything that person removed at the time.
+
+You don't have to be in the world, or have it open: `dtsync` works in the
+background while you are logged in. What you change offline goes out later.
+
+It is careful with your files. If two people change the same file, both
+versions stay, one as `plan (mira's copy).txt`. If your folder is thrown away,
+or its disk isn't there, syncing stops; it is never taken to mean "remove
+everything for everyone". The world keeps the last 5 versions of each file,
+and removed files, for 30 days while there is space.
+
+On a machine without a screen, `dtsync` runs on its own, `dtsync --once`
+syncs a single time, and `dtsync --status` says how each folder is doing.
 
 ### Whiteboards and documents
 
@@ -291,6 +319,8 @@ TCP, one message per line; see `crates/proto/src/lib.rs`.
 3. The client sends `Login`, signed over the world's key and both session
    keys. A `quiet` login only collects and leaves mail. `Describe` instead of
    `Login` asks a world's name, headcount and portals without saying who asks.
+   A quiet login with `sync` stays open for `dtsync`, which then only talks
+   about cabinets (see `crates/proto/src/cabinet.rs`).
 
 Private messages and letters are sealed with a key only the two people can
 derive, and carry the sender and time inside the seal.
@@ -323,4 +353,8 @@ derive, and carry the sender and time inside the seal.
 - Checkers games are forgotten when the world restarts; arcade scores are kept.
 - The world can tell a made-up arcade score from a played one, but not a
   person from a program that plays well.
+- Shared folders: files up to 64 MB, 1,500 to a cabinet, 1 GB for the whole
+  world (`dialtoned --shared MEGABYTES` changes that). Links, hidden files and
+  empty folders are not shared. The host can read what is in a cabinet.
+- Someone taken out of a cabinet keeps the files they already have.
 - X11 only.

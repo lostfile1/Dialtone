@@ -3,6 +3,7 @@
 //! All of it is plain files on the user's disk.
 
 pub mod furniture;
+pub mod shared;
 
 use proto::*;
 use serde::{Deserialize, Serialize};
@@ -266,9 +267,18 @@ pub struct Me {
 
 /// Log in on a fresh wire, and from now on remember this world's key.
 pub fn login(w: &mut Wire, addr: &str, id: &Identity, me: &Me, quiet: bool) -> Result<S2C, String> {
+    login_as(w, addr, id, me, quiet, false)
+}
+
+/// Log in without going inside, to keep shared folders in step.
+pub fn login_sync(w: &mut Wire, addr: &str, id: &Identity, me: &Me) -> Result<S2C, String> {
+    login_as(w, addr, id, me, true, true)
+}
+
+fn login_as(w: &mut Wire, addr: &str, id: &Identity, me: &Me, quiet: bool, sync: bool) -> Result<S2C, String> {
     remember_key(addr, &w.world_key);
     let sig = id.sign(&login_msg(&w.their_nonce, &w.world_key, &w.my_eph, &w.world_eph));
-    w.send(&C2S::Login { key: id.public_hex(), nick: me.nick.clone(), sig, look: me.look, sprite: me.sprite.clone(), visible_to: me.visible_to.clone(), quiet })?;
+    w.send(&C2S::Login { key: id.public_hex(), nick: me.nick.clone(), sig, look: me.look, sprite: me.sprite.clone(), visible_to: me.visible_to.clone(), quiet, sync })?;
     match w.recv()? {
         S2C::Error { text } => Err(text),
         m => Ok(m),
