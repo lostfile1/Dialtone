@@ -200,7 +200,9 @@ fn fishing_digging_and_growing() {
     me.send(C2S::SetTile { x: side.0, y: side.1, tile: T_WATER });
     me.act(Act::Cast);
     let id = me.id;
-    assert_eq!(me.news("the line", |n| match n { News::Line { id: i, at } if *i == id => Some(*at), _ => None }), Some(side));
+    // in ours, or in a lake that was beside us already
+    let at = me.news("the line", |n| match n { News::Line { id: i, at } if *i == id => Some(*at), _ => None }).expect("a line in the water");
+    assert!((at.0 - x).abs() <= 2 && (at.1 - y).abs() <= 2 && me.tile(at.0, at.1) == T_WATER, "{at:?} from {:?}", (x, y));
     // too early
     me.act(Act::Reel);
     me.told("Nothing had bitten");
