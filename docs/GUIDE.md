@@ -38,13 +38,15 @@ That takes away the house such worlds began with.
 | Click a person | message, letter, give, befriend |
 | Enter or `/` | go to the chat window (Esc comes back) |
 | I | inventory |
-| Space | take what you are standing on |
+| Space | take what you are standing on; also fish, dig, water and pick, or look at a shelf |
 | F, M, E | friends, mail, explore |
 | J | the jukebox, if there is one |
 | Tab | wardrobe, including your own 16x16 `~/Dialtone/avatar.png` |
 | B | build, if you may: click to paint, `1`-`8` pick a tile |
 | Esc, twice | back to your list of worlds |
 | H | the homes in this world |
+| F4, in that list | read a home's page |
+| C | your finds: fish, things dug up, seeds |
 | N | a map; outdoors `+` and `-` go nearer and further |
 | Home | back to where people arrive |
 | V | talk out loud: tap for on and off, or hold it while you speak |
@@ -55,7 +57,8 @@ Anyone: `/who`, `/msg NAME TEXT`, `/r TEXT` (answer the last message),
 `/mail NAME TEXT`, `/friend NAME`, `/send NAME FILE`, `/accept`, `/decline`,
 `/pickup` (clear away something you put down), `/invite` (copy this world's
 address), `/home`, `/start`, `/go HOME`,
-`/knock HOME`, `/letin NAME`.
+`/knock HOME`, `/letin NAME`, `/page HOME` (read its page), `/wear` (put on the theme or
+cursor you just took).
 
 At home: `/room NAME`, `/stairs up` or `down`, `/undoor`, `/guest NAME`,
 `/roommate NAME`.
@@ -117,12 +120,52 @@ A home holds 32 rooms unless the server says otherwise. All of it is kept on the
 world's server, and whoever runs it can open any room. `/homelist` shows which homes
 nobody has visited for long, and `/unhome NAME` removes one.
 
+#### Its page
+
+![A home page](screenshot-page.png)
+
+Every home can have a page that people read without walking there: **F4** in the list,
+"Read its page" at the door, or `/page HOME`. The counter goes up once a day for each
+person. "Ring" goes on to the next home that has one.
+
+On your own, press **Write it**. The page opens in Notepad as a text file, and is up
+when you save it there. The marks are
+
+| Line | Becomes |
+|------|---------|
+| `!style stars` | the look: paper, night, stars, mint, rose, terminal, bricks or clouds |
+| `# Words` and `## Words` | a large heading, a smaller one |
+| `* Words` | an item in a list |
+| `> Words` | a line in the middle |
+| `---` | a coloured rule |
+| `-> library My favourite place` | a link to another home in this world |
+| `:star phone house:` | up to a row of the 24 icons that come with Dialtone |
+
+The files are in `Dialtone/Pages`. If only friends may come in, only they can read it.
+
 ### Land without end
 
 The land goes on for 50 million tiles each way from the square. It is worked out as you
 walk, and only what people change is saved. On the map, `-` shows more and more of it.
 `/nobuild 30` keeps visitors' houses 30 tiles away from where you stand.
 A world made with an older version keeps its fence until its owner types `/endless`.
+
+#### Fishing, digging and growing
+
+The line at the bottom says what **Space** does where you stand.
+
+- **Fish** beside water: cast, wait, and press Space again within two or three seconds of
+  the bite. What lives there depends on whether it is a lake or the sea, day or
+  night, and rain.
+- **Dig** where there is a cross in the ground. There are new ones each day, further out
+  than the village.
+- **Plant** the seeds you dig up, from your finds (**C**), on grass a little way out. They
+  grow whether anyone is there or not: a tulip takes 4 hours, a telephone tree 4 days.
+  Watering helps, and anyone can water. What is ripe is yours to pick for
+  three days, and anyone's after that.
+
+Your finds are kept by that world. Enter on one makes it an item, to keep in your inventory
+or give away.
 
 ### Day, night and other places
 
@@ -187,6 +230,17 @@ to 3 tiles each way, plus one more in height for tall things. You can use any
 paint program instead. A world keeps up to 400 made pieces, 60 from each
 person. Whoever made one can remove it when no room uses it; the owner can
 remove it at any time, from every room.
+
+#### Swap shelves and picture frames
+
+A **swap shelf** holds themes, cursors and icons. Anyone can leave one of theirs (**P**) and
+take a copy of what is there (Enter); it goes in the same folder as your own. Then
+`/wear` puts it on.
+
+A **picture frame** goes on a wall. Whoever builds there hangs a PNG or JPEG from their
+Pictures folder in it. Click it to see it large, or to save a copy.
+
+You can also hand someone a theme or cursor file: `/wear` works for that too.
 
 ### Boards
 
@@ -457,6 +511,44 @@ What is yours is in `Dialtone/Themes`, `Dialtone/Cursors` and `Dialtone/Icons` i
 home folder. To give someone a theme, send them its file; they put it in the
 same place.
 
+### Notepad and Paint
+
+Both are in the Dial menu. **Notepad** edits plain text; F1 lists its keys. **Paint** has a
+pencil, brush, spray, fill, shapes and text, undoes many steps, opens PNG and JPEG and
+saves PNG in Pictures. "Background" puts the picture on your desktop.
+
+### Widgets
+
+![Widgets, Paint and a pet](screenshot-widgets.png)
+
+In Look & Settings > Extras. Drag one by its title.
+
+- **Sticky notes:** right-click the desktop > New sticky note. Each is a text file in
+  `Dialtone/Notes`; one you take off moves to `Old` in there.
+- **Weather** for a town you type. It asks [Open-Meteo](https://open-meteo.com), which then
+  sees that town and your internet address. Until you type one, nothing is sent.
+- **Music:** plays what is in your Music folder.
+- **Friends** who are about in the worlds on your list, if they share where they are. It
+  needs the world browser to be running.
+- **A pet**, in a colour you choose. The wardrobe (Tab in a world) has it too.
+
+### Screensaver and lock
+
+In Look & Settings > Screen: which one, and after how many minutes. "World" shows the
+world you are in as it goes on. **Ctrl+Alt+L** locks the screen once you have chosen a
+passphrase there, and the screensaver can lock it as well.
+
+The lock keeps out people who pass by. It doesn't protect your files from someone who can
+restart the computer or reach another console of it. Forgotten it? Log in on a console
+(Ctrl+Alt+F3) and delete `~/.config/dialtone/lock`.
+
+### Sounds
+
+In Look & Settings > Sounds: five themes, and which sounds you want. For your own, make a
+folder in `Dialtone/Sounds` with files called `login`, `logout`, `notice`, `mail`, `open`,
+`close` and `join`, as `.wav`, `.ogg`, `.flac` or `.mp3`. Those you leave out are from the
+Dialtone theme.
+
 ### Shortcuts to your other programs
 
 Right-click the desktop, or Dial > Add a Shortcut (Ctrl+Alt+A). It lists
@@ -495,6 +587,7 @@ ones. Pop-ups and sounds can be turned off in Settings.
 | Alt+F4 / F9 / F10 | close / minimise / maximise |
 | Ctrl+Alt+T / W / F / M | terminal / world browser / files / mail |
 | Ctrl+Alt+A / D | add a shortcut / show the desktop |
+| Ctrl+Alt+L | lock the screen |
 
 ## Backup
 
@@ -530,6 +623,12 @@ Everything else about you is in `~/.config/dialtone/`.
 - Notices come from the world browser, so it has to be running.
 - A world remembers up to a million changed tiles of its endless land, and holds 500
   homes (`dialtoned --homes`) of 32 rooms (`--rooms`).
+- A swap shelf holds 30 things. A picture for a frame is made to fit in
+  800 pixels and 400 KB, cursors are up to 250 KB, icons 100 KB; a world holds 3,000 of them.
+- The host can read home pages, and what is on shelves and in frames.
+- You can have 24 plants growing in a world. A page is up to 6,000 letters and 200 lines.
+- Someone with a version before 0.5 can visit, but doesn't see pets, plants, shelves,
+  frames or pages.
 - Someone with 0.1 can visit, but sees only the first map, without the boards.
 - A board holds 100 lines, a poll 12 answers and a guestbook 100 lines, 10 from one
   person. Whoever runs the world can read them all.

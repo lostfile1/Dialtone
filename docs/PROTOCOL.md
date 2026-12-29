@@ -28,6 +28,7 @@ together:
 - 3 added the sky, bots, chess, cards and sketching.
 - 4 added homes and land without end.
 - 5 added boards, guestbooks and doorbells.
+- 6 added pets, fishing, digging and growing, swap shelves, picture frames and home pages.
 - A saved world has a `format`. A server refuses to open one newer than it
   knows, rather than lose part of it.
 
@@ -51,6 +52,22 @@ comes each time it changes, until `Leave`. `Door { home, ask }` looks at a home 
 outside, signs its book, rings, or answers a ring. The owner gets `Ring`, or `Missed` when
 they next arrive. `Soon` says that something begins. See
 [`pins.rs`](../crates/proto/src/pins.rs).
+
+## Finds, shelves and pages
+
+`Field { act }` fishes, digs, plants and waters. The server decides what is caught and how
+far a plant is, from the time it was planted; `Field { news }` brings what is near.
+See [`field.rs`](../crates/proto/src/field.rs).
+
+`Shelf { piece, act }` looks at a swap shelf or a frame, and puts there or takes. What is
+taken comes as `ShelfThing`, checked against its SHA-256. `Hung` says which pictures hang in
+a room, by hash; clients keep them and ask only for those they lack. The server checks
+size and the first bytes, and clients read each file as untrusted. See
+[`shelf.rs`](../crates/proto/src/shelf.rs).
+
+`Page { home, act }` reads or writes the page of a home. It is plain text with a few marks,
+and holds no scripts, pictures or links outside the world. See
+[`page.rs`](../crates/proto/src/page.rs).
 
 ## Reaching a world behind a router
 

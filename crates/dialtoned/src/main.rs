@@ -2488,7 +2488,7 @@ fn command(st: &mut State, id: u32, is_owner: bool, cmd: &str) {
         }
         "help" => {
             st.info(id, "Homes: /home (make one, or change yours)  /room NAME (a door in the wall beside you, to a new room)  /stairs up, /stairs down (to a new level)  /guest NAME (who may come in)  /roommate NAME (who may make rooms in it)  /go NAME (straight there)  /knock HOME (rings its bell)  /letin NAME  /start  - H lists all homes");
-            st.info(id, "Anyone: /who  /msg NAME TEXT  /mail NAME TEXT  /friend NAME  /send NAME FILE  /accept  /decline  /pickup  /ignore NAME  /report NAME WHAT");
+            st.info(id, "Anyone: /who  /msg NAME TEXT  /mail NAME TEXT  /friend NAME  /send NAME FILE  /accept  /decline  /pickup  /ignore NAME  /report NAME WHAT  /page HOME (read a home's page)  /wear (put on the theme or cursor you just took)");
             st.info(id, "Builders: /note TEXT  /board NAME  /doc NAME  /share (let everyone edit the one you stand on)  /cabinet NAME  /calendar NAME  /bot NAME (someone to talk to; /bot help)");
             if is_owner {
                 st.info(id, "Owner: /keeper NAME (lets them build in the room you are in)  /homes (may everyone make homes, or only builders?)  /homelist  /unhome NAME  /nobuild TILES  /endless  /square  /warp X Y");

@@ -669,11 +669,13 @@ impl App {
         } else if s.build {
             &["Click: paint", "1-8: tile", "F: furniture", "Right-click: lift", "B: stop building"]
         } else if s.can_build {
-            &["Enter: chat", "V: talk", "B: build", "U: furniture", "I: inventory", "Tab: wardrobe", "F: friends", "M: mail", "H: homes", "N: map", "E: explore"]
+            &["Enter: chat", "V: talk", "B: build", "U: furniture", "I: inventory", "Tab: wardrobe", "F: friends", "M: mail", "H: homes", "N: map", "E: explore", "C: finds"]
         } else {
-            &["Enter: chat", "V: talk", "I: inventory", "Tab: wardrobe", "F: friends", "M: mail", "H: homes", "N: map", "E: explore"]
+            &["Enter: chat", "V: talk", "I: inventory", "Tab: wardrobe", "F: friends", "M: mail", "H: homes", "N: map", "E: explore", "C: finds"]
         };
-        let hint = &dtui::hints(all, per);
+        let near = if s.build || self.furnish.carry.is_some() { None } else if self.shelf_near().is_some() { Some("Space: look at it") } else { self.field_here().map(|f| f.1) };
+        let all: Vec<&str> = near.into_iter().chain(all.iter().copied()).collect();
+        let hint = &dtui::hints(&all, per);
         match self.log.last().filter(|_| self.heard.1.elapsed() < FRESH) {
             Some((col, text)) => ui.text(b, 10, mh + 5, *col, pal::FACE, &text.chars().take(per).collect::<String>()),
             None => ui.text(b, 10, mh + 5, pal::SHADE, pal::FACE, hint),

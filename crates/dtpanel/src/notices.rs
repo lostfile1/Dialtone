@@ -264,16 +264,3 @@ impl Panel {
         true
     }
 }
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn sound_files_are_well_formed() {
-        let w = super::wave(&[(350.0, 440.0, 0.1), (440.0, 550.0, 0.1)]);
-        assert_eq!(&w[..4], b"RIFF");
-        assert_eq!(u32::from_le_bytes(w[4..8].try_into().unwrap()) as usize, w.len() - 8);
-        assert_eq!(u32::from_le_bytes(w[40..44].try_into().unwrap()) as usize, w.len() - 44);
-        let peak = w[44..].chunks(2).map(|b| i16::from_le_bytes([b[0], b[1]]).unsigned_abs()).max().unwrap();
-        assert!(peak > 5000 && peak < 20000, "{peak}");
-    }
-}

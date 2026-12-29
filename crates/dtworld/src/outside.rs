@@ -83,20 +83,24 @@ impl App {
         }
     }
     /// What Space does out here. False if there is nothing.
-    pub fn field_use(&mut self) -> bool {
-        let Screen::World(s) = &self.screen else { return false };
-        let Some(p) = s.players.get(&s.you).map(|p| (p.x, p.y)) else { return false };
-        let act = if self.out.lines.contains_key(&s.you) {
-            Act::Reel
-        } else if self.out.plants.iter().any(|q| beside(p, (q.x, q.y))) {
-            Act::Tend
+    /// What Space does on the land where we are, and what to call it.
+    pub fn field_here(&self) -> Option<(Act, &'static str)> {
+        let Screen::World(s) = &self.screen else { return None };
+        let p = s.players.get(&s.you).map(|p| (p.x, p.y))?;
+        if self.out.lines.contains_key(&s.you) {
+            Some((Act::Reel, "Space: pull it in"))
+        } else if let Some(q) = self.out.plants.iter().find(|q| beside(p, (q.x, q.y))) {
+            Some((Act::Tend, if q.stage >= RIPE { "Space: pick it" } else { "Space: water it" }))
         } else if self.out.marks.iter().any(|m| beside(p, *m)) {
-            Act::Dig
+            Some((Act::Dig, "Space: dig"))
         } else if [(0, 1), (0, -1), (1, 0), (-1, 0)].iter().any(|(a, b)| s.tile(p.0 + a, p.1 + b) == Some(T_WATER)) {
-            Act::Cast
+            Some((Act::Cast, "Space: fish"))
         } else {
-            return false;
-        };
+            None
+        }
+    }
+    pub fn field_use(&mut self) -> bool {
+        let Some((act, _)) = self.field_here() else { return false };
         self.send(C2S::Field { act });
         true
     }
@@ -249,14 +253,14 @@ impl App {
             ui.fill(b, 0xf0f0f0, x1 - 2, y1 + 1, 4, 3);
             ui.fill(b, 0xd83828, x1 - 2, y1 - 3, 4, 4);
             if bite {
-                ui.fill(b, pal::HOT, p.x * TS - cx + 14, p.y * TS - cy - 24, 5, 10);
-                ui.fill(b, pal::HOT, p.x * TS - cx + 14, p.y * TS - cy - 12, 5, 4);
+                ui.fill(b, pal::HOT, p.x * TS - cx + 14, p.y * TS - cy - 46, 5, 10);
+                ui.fill(b, pal::HOT, p.x * TS - cx + 14, p.y * TS - cy - 34, 5, 4);
             }
         }
         if let (Some((what, t)), Some(p)) = (self.out.got, s.players.get(&s.you)) {
             if t.elapsed() < Duration::from_millis(1800) {
                 let up = (t.elapsed().as_millis() / 60).min(14) as i32;
-                self.draw_icon(field::item_kind(what).unwrap_or(KIND_CROP), p.x * TS - cx + 10, p.y * TS - cy - 14 - up);
+                self.draw_icon(field::item_kind(what).unwrap_or(KIND_CROP), p.x * TS - cx + 10, p.y * TS - cy - 34 - up);
             }
         }
     }

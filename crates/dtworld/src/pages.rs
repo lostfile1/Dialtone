@@ -60,6 +60,7 @@ impl App {
         v.by = clean_text(&v.by, 40);
         v.text = v.text.lines().take(page::LINES_MAX).map(|l| clean_text(l, 400)).collect::<Vec<_>>().join("\n");
         let p = &mut self.pages;
+        let anew = p.view.as_ref().is_none_or(|o| o.home != v.home || o.text == v.text);
         if p.view.as_ref().is_none_or(|o| o.home != v.home) {
             p.scroll = 0;
             if p.been.last() != Some(&v.home) {
@@ -72,16 +73,21 @@ impl App {
         let title = format!("{} - Home page", v.home);
         p.view = Some(v);
         p.dirty = true;
+        // one that is saved again comes up behind what it is written in
+        let writing = p.open && !anew;
         if !p.open {
             p.open = true;
             let _ = self.ui.conn.map_window(self.pages.win);
         }
         self.ui.set_title(self.pages.win, &title);
-        self.activate(self.pages.win);
+        if !writing {
+            self.activate(self.pages.win);
+        }
     }
     pub fn close_page(&mut self) {
         self.pages.open = false;
         let _ = self.ui.conn.unmap_window(self.pages.win);
+        self.activate(self.win);
     }
     /// Out of the world: what is on show belonged to it.
     pub fn pages_moved_on(&mut self) {
@@ -250,9 +256,9 @@ impl App {
             "bricks" => {
                 for r in off / 16..=(off + bottom - top) / 16 {
                     let y = top + r * 16 - off;
-                    ui.fill(b, 0x9c4c3c, 0, y + 14, w, 2);
+                    ui.fill(b, 0x6a3024, 0, y + 14, w, 2);
                     for c in 0..=w / 32 + 1 {
-                        ui.fill(b, 0x9c4c3c, c * 32 - if r % 2 == 0 { 0 } else { 16 }, y, 2, 14);
+                        ui.fill(b, 0x6a3024, c * 32 - if r % 2 == 0 { 0 } else { 16 }, y, 2, 14);
                     }
                 }
             }

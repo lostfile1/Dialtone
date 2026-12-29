@@ -1,5 +1,31 @@
 # What's new
 
+## 0.5.0
+
+**On the desktop**
+
+- **Notepad and Paint.** Paint saves PNG, and its pictures can hang on a wall in a world.
+- **Widgets**: sticky notes, the weather, a music player, and which friends are about.
+- **Screensavers**: flying telephones, stars, lines, a clock, or a live view of the
+  world you are in. **Ctrl+Alt+L** locks the screen.
+- **Sound themes** for logging in, notices, windows, and a modem that dials when you
+  join a world. Five to choose from, or files of yours.
+- **A pet**, one of eight. It walks about on your desktop, and follows you in worlds
+  where others see it.
+
+**In worlds**
+
+- **Swap shelves**: leave a theme, a cursor or an icon for others, and take theirs.
+  `/wear` puts on what you just took.
+- **Picture frames** to hang a picture of yours in.
+- **Fishing, digging and growing** in the endless land. Seeds grow in real time.
+  **C** opens your book of finds.
+- **Home pages.** Every home can have a page like the first ones on the web, with links, a
+  visitor counter and a ring that goes from one to the next. F4 in the list of homes
+  reads it.
+
+Worlds need this version too for shelves, frames, finds and pages.
+
 ## 0.4.1
 
 **Animated cursors.** Add an `.ani` file from Windows, or a Linux cursor that moves, in
