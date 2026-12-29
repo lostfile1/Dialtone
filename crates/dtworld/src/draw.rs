@@ -70,7 +70,8 @@ impl App {
             ui.text(b, 22, y + 5, fg, bg, &n);
             // friends who let us see they are there
             let who: Vec<&str> = self.whereabouts.iter().filter(|(_, a)| a == addr).filter_map(|(k, _)| self.friends.iter().find(|f| f.key == *k)).map(|f| f.name.split('#').next().unwrap_or("")).collect();
-            let right = if who.is_empty() { addr.clone() } else { format!("{addr}  * {}", who.join(", ")) };
+            let at = dtnet::short_addr(addr);
+            let right = if who.is_empty() { at } else { format!("{at}  * {}", who.join(", ")) };
             ui.text(b, 22 + 30 * ui.cw as i32, y + 5, if on { th.accent } else { pal::SHADE }, bg, &right);
         }
         let y = y0 + vis * row_h + 16;

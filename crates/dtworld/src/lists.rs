@@ -19,6 +19,8 @@ pub enum Overlay {
     /// our own world, and who can come
     Mine(usize),
     Backups(usize),
+    /// how people reach our own world
+    Ways(usize),
     /// a filing cabinet; the earlier versions of a file in it; who shares
     /// it; and choosing whom to add
     Cabinet(usize),
@@ -209,6 +211,7 @@ impl App {
             Overlay::Jukebox(sel) => self.jukebox_list(*sel),
             Overlay::Mine(sel) => self.mine_list(*sel),
             Overlay::Backups(sel) => self.backup_list(*sel),
+            Overlay::Ways(sel) => self.ways_list(*sel),
             Overlay::Cabinet(sel) => self.cabinet_list(*sel),
             Overlay::CabOld(path, sel) => self.cab_old_list(path, *sel),
             Overlay::CabPeople(sel) => self.cab_people_list(*sel),
@@ -241,7 +244,14 @@ impl App {
     pub fn list_foot(&self, l: &List, w: i32) -> Vec<String> {
         let cols = ((w - 24) / self.ui.cw as i32).max(10) as usize;
         let mut out: Vec<String> = vec![];
-        for line in &l.foot {
+        let why = match (&self.overlay, l.foot.is_empty()) {
+            (Overlay::Mine(_), true) => match dtnet::own::reach() {
+                dtnet::own::Reach::No(w) => Some(w),
+                _ => None,
+            },
+            _ => None,
+        };
+        for line in l.foot.iter().copied().chain(why.as_deref()) {
             if !line.contains("   ") {
                 out.extend(dtui::wrap(line, cols));
                 continue;
@@ -293,7 +303,7 @@ impl App {
     fn set_sel(&mut self, i: usize) {
         match &mut self.overlay {
             Overlay::Bag => self.bag.sel = i,
-            Overlay::GiveTo(s) | Overlay::Person(_, s) | Overlay::Friends(s) | Overlay::Explore(s) | Overlay::Jukebox(s) | Overlay::Mine(s) | Overlay::Backups(s) | Overlay::Cabinet(s) | Overlay::CabOld(_, s) | Overlay::CabPeople(s) | Overlay::CabAdd(s) => *s = i,
+            Overlay::GiveTo(s) | Overlay::Person(_, s) | Overlay::Friends(s) | Overlay::Explore(s) | Overlay::Jukebox(s) | Overlay::Mine(s) | Overlay::Backups(s) | Overlay::Ways(s) | Overlay::Cabinet(s) | Overlay::CabOld(_, s) | Overlay::CabPeople(s) | Overlay::CabAdd(s) => *s = i,
             Overlay::None | Overlay::Wardrobe(_) | Overlay::Furnish | Overlay::Welcome => {}
         }
     }
@@ -331,7 +341,8 @@ impl App {
                     Overlay::GiveTo(_) => Overlay::Bag,
                     Overlay::CabOld(..) | Overlay::CabPeople(_) => Overlay::Cabinet(0),
                     Overlay::CabAdd(_) => Overlay::CabPeople(0),
-                    Overlay::Backups(_) => Overlay::Mine(3),
+                    Overlay::Backups(_) => Overlay::Mine(4),
+                    Overlay::Ways(_) => Overlay::Mine(2),
                     _ => Overlay::None,
                 }
             }
@@ -468,6 +479,7 @@ impl App {
             Overlay::Jukebox(sel) => self.jukebox_choose(sel),
             Overlay::Mine(sel) => self.mine_choose(sel),
             Overlay::Backups(sel) => self.backup_choose(sel),
+            Overlay::Ways(sel) => self.ways_choose(sel),
             Overlay::Cabinet(_) | Overlay::CabOld(..) | Overlay::CabPeople(_) | Overlay::CabAdd(_) => self.cabinet_choose(),
             Overlay::Explore(sel) => {
                 if let Some(f) = self.found.get(sel).cloned() {

@@ -1,0 +1,46 @@
+# How Dialtone talks
+
+TCP, one message per line; see [`crates/proto/src/lib.rs`](../crates/proto/src/lib.rs).
+
+1. Both sides send `Hello` with a nonce and a one-session X25519 key; the
+   world signs its own.
+2. All later lines are ChaCha20-Poly1305 with a counter, so nothing can be
+   read, changed, replayed or reordered on the way.
+3. The client sends `Login`, signed over the world's key and both session
+   keys. A `quiet` login only collects and leaves mail. `Describe` instead of
+   `Login` asks a world's name, headcount and portals without saying who asks.
+   A quiet login with `sync` stays open for `dtsync`, which then only talks
+   about cabinets (see `crates/proto/src/cabinet.rs`, and
+   `lock.rs` for locked ones).
+
+Private messages and letters are sealed with a key only the two people can
+derive, and carry the sender and time inside the seal.
+
+## Versions
+
+`Login` and `Welcome` carry a number, `ver`, for what each side speaks (`PROTO`
+in the code; 0.1.0 sent none and counts as 1). The rules that keep old and new
+together:
+
+- A new field has a default, so messages without it still make sense.
+- A message somebody doesn't know is skipped, and the line stays good. 0.1.0
+  hangs up instead, so check `ver` before sending it something new.
+- A saved world has a `format`. A server refuses to open one newer than it
+  knows, rather than lose part of it.
+
+## Reaching a world behind a router
+
+An address `KEY@HOST:PORT` is the world with that key, reached through the world
+at `HOST:PORT`.
+
+1. The hidden world dials the one in between, sends `Post` signed with its own
+   key, and keeps the line open. `Posted` says that calls will be passed on.
+2. A visitor sends `Through { key }` in the clear, then `Hello` as always.
+3. The one in between sends `Call` with a one-time ticket to the hidden world,
+   which connects again and sends `Pick` with that ticket. The two connections
+   are joined, and only bytes are carried from there.
+4. Visitor and hidden world shake hands with each other as in steps 1 to 3 at
+   the top, with their own keys, so nobody in between can take part.
+
+`Call` also carries a made-up address, the same each time for the same place, so
+that a ban works without telling anyone's real address.

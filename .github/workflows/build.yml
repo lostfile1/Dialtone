@@ -31,7 +31,27 @@ jobs:
       - name: Pack
         env:
           REF: ${{ github.ref_type == 'tag' && github.ref_name || 'dev' }}
-        run: session/package.sh "${REF#v}"
+        run: |
+          sudo apt-get install -y musl-tools
+          session/package.sh "${REF#v}"
+          server/package.sh "${REF#v}"
+      - name: Install the server as its guide says, and visit
+        run: |
+          file target/*-musl/release/dialtoned | grep -E "static(ally|-pie) linked"
+          mkdir try && tar xzf dist/dialtone-server-*.tar.gz -C try && cd try/*/
+          sudo ./install.sh
+          sudo dialtone-world new main --owner "$(printf 'a%.0s' $(seq 64))" --title "Test Place"
+          sudo dialtone-world new second --owner "$(printf 'b%.0s' $(seq 64))"
+          sudo dialtone-world list | tee ../list
+          test "$(grep -c ' active$' ../list)" = 2 && grep -q 4041 ../list
+          key=$(sudo dialtone-world invite main | cut -d/ -f2)
+          cargo run --release --locked --manifest-path "$GITHUB_WORKSPACE/Cargo.toml" -p dtnet --example describe -- "localhost:4040/$key" | grep "Test Place"
+          sudo ./install.sh | grep "restarted dialtone@main"
+          sudo dialtone-world stop second
+          sudo test -s /var/lib/dialtone/main/world.json
+          sudo journalctl -u dialtone@main -o cat | tail -20
+          sudo ./install.sh --uninstall
+          sudo test -s /var/lib/dialtone/main/world.json
       - uses: actions/upload-artifact@v4
         with:
           name: dialtone-${{ runner.arch }}
@@ -45,6 +65,9 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          path: src
       - uses: actions/download-artifact@v4
         with:
           path: dist
@@ -57,5 +80,11 @@ jobs:
           cd dist
           sha256sum *.tar.gz > SHA256SUMS
           export GH_REPO="$GITHUB_REPOSITORY"
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Dialtone ${TAG#v}" --generate-notes
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Dialtone ${TAG#v}" --notes ""
+          # a release made on the website without a description gets this
+          # version's part of the change list
+          if [ -z "$(gh release view "$TAG" --json body --jq .body)" ]; then
+            awk -v v="## ${TAG#v}" '$0==v{on=1;next} /^## /{on=0} on' ../src/CHANGELOG.md > ../notes
+            gh release edit "$TAG" --notes-file ../notes
+          fi
           gh release upload "$TAG" --clobber *.tar.gz SHA256SUMS

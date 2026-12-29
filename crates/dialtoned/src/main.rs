@@ -6,6 +6,8 @@
 mod backup;
 mod cabinets;
 mod order;
+mod pass;
+mod router;
 
 use proto::doc::{difference, DocHost, INSERT_MAX};
 use proto::furniture::{builtin, Furn, FurnDef, Kind, Made, MADE_MAX, MADE_PER_KEY, PIECES_MAX};
@@ -22,6 +24,8 @@ use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+/// Goes up when an older dialtoned would lose something by saving the file.
+const FORMAT: u32 = 1;
 const MAIN: &str = "main";
 const MAX_ROOMS: usize = 64;
 const MAX_CONNS: usize = 256;
@@ -204,6 +208,9 @@ struct StoredMail {
 
 #[derive(Serialize, Deserialize)]
 struct World {
+    /// which version of this file it is; see FORMAT
+    #[serde(default)]
+    format: u32,
     name: String,
     /// whiteboards and documents, by id; their place is in a room's items
     #[serde(default)]
@@ -345,6 +352,9 @@ struct Client {
     lifted: Option<String>,
     /// kept so an owner can kick: closing it ends the session
     sock: TcpStream,
+    /// where they call from, or what stands for it if they came through
+    /// another world
+    place: IpAddr,
 }
 
 /// A file being relayed between two players. The world only sees sealed
@@ -415,12 +425,7 @@ impl State {
     }
     fn save(&mut self) {
         self.dirty = false;
-        for t in self.world.things.values_mut().filter(|t| t.kind == KIND_DOC) {
-            t.text = t.doc.text.iter().collect();
-        }
-        for r in self.world.rooms.values_mut() {
-            r.tiles = hex(&r.map);
-        }
+        world_as_text(&mut self.world);
         let tmp = self.path.with_extension("tmp");
         if let Ok(s) = serde_json::to_string(&self.world) {
             if let Err(e) = std::fs::write(&tmp, s).and_then(|_| std::fs::rename(&tmp, &self.path)) {
@@ -905,7 +910,7 @@ fn add_interior(world: &mut World, from: &str, x: i32, y: i32, name: &str) {
 fn new_world() -> World {
     let (w, h) = (40, 30);
     let mut world = World {
-        name: "A New World".into(), things: BTreeMap::new(), rooms: BTreeMap::new(), owner: None, builders: vec![], bans: vec![], mail: vec![], scores: vec![], tracks: vec![], retired: HashSet::new(), open_drops: false, homes: false, order: Default::default(),
+        format: FORMAT, name: "A New World".into(), things: BTreeMap::new(), rooms: BTreeMap::new(), owner: None, builders: vec![], bans: vec![], mail: vec![], scores: vec![], tracks: vec![], retired: HashSet::new(), open_drops: false, homes: false, order: Default::default(),
         tileset: None, w: 0, h: 0, tiles: String::new(), portals: vec![], items: vec![],
     };
     world.rooms.insert(MAIN.into(), Room::new(w, h, default_map(w, h)));
@@ -942,8 +947,23 @@ fn furnish_start(world: &mut World) {
     world.things.extend(things);
 }
 
+/// Bring what is kept as text up to date with the live copy, to be saved.
+fn world_as_text(w: &mut World) -> &World {
+    for t in w.things.values_mut().filter(|t| t.kind == KIND_DOC) {
+        t.text = t.doc.text.iter().collect();
+    }
+    for r in w.rooms.values_mut() {
+        r.tiles = hex(&r.map);
+    }
+    w
+}
+
 fn load_world(text: &str, path: &std::path::Path) -> Result<World, String> {
     let mut w: World = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    if w.format > FORMAT {
+        return Err("it was made by a newer version of dialtoned. Update this one, or part of the world would be lost".into());
+    }
+    w.format = FORMAT;
     if w.rooms.is_empty() {
         let mut r = Room::new(w.w, w.h, vec![]);
         r.tiles = std::mem::take(&mut w.tiles);
@@ -989,6 +1009,14 @@ fn read_tileset(path: &str) -> Result<String, String> {
 fn clean_nick(n: &str) -> String {
     let s: String = n.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-').take(16).collect();
     if s.is_empty() { "guest".into() } else { s }
+}
+
+/// A home on IPv6 has a whole block of addresses, and moves about in it.
+fn whereabouts(ip: IpAddr) -> IpAddr {
+    match ip.to_canonical() {
+        IpAddr::V6(v) if !v.is_loopback() => IpAddr::V6((u128::from(v) >> 64 << 64).into()),
+        ip => ip,
+    }
 }
 
 /// Counts connections so no one address can hog the world.
@@ -1071,6 +1099,7 @@ fn main() {
     let mut shared_max = 1u64 << 30;
     let (mut backups, mut no_backups) = (None, false);
     let mut action: Option<Option<String>> = None;
+    let (mut whom, mut through, mut ask_router, mut only) = (pass::Whom::Nobody, None, false, None);
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -1082,11 +1111,17 @@ fn main() {
             "--max" => max_players = args.next().and_then(|n| n.parse().ok()).expect("--max NUMBER"),
             "--backups" => backups = args.next().map(PathBuf::from),
             "--no-backups" => no_backups = true,
+            "--pass-on" => whom = args.next().and_then(|s| pass::Whom::read(&s)).unwrap_or_else(|| { eprintln!("--pass-on takes `anyone`, or the keys of the worlds it is for with commas between"); std::process::exit(2) }),
+            "--through" => through = args.next(),
+            "--open-router" => ask_router = true,
+            "--init" => only = Some("init"),
+            "--key" => only = Some("key"),
+            "--version" => return println!("dialtoned {}", env!("CARGO_PKG_VERSION")),
             "--list-backups" => action = Some(None),
             "--restore" => action = Some(Some(args.next().expect("--restore NAME or latest"))),
             "--shared" => shared_max = args.next().and_then(|n| n.parse::<u64>().ok()).expect("--shared MEGABYTES") << 20,
             _ => {
-                eprintln!("usage: dialtoned [--listen ADDR:PORT] [--data world.json] [--name NAME] [--owner PUBKEY]\n                 [--max PLAYERS] [--shared MEGABYTES] [--tiles SHEET.png | --tiles none]\n                 [--backups FOLDER | --no-backups]\n       dialtoned [--data world.json] [--backups FOLDER] --list-backups | --restore NAME | --restore latest");
+                eprintln!("usage: dialtoned [--listen ADDR:PORT] [--data world.json] [--name NAME] [--owner PUBKEY]\n                 [--max PLAYERS] [--shared MEGABYTES] [--tiles SHEET.png | --tiles none]\n                 [--backups FOLDER | --no-backups]\n                 [--open-router | --through ADDR:PORT] [--pass-on anyone | --pass-on KEY,KEY]\n       dialtoned --data world.json --init [--name NAME] [--owner PUBKEY]     make it and stop\n       dialtoned --data world.json --key     print its key\n       dialtoned [--data world.json] [--backups FOLDER] --list-backups | --restore NAME | --restore latest");
                 std::process::exit(2);
             }
         }
@@ -1095,6 +1130,18 @@ fn main() {
         eprintln!("dialtoned: {m}");
         std::process::exit(1)
     };
+    let world_key = data.with_extension("key");
+    if only == Some("key") {
+        // looked up, never made: asking must not change anything
+        match world_key.exists().then(|| Identity::load_or_create(&world_key)) {
+            Some(Ok(i)) => println!("{}", i.public_hex()),
+            _ => die(format!("there is no world at {}", data.display())),
+        }
+        return;
+    }
+    if only == Some("init") && data.exists() {
+        die(format!("there is a world at {} already", data.display()));
+    }
 
     let root = backups.unwrap_or_else(|| data.with_extension("backups"));
     if action == Some(None) {
@@ -1141,7 +1188,14 @@ fn main() {
         Some(p) => world.tileset = Some(read_tileset(p).unwrap_or_else(|e| die(format!("can't use {p}: {e}")))),
         None => {}
     }
-    let ident = Arc::new(Identity::load_or_create(&data.with_extension("key")).unwrap_or_else(|e| die(format!("world key: {e}"))));
+    let reach_file = data.with_extension("reach");
+    let ident = Arc::new(Identity::load_or_create(&world_key).unwrap_or_else(|e| die(format!("world key: {e}"))));
+    if only == Some("init") {
+        let s = serde_json::to_string(&world_as_text(&mut world)).unwrap_or_default();
+        std::fs::write(&data, s).unwrap_or_else(|e| die(format!("can't write {}: {e}", data.display())));
+        println!("{}", ident.public_hex());
+        return;
+    }
     let listener = TcpListener::bind(&listen).unwrap_or_else(|e| die(format!("cannot listen on {listen}: {e}")));
 
     println!("dialtoned: world \"{}\" on {listen}, up to {max_players} players", world.name);
@@ -1197,6 +1251,7 @@ fn main() {
                 let mut st = state.lock().unwrap();
                 if STOP.load(Ordering::Relaxed) {
                     st.save();
+                    router::close();
                     println!("dialtoned: saved, stopping");
                     std::process::exit(0);
                 }
@@ -1209,20 +1264,30 @@ fn main() {
         });
     }
     let gate = Arc::new(Mutex::new(Gate::default()));
+    let reach = pass::Reach(reach_file);
+    let _ = std::fs::remove_file(&reach.0);
+    if let Some(addr) = through {
+        let (state, ident, gate) = (state.clone(), ident.clone(), gate.clone());
+        std::thread::spawn(move || pass::stay_on_the_line(addr, state, ident, gate, reach));
+    } else if ask_router {
+        let port = listener.local_addr().map(|a| a.port()).unwrap_or(DEFAULT_PORT);
+        std::thread::spawn(move || router::keep_open(port, reach));
+    }
+    let exchange = Arc::new(pass::Exchange::new(whom));
     for s in listener.incoming().flatten() {
         let Ok(ip) = s.peer_addr().map(|a| a.ip()) else { continue };
         if !gate.lock().unwrap().admit(ip) {
             continue;
         }
-        let (state, ident, gate) = (state.clone(), ident.clone(), gate.clone());
+        let (state, ident, gate, exchange) = (state.clone(), ident.clone(), gate.clone(), exchange.clone());
         std::thread::spawn(move || {
-            let _ = serve(s, state, ident);
+            let _ = serve(s, state, ident, exchange, ip);
             gate.lock().unwrap().release(ip);
         });
     }
 }
 
-fn serve(stream: TcpStream, state: Arc<Mutex<State>>, ident: Arc<Identity>) -> std::io::Result<()> {
+fn serve(stream: TcpStream, state: Arc<Mutex<State>>, ident: Arc<Identity>, exchange: Arc<pass::Exchange>, ip: IpAddr) -> std::io::Result<()> {
     stream.set_nodelay(true).ok();
     stream.set_read_timeout(Some(Duration::from_secs(15)))?;
     stream.set_write_timeout(Some(Duration::from_secs(20)))?;
@@ -1231,7 +1296,23 @@ fn serve(stream: TcpStream, state: Arc<Mutex<State>>, ident: Arc<Identity>) -> s
 
     // --- handshake: both sides prove they hold their key, and agree on
     // session keys; everything after the two Hello lines is encrypted ---
-    let C2S::Hello { nonce: client_nonce, eph: client_eph } = read_msg(&mut rd)? else { return Ok(()) };
+    let (client_nonce, client_eph) = match read_msg(&mut rd)? {
+        C2S::Hello { nonce, eph } => (nonce, eph),
+        C2S::Through { key } => {
+            // something that stands for where they are, different for each
+            // world, so that a ban works and nobody's address is told
+            let h = unhex(&sha256_hex(ident.sign(format!("caller|{key}|{}", whereabouts(ip)).as_bytes()).as_bytes())).unwrap_or_default();
+            let mut b = [0u8; 16];
+            b[..8].copy_from_slice(&h[..8]);
+            b[0] = 0xfd;
+            return exchange.through(&key, b.into(), rd, out);
+        }
+        C2S::Pick { ticket } => {
+            exchange.pick(&ticket, stream);
+            return Ok(());
+        }
+        _ => return Ok(()),
+    };
     if client_nonce.len() > 128 || client_eph.len() != 64 {
         return Ok(());
     }
@@ -1242,7 +1323,13 @@ fn serve(stream: TcpStream, state: Arc<Mutex<State>>, ident: Arc<Identity>) -> s
     write_msg(&mut out, &S2C::Hello { world_key: world_key.clone(), nonce: my_nonce.clone(), eph: world_eph.clone(), sig: ident.sign(&world_msg(&client_nonce, &client_eph, &world_eph)) })?;
     let Some((mut sealer, mut opener)) = eph.session(&client_eph, &world_eph, false) else { return Ok(()) };
     let (key, nick, sig, look, sprite, visible_to, quiet, sync) = match opener.recv(&mut rd)? {
-        C2S::Login { key, nick, sig, look, sprite, visible_to, quiet, sync } => (key, nick, sig, look, sprite, visible_to, quiet, sync),
+        C2S::Post { key, sig } => {
+            if !verify(&key, &post_msg(&my_nonce, &world_key, &client_eph, &world_eph), &sig) {
+                return Ok(());
+            }
+            return exchange.post(key, sealer, opener, &mut rd, out);
+        }
+        C2S::Login { key, nick, sig, look, sprite, visible_to, quiet, sync, .. } => (key, nick, sig, look, sprite, visible_to, quiet, sync),
         C2S::Describe => {
             let about = {
                 let st = state.lock().unwrap();
@@ -1258,7 +1345,6 @@ fn serve(stream: TcpStream, state: Arc<Mutex<State>>, ident: Arc<Identity>) -> s
     }
     // the same key can be written in upper or lower case; keep one form
     let key = key.to_lowercase();
-    let ip = stream.peer_addr()?.ip();
     // looking in for mail and folders is only refused to the banned
     let refused = { let st = state.lock().unwrap(); if quiet && !st.world.bans.contains(&key) { None } else { st.refused(&key, ip) } };
     if let Some(text) = refused {
@@ -1320,6 +1406,7 @@ fn serve(stream: TcpStream, state: Arc<Mutex<State>>, ident: Arc<Identity>) -> s
         players.push(player.clone());
         let r = &st.world.rooms[MAIN];
         let welcome = S2C::Welcome {
+            ver: PROTO,
             you: id,
             owner: st.is_owner(&key),
             can_build: st.can_build(&key),
@@ -1339,7 +1426,7 @@ fn serve(stream: TcpStream, state: Arc<Mutex<State>>, ident: Arc<Identity>) -> s
         st.cast(MAIN, &S2C::Join { player: player.clone() });
         println!("+ {}", player.name);
         let visible_to = visible_to.into_iter().take(500).collect();
-        st.clients.insert(id, Client { tx, player, room: MAIN.into(), visible_to, desk: None, feeds: VecDeque::new(), table: None, spoke: None, listens: true, coin: None, lifted: None, sock: stream.try_clone()? });
+        st.clients.insert(id, Client { tx, player, room: MAIN.into(), visible_to, desk: None, feeds: VecDeque::new(), table: None, spoke: None, listens: true, coin: None, lifted: None, sock: stream.try_clone()?, place: ip });
         st.tell(id, &st.music_in(MAIN));
         st.came(id);
         let mails = st.take_mail(&key);
@@ -1366,7 +1453,21 @@ fn serve(stream: TcpStream, state: Arc<Mutex<State>>, ident: Arc<Identity>) -> s
     let mut edits = Bucket::new(100.0, 200.0);
     let mut voice = Bucket::new(26.0, 40.0);
     let mut warned = Instant::now() - Duration::from_secs(60);
-    while let Ok(msg) = opener.recv::<C2S>(&mut rd) {
+    loop {
+        let msg = match opener.recv::<C2S>(&mut rd) {
+            Ok(m) => m,
+            Err(e) if is_news_to_us(&e) => {
+                if !actions.take() {
+                    break;
+                }
+                if warned.elapsed() > Duration::from_secs(5) {
+                    warned = Instant::now();
+                    state.lock().unwrap().info(id, "This world runs an older Dialtone, which can't do that.");
+                }
+                continue;
+            }
+            Err(_) => break,
+        };
         // file chunks are bounded by the size that was agreed instead
         let ok = match &msg {
             C2S::FileChunk { .. } | C2S::DropChunk { .. } | C2S::Edit { .. } => true,
@@ -1916,7 +2017,7 @@ fn handle(st: &mut State, id: u32, key: &str, msg: C2S, last_move: &mut Instant)
             }
             st.tell(to, &S2C::FileChunk { xfer, data, last });
         }
-        C2S::Ping | C2S::Cab { .. } | C2S::Hello { .. } | C2S::Login { .. } | C2S::Describe => {}
+        C2S::Ping | C2S::Cab { .. } | C2S::Hello { .. } | C2S::Login { .. } | C2S::Describe | C2S::Through { .. } | C2S::Pick { .. } | C2S::Post { .. } => {}
     }
 }
 

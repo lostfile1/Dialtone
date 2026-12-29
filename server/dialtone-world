@@ -1,0 +1,101 @@
+#!/bin/sh
+# Looks after the dedicated Dialtone worlds on this machine.
+set -eu
+DATA=/var/lib/dialtone
+CONF=/etc/dialtone
+
+usage() {
+    cat <<'U'
+dialtone-world new NAME --owner KEY [--title "What it's called"] [--port N]
+dialtone-world list             every world here, and whether it runs
+dialtone-world invite NAME      the line to send people
+dialtone-world log NAME         what it has said; Ctrl+C to stop looking
+dialtone-world start|stop|restart NAME
+dialtone-world backups NAME     and: dialtone-world restore NAME latest
+
+NAME is short: small letters, digits and dashes. Options for each world are in
+/etc/dialtone/NAME.conf; restart it after a change.
+U
+    exit "${1:-2}"
+}
+fail() { echo "dialtone-world: $*" >&2; exit 1; }
+root() { [ "$(id -u)" = 0 ] || fail "this needs sudo"; }
+named() {
+    case "$1" in "" | -* | *[!a-z0-9-]*) fail "\"$1\" can't be a name: use small letters, digits and dashes" ;; esac
+}
+there() { named "$1"; [ -e "$CONF/$1.conf" ] || fail "there is no world called $1 here"; }
+# as the server's own user, in the world's folder
+as_it() { w=$1; shift; (cd "$DATA/$w" && setpriv --reuid=dialtone --regid=dialtone --clear-groups /usr/local/bin/dialtoned --data world.json "$@"); }
+port_of() { sed -n 's/^OPTIONS=.*--listen [^ ]*:\([0-9]*\).*/\1/p' "$CONF/$1.conf"; }
+
+[ $# -gt 0 ] || usage
+do=$1; shift
+case "$do" in
+new)
+    root; [ $# -gt 0 ] || usage
+    n=$1; shift; named "$n"
+    [ ! -e "$CONF/$n.conf" ] && [ ! -e "$DATA/$n" ] || fail "there is a world called $n already"
+    title=$n owner= port=
+    while [ $# -gt 1 ]; do
+        case "$1" in
+        --owner) owner=$2 ;; --title) title=$2 ;; --port) port=$2 ;; *) usage ;;
+        esac
+        shift 2
+    done
+    [ $# = 0 ] || usage
+    case "$owner" in *[!0-9a-fA-F]*) owner= ;; esac
+    [ ${#owner} = 64 ] || fail "say whose it is with --owner KEY, the 64 digits that \`dtworld --whoami\` prints"
+    if [ -z "$port" ]; then
+        port=4040
+        while grep -qs -- ":$port\b" "$CONF"/*.conf; do port=$((port + 1)); done
+    fi
+    case "$port" in *[!0-9]*) fail "--port takes a number" ;; esac
+    [ "$port" -ge 1024 ] && [ "$port" -le 65535 ] || fail "choose a port from 1024 to 65535"
+    install -d -o dialtone -g dialtone -m 700 "$DATA/$n"
+    as_it "$n" --name "$title" --owner "$owner" --init >/dev/null
+    cat > "$CONF/$n.conf" <<C
+# Options for this world, all on one line. After a change:
+#   sudo dialtone-world restart $n
+# Others worth knowing:
+#   --max 200                 most people at once (64)
+#   --shared 4096             megabytes for filing cabinets (1024)
+#   --backups /mnt/disk/x     keep backups on another disk; it must also be
+#                             allowed with: systemctl edit dialtone@$n
+#                             [Service] ReadWritePaths=/mnt/disk/x
+#   --pass-on anyone          pass calls on for worlds behind home routers
+OPTIONS=--listen 0.0.0.0:$port
+C
+    systemctl enable --now "dialtone@$n" 2>/dev/null
+    sleep 1
+    systemctl is-active --quiet "dialtone@$n" || fail "it did not start. See: sudo dialtone-world log $n"
+    echo "\"$title\" is running, and will start with this machine."
+    echo "If there is a firewall, let TCP port $port in."
+    echo "Send people this, with your address in it:"
+    exec "$0" invite "$n"
+    ;;
+list)
+    root
+    for c in "$CONF"/*.conf; do
+        [ -e "$c" ] || { echo "No worlds yet."; break; }
+        n=$(basename "$c" .conf)
+        printf '%-16s port %-6s %s\n' "$n" "$(port_of "$n")" "$(systemctl is-active "dialtone@$n" || true)"
+    done
+    ;;
+invite)
+    root; [ $# = 1 ] || usage; there "$1"
+    echo "YOUR-ADDRESS:$(port_of "$1")/$(as_it "$1" --key)"
+    ;;
+log) root; [ $# = 1 ] || usage; there "$1"; exec journalctl -u "dialtone@$1" -n 50 -f -o cat ;;
+start) root; [ $# = 1 ] || usage; there "$1"; systemctl enable --now "dialtone@$1" ;;
+stop) root; [ $# = 1 ] || usage; there "$1"; systemctl disable --now "dialtone@$1" ;;
+restart) root; [ $# = 1 ] || usage; there "$1"; systemctl restart "dialtone@$1" ;;
+backups) root; [ $# = 1 ] || usage; there "$1"; as_it "$1" $(sed -n 's/^OPTIONS=.*\(--backups [^ ]*\).*/\1/p' "$CONF/$1.conf") --list-backups ;;
+restore)
+    root; [ $# = 2 ] || usage; there "$1"
+    systemctl stop "dialtone@$1"
+    as_it "$1" $(sed -n 's/^OPTIONS=.*\(--backups [^ ]*\).*/\1/p' "$CONF/$1.conf") --restore "$2" || { systemctl start "dialtone@$1"; exit 1; }
+    systemctl start "dialtone@$1"
+    ;;
+help | --help | -h) usage 0 ;;
+*) usage ;;
+esac

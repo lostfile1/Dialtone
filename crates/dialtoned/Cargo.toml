@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 proto = { path = "../proto" }
+dtnet = { path = "../dtnet" }
 serde.workspace = true
 serde_json.workspace = true
 png.workspace = true

@@ -54,7 +54,7 @@ impl Tour {
     }
 }
 
-const MINE: [&str; 4] = ["Go in", "Who can come", "Copy its address, to send to someone", "Backups"];
+const MINE: [&str; 5] = ["Go in", "Who can come", "How they get here", "Copy its address, to send to someone", "Backups"];
 
 impl App {
     /// Start from the beginning.
@@ -266,10 +266,19 @@ impl App {
     }
     pub fn mine_list(&self, sel: usize) -> List {
         let (made, open) = (own::exists(), own::open());
+        let (reach, through) = (own::reach(), own::through());
         let last = own::backups().first().map_or("none yet".to_string(), |b| format!("newest {}", dtnet::ago(b.1)));
-        let right = [if own::running() { "running" } else if made { "asleep" } else { "not made yet" }, if open { "anyone with its address" } else { "only this computer" }, if open { "" } else { "let others in first" }, &last];
+        let right = [if own::running() { "running" } else if made { "asleep" } else { "not made yet" }, if open { "anyone with its address" } else { "only this computer" }, match (&reach, &through) {
+            _ if !open => "",
+            (own::Reach::Wait, Some(_)) => "calling the other world...",
+            (own::Reach::Wait, None) => "asking your router...",
+            (own::Reach::Yes(_), Some(_)) => "through another world",
+            (own::Reach::Yes(_), None) => "straight, by your router",
+            (own::Reach::No(_), _) => "only from your own network",
+        }, if open { "" } else { "let others in first" }, &last];
         let rows = MINE.iter().zip(right).map(|(l, r)| Row { left: l.to_string(), right: r.to_string(), icon: Icon::None }).collect();
-        let foot = if open { vec!["People on your network can come now. From further away, your router must pass on port 4040.", "Those you don't want: /ban NAME. Who may build: /builder NAME."] } else { vec!["It runs here while you use Dialtone, and nobody else can reach it.", "Enter: do it   Esc: close"] };
+        let bans = "Those you don't want: /ban NAME. Who may build: /builder NAME.";
+        let foot = if open && matches!(reach, own::Reach::No(_)) { vec![] } else if open { vec!["People can come while you use Dialtone. Send them the address.", bans] } else { vec!["It runs here while you use Dialtone, and nobody else can reach it.", "Enter: do it   Esc: close"] };
         List { title: "My world".into(), rows, sel, empty: "", foot }
     }
     pub fn mine_choose(&mut self, sel: usize) {
@@ -291,7 +300,8 @@ impl App {
                     Err(e) => self.say(pal::HOT, format!("Could not change that: {e}.")),
                 }
             }
-            3 => {
+            2 => self.overlay = Overlay::Ways(0),
+            4 => {
                 self.sure = None;
                 self.overlay = Overlay::Backups(0);
             }
@@ -299,11 +309,42 @@ impl App {
                 Some(a) => {
                     self.lend(&a);
                     self.overlay = Overlay::None;
-                    self.say(pal::TITLE, format!("Copied: {a}  Send it to someone; they paste it at \"Go to address\"."));
+                    let far = match own::reach() {
+                        own::Reach::Yes(_) => "",
+                        own::Reach::Wait => " For now it only works on your own network; look again in a moment.",
+                        own::Reach::No(_) => " It only works on your own network.",
+                    };
+                    self.say(pal::TITLE, format!("Copied: {a}  Send it to someone; they paste it at \"Go to address\".{far}"));
                 }
                 None => self.say(pal::HOT, "Nobody could use it yet: choose \"Who can come\" first.".into()),
             },
         }
+    }
+
+    /// Worlds that might pass calls on: those we have been to.
+    fn ways(&self) -> Vec<(String, String)> {
+        self.bookmarks.iter().filter(|(a, _)| a != own::ADDR && dtnet::split_addr(a).0.is_none()).cloned().collect()
+    }
+    pub fn ways_list(&self, sel: usize) -> List {
+        let now = own::through();
+        let mark = |on: bool| if on { "chosen" } else { "" }.to_string();
+        let mut rows = vec![Row { left: "Straight here, by asking my router".into(), right: mark(now.is_none()), icon: Icon::None }];
+        rows.extend(self.ways().into_iter().map(|(a, n)| Row { left: format!("Through {n}"), right: if now.as_deref() == Some(&a) { mark(true) } else { dtnet::short_addr(&a) }, icon: Icon::None }));
+        List { title: "How people get to my world".into(), rows, sel, empty: "", foot: vec!["If your router won't do it, a dedicated world you have been to can pass visitors on, when its owner allows that. It can't read what is said.", "Enter: choose   Esc: back"] }
+    }
+    pub fn ways_choose(&mut self, sel: usize) {
+        let to = if sel == 0 { None } else { self.ways().get(sel - 1).map(|w| w.0.clone()) };
+        if sel > 0 && to.is_none() {
+            return;
+        }
+        let inside = own::open() && self.addr == own::ADDR && own::running() && matches!(self.screen, Screen::World(_));
+        if let Err(e) = own::set_through(to.as_deref()) {
+            return self.say(pal::HOT, format!("Could not change that: {e}."));
+        }
+        if inside {
+            self.go(own::ADDR, None);
+        }
+        self.overlay = Overlay::Mine(2);
     }
 
     pub fn backup_list(&self, sel: usize) -> List {

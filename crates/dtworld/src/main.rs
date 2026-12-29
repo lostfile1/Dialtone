@@ -194,7 +194,7 @@ fn avatar_path() -> PathBuf {
 
 fn connect(addr: &str, expect: Option<&str>, ident: &Identity, me: &Me) -> Result<(Session, bool), String> {
     let mut wire = dtnet::dial(addr, expect, Duration::from_secs(5))?;
-    let S2C::Welcome { you, owner, can_build, name, w, h, tiles, players, portals, items, room, doors, tileset, furniture } = dtnet::login(&mut wire, addr, ident, me, false)? else {
+    let S2C::Welcome { ver, you, owner, can_build, name, w, h, tiles, players, portals, items, room, doors, tileset, furniture } = dtnet::login(&mut wire, addr, ident, me, false)? else {
         return Err("unexpected reply".into());
     };
     let tiles = read_map(w, h, &tiles).ok_or("bad map from world")?;
@@ -202,7 +202,19 @@ fn connect(addr: &str, expect: Option<&str>, ident: &Identity, me: &Me) -> Resul
     let dtnet::Wire { stream, mut rd, sealer, mut opener, world_key, .. } = wire;
     let (tx, rx) = channel();
     std::thread::spawn(move || {
-        while let Ok(m) = opener.recv::<S2C>(&mut rd) {
+        let mut told = false;
+        loop {
+            let m = match opener.recv::<S2C>(&mut rd) {
+                Ok(m) => m,
+                // say so once, and leave out what we can't show
+                Err(e) if is_news_to_us(&e) => {
+                    if std::mem::replace(&mut told, true) {
+                        continue;
+                    }
+                    S2C::Info { text: if ver > PROTO { "This world runs a newer Dialtone, and some things in it can't be shown. A newer version is on the Releases page." } else { "This world sent something that can't be shown here." }.into() }
+                }
+                Err(_) => break,
+            };
             if tx.send(Some(m)).is_err() {
                 return;
             }
@@ -547,7 +559,7 @@ impl App {
                 self.hold(h);
             }
             Err(e) => {
-                let note = format!("Could not go to {addr}: {e}.").replace("..", ".");
+                let note = format!("Could not go to {}: {e}.", dtnet::short_addr(addr)).replace("..", ".");
                 self.say(pal::HOT, note);
             }
         }
@@ -1009,7 +1021,7 @@ impl App {
                 if key.is_none() {
                     self.say(pal::HOT, "The portal is not tied to a key. Place it again when that world is up.".into());
                 }
-                let label = if b.is_empty() { addr.clone() } else { b };
+                let label = if b.is_empty() { dtnet::short_addr(&addr) } else { b };
                 self.send(C2S::SetPortal { addr, label, key });
             }
             "/portal" => fail(self, "Usage: /portal ADDRESS LABEL - stand where the portal should go.".into()),

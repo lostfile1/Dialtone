@@ -1,0 +1,37 @@
+# One dedicated Dialtone world. `dialtone-world new NAME` sets one up.
+[Unit]
+Description=Dialtone world %i
+Documentation=https://github.com/lostfile1/Dialtone
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=dialtone
+Group=dialtone
+Environment=OPTIONS=
+EnvironmentFile=-/etc/dialtone/%i.conf
+WorkingDirectory=/var/lib/dialtone/%i
+ExecStart=/usr/local/bin/dialtoned --data world.json $OPTIONS
+Restart=on-failure
+RestartSec=3
+UMask=0077
+# it only needs its own folder and the network
+ReadWritePaths=/var/lib/dialtone
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+NoNewPrivileges=true
+CapabilityBoundingSet=
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

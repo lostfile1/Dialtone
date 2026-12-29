@@ -107,6 +107,7 @@ impl State {
     /// A mark for an address: the same for the same place, but nobody who
     /// gets hold of this world's file can work the address out of it.
     fn place_mark(&self, ip: IpAddr) -> String {
+        let ip = whereabouts(ip);
         if ip.is_loopback() { String::new() } else { sha256_hex(self.ident.sign(format!("place|{ip}").as_bytes()).as_bytes())[..32].to_string() }
     }
     /// Why someone may not come in, if they may not.
@@ -133,7 +134,7 @@ impl State {
     pub fn came(&mut self, id: u32) {
         let (key, name) = { let p = &self.clients[&id].player; (p.key.clone(), p.name.clone()) };
         let t = now();
-        let from = self.clients[&id].sock.peer_addr().map(|a| self.place_mark(a.ip())).unwrap_or_default();
+        let from = self.place_mark(self.clients[&id].place);
         let seen = &mut self.world.order.seen;
         seen.entry(key.clone()).and_modify(|s| (s.name, s.last, s.from) = (name.clone(), t, from.clone())).or_insert(Seen { name, first: t, last: t, from });
         while seen.len() > SEEN_MAX {

@@ -556,7 +556,12 @@ fn shares(who: &str, name: &str, lock: &str, cal: bool) -> String {
 pub fn attend(state: &Mutex<State>, key: &str, name: &str, sealer: &mut Sealer, opener: &mut Opener, rd: &mut BufReader<TcpStream>, out: &mut TcpStream) -> std::io::Result<()> {
     let mut asks = Bucket::new(150.0, 600.0);
     loop {
-        let C2S::Cab { id, ask } = opener.recv(rd)? else { return Ok(()) };
+        let (id, ask) = match opener.recv(rd) {
+            Ok(C2S::Cab { id, ask }) => (id, ask),
+            Err(e) if is_news_to_us(&e) => return sealer.send(out, &S2C::Error { text: "that world runs an older Dialtone, which can't do this".into() }),
+            Err(e) => return Err(e),
+            Ok(_) => return Ok(()),
+        };
         // slowed down rather than ignored: every question gets an answer
         while !asks.take() {
             std::thread::sleep(Duration::from_millis(10));

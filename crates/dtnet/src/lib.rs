@@ -53,7 +53,17 @@ pub fn true_name(name: &str, key: &str) -> String {
 // ---- addresses ----
 
 /// Split `host[:port][/key]`. The key may be shortened to 16 digits or more.
+///
+/// `key@host[:port]` is a world that is reached through another one: the
+/// host passes calls on to it. The key stays part of such an address, as
+/// several worlds can be behind one host.
 pub fn parse_addr(s: &str) -> (String, Option<String>) {
+    if let Some((k, host)) = s.trim().split_once('@') {
+        let k = k.trim().to_lowercase();
+        if unhex(&k).is_some_and(|b| b.len() == 32) {
+            return (format!("{k}@{}", parse_addr(host).0), Some(k));
+        }
+    }
     let (a, k) = match s.trim().split_once('/') {
         Some((a, k)) => (a, Some(k.trim().to_lowercase())),
         None => (s.trim(), None),
@@ -67,6 +77,19 @@ pub fn parse_addr(s: &str) -> (String, Option<String>) {
         format!("{a}:{DEFAULT_PORT}")
     };
     (a, k.filter(|k| !k.is_empty()))
+}
+
+/// The world behind the host, if it is reached that way, and the host.
+pub fn split_addr(addr: &str) -> (Option<&str>, &str) {
+    addr.split_once('@').map_or((None, addr), |(k, h)| (Some(k), h))
+}
+
+/// An address as people want to see it.
+pub fn short_addr(addr: &str) -> String {
+    match split_addr(addr) {
+        (Some(k), h) => format!("{}..@{h}", k.chars().take(8).collect::<String>()),
+        (None, h) => h.into(),
+    }
 }
 
 pub fn known_key(addr: &str) -> Option<String> {
@@ -224,7 +247,7 @@ impl Wire {
         self.sealer.send(&mut self.stream, m).map_err(|e| e.to_string())
     }
     pub fn recv(&mut self) -> Result<S2C, String> {
-        self.opener.recv(&mut self.rd).map_err(|e| e.to_string())
+        self.opener.recv(&mut self.rd).map_err(|e| in_words(&e))
     }
 }
 
@@ -238,6 +261,7 @@ fn in_words(e: &std::io::Error) -> String {
         UnexpectedEof | ConnectionReset | BrokenPipe => "it hung up".into(),
         HostUnreachable | NetworkUnreachable | NetworkDown => "it can't be reached. Are you online?".into(),
         _ if s.contains("lookup address") => "there is no such address".into(),
+        Unsupported => "it runs a different version of Dialtone, and this can't be done between the two. Update the older one".into(),
         InvalidData => "whatever answers there is not a Dialtone world".into(),
         _ => s,
     }
@@ -247,8 +271,16 @@ fn in_words(e: &std::io::Error) -> String {
 /// told what it should be, and against what we saw on earlier visits.
 pub fn dial(addr: &str, expect: Option<&str>, wait: Duration) -> Result<Wire, String> {
     let e = |x: std::io::Error| in_words(&x);
-    let sock = addr.to_socket_addrs().map_err(e)?.next().ok_or("address not found")?;
-    let mut stream = TcpStream::connect_timeout(&sock, wait).map_err(e)?;
+    let (behind, host) = split_addr(addr);
+    // a name can stand for several addresses, not all of which work here
+    let mut met = Err("address not found".to_string());
+    for sock in host.to_socket_addrs().map_err(e)?.take(4) {
+        met = TcpStream::connect_timeout(&sock, wait).map_err(e);
+        if met.is_ok() {
+            break;
+        }
+    }
+    let mut stream = met?;
     stream.set_nodelay(true).ok();
     stream.set_read_timeout(Some(wait + Duration::from_secs(3))).map_err(e)?;
     stream.set_write_timeout(Some(Duration::from_secs(15))).map_err(e)?;
@@ -256,10 +288,24 @@ pub fn dial(addr: &str, expect: Option<&str>, wait: Duration) -> Result<Wire, St
     let my_nonce = nonce();
     let eph = EphKey::new();
     let my_eph = eph.public_hex();
+    if let Some(k) = behind {
+        stream.set_read_timeout(Some(wait + Duration::from_secs(10))).map_err(e)?;
+        write_msg(&mut stream, &C2S::Through { key: k.into() }).map_err(e)?;
+    }
     write_msg(&mut stream, &C2S::Hello { nonce: my_nonce.clone(), eph: my_eph.clone() }).map_err(e)?;
-    let S2C::Hello { world_key, nonce: their_nonce, eph: world_eph, sig } = read_msg(&mut rd).map_err(e)? else { return Err("unexpected reply".into()) };
+    let (world_key, their_nonce, world_eph, sig) = match read_msg(&mut rd) {
+        Ok(S2C::Hello { world_key, nonce, eph, sig }) => (world_key, nonce, eph, sig),
+        // from the world that passes calls on
+        Ok(S2C::Error { text }) => return Err(clean_text(&text, 200)),
+        Err(x) if behind.is_some() && x.kind() == std::io::ErrorKind::UnexpectedEof => return Err(format!("{host} does not pass calls on")),
+        Err(x) => return Err(e(x)),
+        Ok(_) => return Err("unexpected reply".into()),
+    };
     if !verify(&world_key, &world_msg(&my_nonce, &my_eph, &world_eph), &sig) {
         return Err("the world could not prove it holds its key".into());
+    }
+    if behind.is_some_and(|k| k != world_key) {
+        return Err("that is NOT the world you were sent to (its key is different). Refusing.".into());
     }
     if let Some(k) = expect {
         if k.len() < 16 || !world_key.starts_with(k) {
@@ -271,6 +317,18 @@ pub fn dial(addr: &str, expect: Option<&str>, wait: Duration) -> Result<Wire, St
     }
     let (sealer, opener) = eph.session(&my_eph, &world_eph, true).ok_or("could not agree on session keys")?;
     Ok(Wire { stream, rd, sealer, opener, world_key, their_nonce, my_eph, world_eph })
+}
+
+/// Ask a world to pass calls on to the one whose key this is.
+pub fn post(w: &mut Wire, world: &Identity) -> Result<(), String> {
+    let sig = world.sign(&post_msg(&w.their_nonce, &w.world_key, &w.my_eph, &w.world_eph));
+    w.send(&C2S::Post { key: world.public_hex(), sig })?;
+    match w.recv() {
+        Ok(S2C::Posted) => Ok(()),
+        Ok(S2C::Error { text }) => Err(clean_text(&text, 200)),
+        // one that has never heard of this just hangs up
+        _ => Err("it doesn't pass calls on".into()),
+    }
 }
 
 #[derive(Clone, Default)]
@@ -294,7 +352,7 @@ pub fn login_sync(w: &mut Wire, addr: &str, id: &Identity, me: &Me) -> Result<S2
 fn login_as(w: &mut Wire, addr: &str, id: &Identity, me: &Me, quiet: bool, sync: bool) -> Result<S2C, String> {
     remember_key(addr, &w.world_key);
     let sig = id.sign(&login_msg(&w.their_nonce, &w.world_key, &w.my_eph, &w.world_eph));
-    w.send(&C2S::Login { key: id.public_hex(), nick: me.nick.clone(), sig, look: me.look, sprite: me.sprite.clone(), visible_to: me.visible_to.clone(), quiet, sync })?;
+    w.send(&C2S::Login { ver: PROTO, key: id.public_hex(), nick: me.nick.clone(), sig, look: me.look, sprite: me.sprite.clone(), visible_to: me.visible_to.clone(), quiet, sync })?;
     match w.recv()? {
         S2C::Error { text } => Err(text),
         m => Ok(m),
@@ -359,7 +417,7 @@ pub struct Found {
 }
 
 fn local(addr: &str) -> bool {
-    let Some(ip) = addr.to_socket_addrs().ok().and_then(|mut a| a.next()).map(|a| a.ip()) else { return false };
+    let Some(ip) = split_addr(addr).1.to_socket_addrs().ok().and_then(|mut a| a.next()).map(|a| a.ip()) else { return false };
     match ip {
         IpAddr::V4(v) => v.is_loopback() || v.is_private() || v.is_link_local() || v.is_unspecified(),
         IpAddr::V6(v) => v.is_loopback() || v.is_unspecified() || (v.segments()[0] & 0xfe00) == 0xfc00 || (v.segments()[0] & 0xffc0) == 0xfe80,
@@ -508,6 +566,11 @@ mod tests {
     fn addresses() {
         assert_eq!(parse_addr("example.org"), ("example.org:4040".into(), None));
         assert_eq!(parse_addr("example.org:99/ABCD"), ("example.org:99".into(), Some("abcd".into())));
+        let k = "ab".repeat(32);
+        assert_eq!(parse_addr(&format!(" {}@Example.org", k.to_uppercase())), (format!("{k}@Example.org:4040"), Some(k.clone())));
+        assert_eq!(parse_addr(&format!("{k}@[::1]:7/{k}")), (format!("{k}@[::1]:7"), Some(k.clone())));
+        assert_eq!(short_addr(&format!("{k}@a:7")), "abababab..@a:7");
+        assert_eq!(split_addr("a:7"), (None, "a:7"));
         assert_eq!(parse_addr("::1"), ("[::1]:4040".into(), None));
         assert_eq!(parse_addr("[::1]:5"), ("[::1]:5".into(), None));
     }

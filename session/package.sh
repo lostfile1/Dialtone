@@ -9,8 +9,8 @@ for b in dialtoned dtwm dtpanel dtdesk dtapps dtworld dtfiles dtsettings dtmail 
     cp "target/release/$b" "dist/$NAME/bin/"
 done
 cp session/dialtone-session "dist/$NAME/bin/"
-cp session/install.sh session/dialtone.desktop README.md "dist/$NAME/"
-cp -r examples "dist/$NAME/"
+cp session/install.sh session/dialtone.desktop README.md LICENSE CHANGELOG.md "dist/$NAME/"
+cp -r docs examples "dist/$NAME/"
 tar -C dist -czf "dist/$NAME.tar.gz" "$NAME"
 rm -rf "dist/$NAME"
 echo "dist/$NAME.tar.gz"

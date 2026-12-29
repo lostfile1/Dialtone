@@ -235,11 +235,31 @@ pub struct Portal {
     pub key: Option<String>,
 }
 
+/// What this version speaks. New fields need a `serde(default)`, and new
+/// messages are skipped by whoever doesn't know them, so this only matters
+/// where one side has to act differently for the other's sake.
+/// 1: Dialtone 0.1. 2: passes calls on, and skips what it doesn't know.
+pub const PROTO: u32 = 2;
+fn first() -> u32 {
+    1
+}
+
 #[derive(Serialize, Deserialize, Debug)]
 #[serde(tag = "t")]
 pub enum C2S {
+    /// Before anything else, to a world that passes calls on: put me through
+    /// to the world with this key. What follows is between the two of us.
+    Through { key: String },
+    /// The far end of such a call, picked up by the world it is for.
+    Pick { ticket: String },
+    /// Instead of Login: I am a world that can't be reached from outside.
+    /// Pass calls for me on, down this line.
+    Post { key: String, sig: String },
     Hello { nonce: String, eph: String },
     Login {
+        /// what the client speaks; see PROTO
+        #[serde(default = "first")]
+        ver: u32,
         key: String,
         nick: String,
         sig: String,
@@ -354,7 +374,15 @@ pub enum C2S {
 #[serde(tag = "t")]
 pub enum S2C {
     Hello { world_key: String, nonce: String, eph: String, sig: String },
+    /// Calls will be passed on; also the answer to a Ping on that line.
+    Posted,
+    /// Someone is calling. `from` is a made-up address, the same each time
+    /// for the same place, so the real one stays between them and us.
+    Call { ticket: String, from: std::net::Ipv6Addr },
     Welcome {
+        /// what the world speaks; see PROTO
+        #[serde(default = "first")]
+        ver: u32,
         you: u32,
         owner: bool,
         can_build: bool,
@@ -540,6 +568,9 @@ pub fn login_msg(server_nonce: &str, world_key: &str, client_eph: &str, world_ep
 }
 
 /// What a world signs to prove it holds its key and owns this session.
+pub fn post_msg(server_nonce: &str, world_key: &str, client_eph: &str, world_eph: &str) -> Vec<u8> {
+    format!("dialtone-post-v1|{server_nonce}|{world_key}|{client_eph}|{world_eph}").into_bytes()
+}
 pub fn world_msg(client_nonce: &str, client_eph: &str, world_eph: &str) -> Vec<u8> {
     format!("dialtone-world-v2|{client_nonce}|{client_eph}|{world_eph}").into_bytes()
 }
@@ -792,8 +823,15 @@ impl Opener {
         }
         let ct = unhex(line.trim_end()).ok_or_else(|| std::io::Error::other("bad frame"))?;
         let plain = self.open(&ct).ok_or_else(|| std::io::Error::other("message failed authentication"))?;
-        serde_json::from_slice(&plain).map_err(std::io::Error::other)
+        // it came through whole, so it is only something newer than we know
+        serde_json::from_slice(&plain).map_err(|e| std::io::Error::new(std::io::ErrorKind::Unsupported, e))
     }
+}
+
+/// Was this only a message we have never heard of? Then the line is still
+/// good, and one can carry on without it.
+pub fn is_news_to_us(e: &std::io::Error) -> bool {
+    e.kind() == std::io::ErrorKind::Unsupported
 }
 
 pub fn config_dir() -> PathBuf {
