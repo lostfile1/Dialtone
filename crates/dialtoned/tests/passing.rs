@@ -193,12 +193,10 @@ fn a_bot_greets_gives_swaps_and_asks() {
         say(&mut b, l);
         hear(&mut b, |m| matches!(m, S2C::Info { text } if !text.contains("/bot Rosa -")));
     }
-    let mut g = enter(&w.addr, &guest).unwrap();
-    // she is where people arrive, but it takes a step to be seen
+    // she is where people arrive, and greets them there
     let mut rosa = 0;
     let (mut x, mut y) = (0, 0);
     say(&mut b, "/kick nobody");
-    drop(g);
     let mut wire = dtnet::dial(&w.addr, None, Duration::from_secs(5)).unwrap();
     let me = dtnet::Me { nick: "guest".into(), ..Default::default() };
     if let S2C::Welcome { you, players, .. } = dtnet::login(&mut wire, &w.addr, &guest, &me, false).unwrap() {
@@ -213,9 +211,9 @@ fn a_bot_greets_gives_swaps_and_asks() {
         }
     }
     assert!(rosa > 0);
-    g = wire;
-    g.send(&C2S::Move { x: x + 1, y }).unwrap();
+    let mut g = wire;
     assert_eq!(hear_from(&mut g, "Rosa"), "Hello guest!");
+    g.send(&C2S::Move { x: x + 1, y }).unwrap();
     say(&mut g, "which is the WAY OUT?");
     assert_eq!(hear_from(&mut g, "Rosa"), "It's up the path, guest.");
     say(&mut g, "cake please");

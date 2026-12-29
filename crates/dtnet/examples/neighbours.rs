@@ -36,7 +36,7 @@ fn one(addr: &str, i: usize, rooms: usize) {
     let mut w = dtnet::dial(addr, None, Duration::from_secs(8)).unwrap();
     dtnet::login(&mut w, addr, &id, &dtnet::Me { nick: nick.into(), ..Default::default() }, false).unwrap();
     let name = if i < NAMES.len() { nick.to_string() } else { format!("{nick}-{i}") };
-    w.send(&C2S::HomeSet { plan: Plan { name: name.clone(), about: ABOUT[i % ABOUT.len()].into(), who: Who::Public, house: true, walls: (i % 6) as u8, roof: (i / 2 % 6) as u8 }, at: None }).unwrap();
+    w.send(&C2S::HomeSet { plan: Plan { name: name.clone(), about: ABOUT[i % ABOUT.len()].into(), who: Who::Public, house: true, walls: (i % 6) as u8, roof: (i / 2 % 6) as u8, like: (i % 7) as u8 }, at: None }).unwrap();
     // the room we came into last, as the world tells of it
     let hear = |w: &mut dtnet::Wire, part: &str| {
         let mut room = None;

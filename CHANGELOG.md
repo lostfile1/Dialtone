@@ -14,7 +14,9 @@
 - Someone new can find a world to begin with in their list, once there is one in
   [worlds.txt](worlds.txt).
 
-Whoever runs a server with 0.2.0 should take this one, for what a last check found:
+## 0.2.1
+
+What a last check of 0.2.0 found. Whoever runs a server should take this one.
 
 - Laying `/square` in an older world stopped the server if someone was in the old
   house, and could take the walls off a house that stood on the lawn.
