@@ -322,7 +322,14 @@ impl State {
         }
     }
     fn stands(&self, at: &(String, u32)) -> bool {
-        self.world.rooms.get(&at.0).is_some_and(|r| r.furniture.iter().any(|f| f.id == at.1 && holds(&f.kind)))
+        // in a room that is put away it stands as it did
+        self.away(&at.0) || self.world.rooms.get(&at.0).is_some_and(|r| r.furniture.iter().any(|f| f.id == at.1 && holds(&f.kind)))
+    }
+    /// A room goes by another name now.
+    pub fn cab_moved(&mut self, from: &str, to: &str) {
+        for cab in self.cabs.iter().filter(|c| c.1.at.as_ref().is_some_and(|a| a.0 == from)).map(|c| c.0.clone()).collect::<Vec<_>>() {
+            self.alter(&cab, |c| if let Some(a) = &mut c.at { a.0 = to.into() });
+        }
     }
 
     pub fn cab_msg(&mut self, id: u32, key: &str, msg: C2S) {

@@ -174,7 +174,7 @@ impl App {
     fn fits(&self, s: &Session, d: &FurnDef, x: i32, y: i32) -> bool {
         (y..y + d.h).all(|ty| {
             (x..x + d.w).all(|tx| {
-                let floor = tx >= 0 && ty >= 0 && tx < s.w && ty < s.h && walkable(s.tiles[(ty * s.w + tx) as usize]);
+                let floor = s.tile(tx, ty).is_some_and(walkable);
                 let special = s.doors.iter().any(|q| (q.x, q.y) == (tx, ty)) || s.portals.iter().any(|q| (q.x, q.y) == (tx, ty));
                 let other = d.is != Kind::Rug && s.furniture.iter().any(|f| self.furnish.def(&f.kind).is_some_and(|o| o.is != Kind::Rug && o.covers((f.x, f.y), tx, ty)));
                 let solid = d.is == Kind::Solid && (s.items.iter().any(|i| (i.x, i.y) == (tx, ty)) || s.players.values().any(|p| (p.x, p.y) == (tx, ty)));

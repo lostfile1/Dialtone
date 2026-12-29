@@ -15,6 +15,21 @@ To have a world of your own, [run a server](../server/README.md): an old PC or a
 Raspberry Pi will do. Version 0.1 could also keep a world on your own computer.
 If you made one it is still there, and that page tells how to take it along.
 
+An address can go on to a home, or to a room in it: `HOST/mira/cellar`. `/invite`
+from inside a home copies such an address.
+
+## The square
+
+![The square where people arrive](screenshot.png)
+
+You arrive on the dial in the middle of a paved square. The board on the left
+lists the homes here, the one on the right is a map, and the phone boxes call
+other worlds. Roads lead out to all sides, and the paths of people's houses join
+them. **Home** on the keyboard, or `/start`, brings you back from anywhere.
+
+A world made with an older version gets the square when its owner types `/square`.
+That takes away the house such worlds began with.
+
 ## In a world
 
 | Key | Does |
@@ -29,7 +44,9 @@ If you made one it is still there, and that page tells how to take it along.
 | Tab | wardrobe, including your own 16x16 `~/Dialtone/avatar.png` |
 | B | build, if you may: click to paint, `1`-`8` pick a tile |
 | Esc, twice | back to your list of worlds |
-| N | a map of the room or place you are in |
+| H | the homes in this world |
+| N | a map; outdoors `+` and `-` go nearer and further |
+| Home | back to where people arrive |
 | V | talk out loud: tap for on and off, or hold it while you speak |
 
 On the start screen the same things are on F2-F6.
@@ -37,12 +54,16 @@ On the start screen the same things are on F2-F6.
 Anyone: `/who`, `/msg NAME TEXT`, `/r TEXT` (answer the last message),
 `/mail NAME TEXT`, `/friend NAME`, `/send NAME FILE`, `/accept`, `/decline`,
 `/pickup` (clear away something you put down), `/invite` (copy this world's
-address).
+address), `/home`, `/start`, `/go HOME`.
+
+At home: `/room NAME`, `/stairs up` or `down`, `/undoor`, `/guest NAME`,
+`/roommate NAME`.
 
 Builders: `/note TEXT`, `/board NAME`, `/doc NAME`, `/share`, `/bot NAME`.
 
 Owner: `/door ROOM`, `/undoor`, `/rooms`, `/portal ADDRESS LABEL`,
-`/unportal`, `/name NAME`, `/item KIND NAME`, `/homes`, `/keeper NAME`, `/drops` (let everyone drop
+`/unportal`, `/name NAME`, `/item KIND NAME`, `/homes`, `/homelist`,
+`/unhome NAME`, `/nobuild TILES`, `/endless`, `/square`, `/warp X Y`, `/keeper NAME`, `/drops` (let everyone drop
 files, not just builders), `/land NAME`, `/grow WIDTH HEIGHT`, `/time`,
 `/weather`, `/roof`, `/announce TEXT`, `/builder NAME`, `/builders`, `/kick NAME`,
 `/ban NAME`, `/unban KEY`, `/bans`. Item kinds: key, flower, gem, star, cup,
@@ -50,10 +71,45 @@ book, disk, coin.
 
 ### Rooms
 
-`/door Workshop` puts a door where you stand and a new room behind it. Rooms
-can have doors to more rooms. Chat, notes and files stay in their room.
+`/door Workshop` puts a new room behind the wall you stand beside, with a door in
+that wall. A wall takes a door on every second tile, away from the corners. When the
+walls are full, `/stairs up` or `/stairs down` adds another level. Outdoors, a door
+stands where you are. Chat, notes and files stay in their room.
 
-### Land, day and night
+### Homes
+
+![The homes in a world](screenshot-homes.png)
+
+A world is a directory of homes. **H** lists them: type to search, Tab sorts by
+who is in, name, newest or lately used, and Right shows the rooms in one. Enter goes
+there. The list also comes up when you arrive; F5 in it turns that off.
+
+`/home` makes one of your own, or changes it. You choose
+
+- its **name**, and a line about it for the list,
+- **who can come**: everyone, friends only (those you add with `/guest NAME`), or
+  not in the list, for people who have its address,
+- **a house on the map**, with its walls and roof. It goes to a free plot in the
+  village, or where you point: green fits, red doesn't. A path is laid to the
+  square. Its windows are lit when someone is in.
+
+Inside, `/room Cellar` makes a room behind the wall you stand beside, and
+`/stairs up` another level. `/roommate NAME` lets a guest make rooms in your home
+too, up to a quarter of what it holds. `/undoor` beside a door takes a room away.
+
+In a new world, builders can make homes (`/builder NAME`). `/homes` lets everyone.
+A home holds 32 rooms unless the server says otherwise. All of it is kept on the
+world's server, and whoever runs it can open any room. `/homelist` shows which homes
+nobody has visited for long, and `/unhome NAME` removes one.
+
+### Land without end
+
+The land goes on for 50 million tiles each way from the square. It is worked out as you
+walk, and only what people change is saved. On the map, `-` shows more and more of it.
+`/nobuild 30` keeps visitors' houses 30 tiles away from where you stand.
+A world made with an older version keeps its fence until its owner types `/endless`.
+
+### Day, night and other places
 
 ![night](screenshot-night.png)
 
@@ -89,8 +145,7 @@ name, which no person's name can have.
 
 A visitor can have a room to decorate in two ways:
 
-- The owner types `/homes` once. After that anyone can stand outside and type
-  `/home` to get one room, with its door where they stand.
+- They make a home, as above, once the owner has typed `/homes` or `/builder NAME`.
 - The owner goes into any room and types `/keeper NAME`. That person may then
   build and furnish there.
 
@@ -407,6 +462,9 @@ Everything else about you is in `~/.config/dialtone/`.
 - Documents are plain text. Letters the desktop's font lacks (Chinese,
   Japanese, emoji) are kept but show as `?`, and can be pasted but not typed.
 - Notices come from the world browser, so it has to be running.
+- A world remembers up to a million changed tiles of its endless land, and holds 500
+  homes (`dialtoned --homes`) of 32 rooms (`--rooms`).
+- Someone with 0.1 can visit, but sees only the first map, without the boards.
 - A room holds 400 pieces of furniture. Furniture can be mirrored but not
   turned to face away.
 - Games on a table are forgotten when the world restarts; arcade scores are kept.

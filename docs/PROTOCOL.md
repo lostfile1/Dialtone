@@ -26,8 +26,22 @@ together:
 - A message somebody doesn't know is skipped, and the line stays good. 0.1.0
   hangs up instead, so check `ver` before sending it something new.
 - 3 added the sky, bots, chess, cards and sketching.
+- 4 added homes and land without end.
 - A saved world has a `format`. A server refuses to open one newer than it
   knows, rather than lose part of it.
+
+## Land and homes
+
+The main room still arrives as a map of its own. `Land` says that there is no end to
+it. `Chunk` then brings squares of 32 by 32 tiles as someone walks, two in every
+direction. The land is computed from a seed (`land.rs`), which stays on the server.
+Its rules may never change for a `kind` that worlds were made with, so tests hold
+checksums of it.
+
+`Homes` asks for the directory and `HomeSet` makes or changes a home. `Visit { place }`
+goes to `home` or `home/room`, or with an empty place to the start. `Houses` and
+`HouseLit` say what stands on the map, and `Far { step }` brings the land as seen from
+above. See [`homes.rs`](../crates/proto/src/homes.rs).
 
 ## Reaching a world behind a router
 

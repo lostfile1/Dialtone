@@ -16,9 +16,17 @@ New for those who run one:
 
 New in the worlds:
 
+- **Homes.** A world is a directory of homes (H), each with rooms and levels, for
+  everyone, for friends only, or by address. `/home` makes one.
+- **A village.** Homes have houses on the map, with a path to the square and lit
+  windows when someone is in.
+- **Land without end**, 100 million tiles across, and a map that zooms out.
+- **A new start**: a paved square with a board of homes, a map and phone boxes, in
+  place of the old starting house. `/endless` and `/square` bring both to older worlds.
+- Doors go in walls, and `/stairs` leads to another level when those are full.
 - **Bots** to talk to: they greet, answer, give, swap and ask quiz questions.
   `/bot help`. Programs can visit too, with examples for dice and Discord.
-- **Land** with woods, lakes and paths, up to 200 by 200 tiles, and a map (N).
+- **Other places outdoors** (`/land`), up to 200 by 200 tiles.
 - **Day, night and weather**, with street lamps and campfires.
 - **Chess, cards and a drawing game.**
 - `/invite` copies the address of the world you are in.

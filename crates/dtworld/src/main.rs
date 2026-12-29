@@ -13,6 +13,7 @@ mod draw;
 mod files;
 mod furnish;
 mod games;
+mod homes;
 mod lists;
 mod music;
 mod sky;
@@ -86,6 +87,9 @@ struct Session {
     brush: u8,
     /// where a click told us to walk, nearest step first
     path: VecDeque<(i32, i32)>,
+    /// squares of land that has no end, those near us; None in a room
+    land: Option<HashMap<(i32, i32), Vec<u8>>>,
+    houses: Vec<proto::homes::House>,
     last_step: Instant,
 }
 
@@ -114,6 +118,7 @@ enum News {
 struct App {
     voice: voice::Voice,
     sky: sky::Sky,
+    homes: homes::Homes,
     /// the version that is out, if it is newer than this
     newer: Option<String>,
     /// the last thing a world told us before hanging up
@@ -228,7 +233,7 @@ fn connect(addr: &str, expect: Option<&str>, ident: &Identity, me: &Me) -> Resul
     let name = clean_text(&name, 40);
     let s = Session {
         link: Outbox { out: stream, sealer }, rx, you, can_build, staff: false, items, motion: HashMap::new(), name, world_key, room, doors, tile_hash: tileset, w, h, tiles,
-        players: people(players), portals, furniture, blocked: Default::default(), build: false, brush: T_WALL, path: VecDeque::new(), last_step: Instant::now(),
+        players: people(players), portals, furniture, blocked: Default::default(), build: false, brush: T_WALL, path: VecDeque::new(), land: None, houses: vec![], last_step: Instant::now(),
     };
     Ok((s, owner))
 }
@@ -340,7 +345,7 @@ fn main() -> Res<()> {
     let furnish = furnish::Furnish::new(&ui, win)?;
     let (news_tx, news_rx) = channel();
     let mut app = App {
-        voice: voice::Voice::new(&keys), sky: sky::Sky::new(&ui, win)?, newer: None, bye: None, leaving: None, tour: tour::Tour::default(), cab: cabinet::Cab::default(), addr: String::new(),
+        voice: voice::Voice::new(&keys), sky: sky::Sky::new(&ui, win)?, homes: Default::default(), newer: None, bye: None, leaving: None, tour: tour::Tour::default(), cab: cabinet::Cab::default(), addr: String::new(),
         games: games::Games::new(&ui, &keys)?, sound: music::Sound::new(), a_reload: ui.atom("_DT_RELOAD"), chat, desk, furnish, log: vec![], alerts: vec![], heard: (0, Instant::now()), pos: (44, 58),
         ui, win, buf, w, h, ident, me, nick: dtnet::nick(), screen: Screen::Menu, bookmarks: dtnet::bookmarks(), friends: dtnet::friends(), whereabouts: vec![],
         share: dtui::setting("share").as_deref() == Some("on"), sel: 0, input: String::new(), msg: String::new(), frame: 0, look: Look::default(), sprite: None,
@@ -505,13 +510,17 @@ fn main() -> Res<()> {
 }
 
 impl App {
-    /// Go to an address as typed: `host[:port][/key]`.
+    /// Go to an address as typed: `host[:port][/key][/home[/room]]`.
     fn visit(&mut self, typed: &str) {
-        let (addr, key) = dtnet::parse_addr(typed);
-        self.go(&addr, key.as_deref());
+        let (world, place) = dtnet::split_place(typed);
+        let (addr, key) = dtnet::parse_addr(&world);
+        self.go_to(&addr, key.as_deref(), place.as_deref());
     }
 
     fn go(&mut self, addr: &str, expect: Option<&str>) {
+        self.go_to(addr, expect, None);
+    }
+    fn go_to(&mut self, addr: &str, expect: Option<&str>, place: Option<&str>) {
         self.nick = dtnet::nick();
         let me = Me { nick: self.nick.clone(), look: self.look, sprite: self.sprite.clone(), visible_to: if self.share { self.friends.iter().map(|f| f.key.clone()).collect() } else { vec![] }, bot: false };
         let met = connect(addr, expect, &self.ident, &me);
@@ -554,6 +563,7 @@ impl App {
                 self.dress_world();
                 self.voice_arrived();
                 self.furniture_moved_on();
+                self.homes_arrived(place);
                 let h = self.holding.clone();
                 self.hold(h);
             }
@@ -803,7 +813,8 @@ impl App {
                 Some(m) => {
                     if let Some(p) = self.take_in(m) {
                         // a portal: arrive only at the world its maker meant
-                        self.go(&dtnet::parse_addr(&p.addr).0, p.key.as_deref());
+                        let (world, place) = dtnet::split_place(&p.addr);
+                        self.go_to(&dtnet::parse_addr(&world).0, p.key.as_deref(), place.as_deref());
                         break;
                     }
                 }
@@ -850,6 +861,7 @@ impl App {
                     self.log.push((pal::SHADE, if room == "main" { format!("Back outside in {}.", s.name) } else { format!("You went into {}.", clean_text(&room, 30)) }));
                     (s.room, s.w, s.h, s.tiles, s.players, s.portals, s.items, s.doors) = (room, w, h, t, people(players), portals, items, doors);
                     s.furniture = furniture;
+                    (s.land, s.houses) = (None, vec![]);
                     s.can_build = can_build;
                     s.build &= can_build;
                     s.path.clear();
@@ -872,9 +884,7 @@ impl App {
                 self.log.push((pal::BLACK, format!("<{}> {}", clean_text(&from, 30), clean_text(&text, 200))));
             }
             S2C::Tile { x, y, tile } => {
-                if x >= 0 && y >= 0 && x < s.w && y < s.h {
-                    s.tiles[(y * s.w + x) as usize] = tile;
-                }
+                s.set_tile(x, y, tile);
             }
             S2C::Portals { portals } => s.portals = portals,
             S2C::Items { items } => s.items = items,
@@ -957,6 +967,7 @@ impl App {
             }
             m @ (S2C::Board { .. } | S2C::Drawn { .. } | S2C::Erased { .. } | S2C::Wiped { .. } | S2C::Doc { .. } | S2C::Edited { .. } | S2C::Cursor { .. } | S2C::Seats { .. } | S2C::ThingGone { .. } | S2C::History { .. } | S2C::Version { .. }) => self.desk_msg(m),
             m @ (S2C::Placed { .. } | S2C::Unplaced { .. } | S2C::Catalogue { .. } | S2C::Uploaded { .. } | S2C::Discarded { .. } | S2C::Made { .. }) => self.furn_msg(m),
+            m @ (S2C::Land | S2C::Chunk { .. } | S2C::Far { .. } | S2C::Houses { .. } | S2C::HouseLit { .. } | S2C::Homes { .. } | S2C::HomePlan { .. }) => self.homes_msg(m),
             S2C::Sky { outdoors, minute, pace, weather } => self.sky_msg(outdoors, minute, pace, weather),
             m @ (S2C::Club { .. } | S2C::Table { .. } | S2C::TableGone | S2C::Coin { .. } | S2C::Scores { .. }) => self.game_msg(m),
             m @ (S2C::Cabinet { .. } | S2C::CabinetMore { .. } | S2C::CabinetOld { .. }) => self.cabinet_msg(m),
@@ -1035,13 +1046,15 @@ impl App {
             "/invite" => {
                 let Screen::World(s) = &self.screen else { return };
                 let to = if dtnet::split_addr(&self.addr).0.is_some() { self.addr.clone() } else { format!("{}/{}", self.addr, s.world_key) };
+                let to = self.here_place().map_or(to.clone(), |p| format!("{to}/{p}"));
                 self.lend(&to);
                 self.tried(tour::INVITE);
                 let near = if self.addr.starts_with("localhost:") || self.addr.starts_with("127.") { " It says localhost: put the server's own address there first." } else { "" };
                 self.say(pal::TITLE, format!("Copied: {to}  Send it to someone; they paste it at \"Go to address\".{near}"));
             }
             "/portal" if !a.is_empty() => {
-                let (addr, typed) = dtnet::parse_addr(&a);
+                let (world, place) = dtnet::split_place(&a);
+                let (addr, typed) = dtnet::parse_addr(&world);
                 // pin the far world's key into the portal, so travellers
                 // can't be led astray later
                 let key = match dtnet::describe(&addr, typed.as_deref()) {
@@ -1054,6 +1067,7 @@ impl App {
                 if key.is_none() {
                     self.say(pal::HOT, "The portal is not tied to a key. Place it again when that world is up.".into());
                 }
+                let addr = place.map_or(addr.clone(), |p| format!("{addr}/{p}"));
                 let label = if b.is_empty() { dtnet::short_addr(&addr) } else { b };
                 self.send(C2S::SetPortal { addr, label, key });
             }
@@ -1097,6 +1111,12 @@ impl App {
     }
 
     // ---- keys and mouse ----
+    fn open_map(&mut self) {
+        self.overlay = Overlay::Map;
+        if self.endless() {
+            self.look_far();
+        }
+    }
     fn function(&mut self, n: u8) {
         match n {
             2 => self.explore(),
@@ -1116,8 +1136,19 @@ impl App {
 
     fn key(&mut self, k: Key, ctrl: bool) {
         if self.overlay == Overlay::Map {
+            if self.endless() {
+                return self.far_key(k);
+            }
             self.overlay = Overlay::None;
             return;
+        }
+        if let Overlay::Plan(row) = self.overlay {
+            return self.plan_key(row, k);
+        }
+        if let Overlay::Homes(sel) = self.overlay {
+            if self.homes_key(k, sel) {
+                return;
+            }
         }
         if let Overlay::Wardrobe(row) = self.overlay {
             return self.wardrobe_key(row, k);
@@ -1183,6 +1214,8 @@ impl App {
                     }
                     // step back one thing at a time: the piece in hand,
                     // then building, then the world
+                    Key::Home => self.go_start(),
+                    Key::Escape if self.homes.placing.is_some() => self.homes.placing = None,
                     Key::Escape if self.furnish.carry.is_some() => self.furnish.carry = None,
                     Key::Escape if s.build => s.build = false,
                     // and that only if it is meant
@@ -1209,7 +1242,8 @@ impl App {
                         'f' => self.function(3),
                         'm' => self.function(4),
                         'e' => self.function(2),
-                        'n' => self.overlay = Overlay::Map,
+                        'n' => self.open_map(),
+                        'h' => self.open_homes(),
                         _ => {}
                     },
                     _ => {}
@@ -1284,6 +1318,9 @@ impl App {
         // follow us, but don't show what lies beyond the edges; a room that
         // fits sits still in the middle
         let along = |at: i32, size: i32, view: i32| if size <= view { (size - view) / 2 } else { (at * TS + TS / 2 - view / 2).clamp(0, size - view) };
+        if s.land.is_some() {
+            return (px * TS + TS / 2 - self.w / 2, py * TS + TS / 2 - (self.map_h() - self.tour_room()) / 2);
+        }
         (along(px, s.w * TS, self.w), along(py, s.h * TS, self.map_h() - self.tour_room()))
     }
 
@@ -1304,7 +1341,9 @@ impl App {
         match self.overlay {
             Overlay::None => {}
             Overlay::Wardrobe(_) => return,
+            Overlay::Map if self.endless() => return self.far_click(x, y),
             Overlay::Map => return self.click_map(x, y),
+            Overlay::Plan(_) => return self.click_plan(x, y),
             Overlay::Furnish => return self.furnish_click(x, y),
             Overlay::Welcome => return self.click_welcome(x, y),
             _ => return self.list_click(x, y),
@@ -1326,7 +1365,7 @@ impl App {
             }
             return;
         }
-        if self.click_tour(x, y) {
+        if self.click_tour(x, y) || self.place_click(x, y) {
             return;
         }
         let mh = self.map_h();
@@ -1382,6 +1421,15 @@ impl App {
             }
             return self.open_cabinet(piece);
         }
+        // the boards and phone boxes of the square
+        if let Some(f) = s.furniture.iter().find(|f| matches!(f.kind.as_str(), "homeboard" | "mapboard" | "phonebox") && (f.x..f.x + if f.kind == "phonebox" { 1 } else { 2 }).contains(&tx) && (ty == f.y || ty == f.y - 1)) {
+            match f.kind.as_str() {
+                "homeboard" => self.open_homes(),
+                "mapboard" => self.open_map(),
+                _ => self.explore(),
+            }
+            return;
+        }
         // the jukebox stands a tile taller than its floor
         if self.jukebox().is_some_and(|(jx, jy)| tx == jx && (ty == jy || ty == jy - 1)) {
             return self.open_jukebox();
@@ -1403,7 +1451,7 @@ impl App {
             s.path.drain(..=i);
         }
         let Some(&(nx, ny)) = s.path.front() else { return };
-        if (nx - x).abs() + (ny - y).abs() != 1 || !s.tiles.get((ny * s.w + nx) as usize).is_some_and(|t| walkable(*t)) || s.blocked.contains(&(nx, ny)) {
+        if (nx - x).abs() + (ny - y).abs() != 1 || !s.tile(nx, ny).is_some_and(walkable) || s.blocked.contains(&(nx, ny)) {
             s.path.clear();
             return;
         }
@@ -1421,12 +1469,16 @@ fn furniture_button(ui: &Ui) -> (i32, i32) {
 /// way. Clicking something solid walks to the nearest reachable tile by it.
 fn route(s: &Session, tx: i32, ty: i32) -> Vec<(i32, i32)> {
     let Some(start) = s.players.get(&s.you).map(|p| (p.x, p.y)) else { return vec![] };
-    if tx < 0 || ty < 0 || tx >= s.w || ty >= s.h {
+    // no further than we can see
+    const SIGHT: i32 = 100;
+    let side = 2 * SIGHT + 1;
+    let known = |x: i32, y: i32| (x - start.0).abs() <= SIGHT && (y - start.1).abs() <= SIGHT;
+    if !known(tx, ty) || s.tile(tx, ty).is_none() {
         return vec![];
     }
-    let at = |x: i32, y: i32| (y * s.w + x) as usize;
+    let at = |x: i32, y: i32| ((y - start.1 + SIGHT) * side + x - start.0 + SIGHT) as usize;
     let special = |x: i32, y: i32| s.doors.iter().any(|d| (d.x, d.y) == (x, y)) || s.portals.iter().any(|p| (p.x, p.y) == (x, y));
-    let mut from: Vec<Option<(i32, i32)>> = vec![None; s.tiles.len()];
+    let mut from: Vec<Option<(i32, i32)>> = vec![None; (side * side) as usize];
     let mut queue = VecDeque::from([start]);
     from[at(start.0, start.1)] = Some(start);
     let mut best = (start, (start.0 - tx).abs() + (start.1 - ty).abs());
@@ -1442,7 +1494,7 @@ fn route(s: &Session, tx: i32, ty: i32) -> Vec<(i32, i32)> {
             continue;
         }
         for (nx, ny) in [(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)] {
-            if nx >= 0 && ny >= 0 && nx < s.w && ny < s.h && from[at(nx, ny)].is_none() && walkable(s.tiles[at(nx, ny)]) && !s.blocked.contains(&(nx, ny)) {
+            if known(nx, ny) && from[at(nx, ny)].is_none() && s.tile(nx, ny).is_some_and(walkable) && !s.blocked.contains(&(nx, ny)) {
                 from[at(nx, ny)] = Some((x, y));
                 queue.push_back((nx, ny));
             }

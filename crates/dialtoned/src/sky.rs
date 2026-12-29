@@ -217,16 +217,16 @@ impl State {
         for (x, y) in (dx - 1..=dx + 1).flat_map(|x| (dy - 2..=dy).map(move |y| (x, y))) {
             r.map[(y * w + x) as usize] = T_PATH;
         }
-        r.doors.push(DoorDef { x: dx, y: dy, to: here.clone(), tx: px, ty: py });
+        r.doors.push(DoorDef { x: dx, y: dy, to: here.clone(), tx: px, ty: py, stairs: 0, wall: false });
         self.world.rooms.insert(name.clone(), r);
-        self.room_mut(id).doors.push(DoorDef { x: px, y: py, to: name.clone(), tx: dx, ty: dy });
+        self.room_mut(id).doors.push(DoorDef { x: px, y: py, to: name.clone(), tx: dx, ty: dy, stairs: 0, wall: false });
         self.save();
         self.cast(&here, &S2C::Doors { doors: self.world.rooms[&here].door_list() });
         self.info(id, &format!("{name} is there, {w} by {h}. Step off and back on to go. B shapes it, N shows a map, and /grow makes it bigger."));
     }
 }
 
-fn walls(w: i32, h: i32) -> Vec<u8> {
+pub fn walls(w: i32, h: i32) -> Vec<u8> {
     (0..w * h).map(|i| if i % w == 0 || i % w == w - 1 || i / w == 0 || i / w == h - 1 { T_WALL } else { T_FLOOR }).collect()
 }
 

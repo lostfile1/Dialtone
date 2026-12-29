@@ -79,6 +79,8 @@ In `/etc/dialtone/main.conf`; restart the world after a change.
 |--------|------|
 | `--listen ADDR:PORT` | default `0.0.0.0:4040`; `[::]:4040` for IPv6 as well |
 | `--max N` | most people at once, default 64 (the owner always gets in) |
+| `--homes N` | most homes in the world, default 500 |
+| `--rooms N` | most rooms in one home, default 32 |
 | `--shared MEGABYTES` | how much its cabinets and calendars may hold, default 1024 |
 | `--backups FOLDER` | where daily backups go; `--no-backups` makes none |
 | `--pass-on anyone` | pass calls on, see below; or `--pass-on KEY,KEY` for chosen worlds |
@@ -86,6 +88,20 @@ In `/etc/dialtone/main.conf`; restart the world after a change.
 | `--web ADDR:PORT` | the web page to look after it with |
 | `--through ADDR:PORT` | be reached through another world that passes calls on |
 | `--tiles SHEET.png` | the world's own tiles: 128x16, eight 16x16 tiles in the order grass, water, wall, floor, path, tree, sand, flowers. `--tiles none` goes back. See `examples/night-tiles.png` |
+
+### How many homes and rooms
+
+Rooms are loaded when someone goes in and put away a minute after the last one
+leaves, so empty ones take disk space and no memory. Measured with 500 homes of
+32 furnished rooms each, 16,000 rooms in all: 12 MB of memory at rest, started in
+well under a second, 47 MB on disk, and about 4 seconds for a backup of the same
+size. Around a dozen backups are kept, so that is what fills a disk first. Dropped
+files, songs and cabinets come on top.
+
+32 rooms to a home is a sensible limit; a hundred would work too. What gives out
+first is the list of homes. Past about 2,000 full homes it leaves out the rooms of
+those least visited, and past about 3,000 the homes themselves. They can still be
+reached by address.
 
 ### Helping friends behind a router
 
@@ -102,7 +118,7 @@ instead of `anyone` to do it only for friends. It is off unless you turn it on.
     ./dialtoned --data world.json --name "My Place" --owner YOUR_KEY
 
 The world is `world.json` and the things beside it with the same name: `.key`,
-`.files/`, `.history/`, `.furniture/`, `.music/`, `.cabinets/` and `.backups/`.
+`.homes/`, `.land`, `.files/`, `.history/`, `.furniture/`, `.music/`, `.cabinets/` and `.backups/`.
 Without `--owner`, the first person to come in owns it, so on a public address
 always give it. Stop it with Ctrl+C or `kill`; it saves first.
 

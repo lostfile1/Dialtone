@@ -10,7 +10,7 @@ themselves.** No accounts, no company, no central server.
 ![A world, its chat and the desktop around it](docs/screenshot.png)
 
 You are a key made on your own computer. Walk about in worlds your friends
-host, build and furnish rooms, play checkers, talk out loud, and share
+host, make a home there with a house on the map, build and furnish rooms, play checkers, talk out loud, and share
 folders, documents and calendars. It is a place to be and a tool to use.
 
 ## Try it
@@ -49,8 +49,10 @@ settings and backups. See [running a server](server/README.md).
 | **Build and furnish** rooms, with pieces you draw yourself | **Play** chess, cards, checkers, a drawing game and the arcade |
 | ![A shared document](docs/screenshot-document.png) | ![A shared folder](docs/screenshot-cabinet.png) |
 | **Write and draw together**, with earlier versions kept | **Share folders and calendars**, sealed from the host if you like |
-| ![Night and rain](docs/screenshot-night.png) | ![A map of woods and lakes](docs/screenshot-map.png) |
-| **Day, night and weather**, with bots to talk to | **Woods, lakes and paths** as wide as you like |
+| ![Night and rain](docs/screenshot-night.png) | ![The map of a village](docs/screenshot-map.png) |
+| **Day, night and weather**, with bots to talk to | **A village that grows** on land 100 million tiles across |
+| ![The homes in a world](docs/screenshot-homes.png) | ![Locked cabinet](docs/screenshot-locked.png) |
+| **Homes** for everyone or only for friends, with rooms and stairs | **Locks** that even the host can't open |
 
 Also: your real files as your inventory, sealed letters and private messages,
 talking out loud to those near you, daily backups, and tools to keep order.

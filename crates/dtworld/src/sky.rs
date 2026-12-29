@@ -10,6 +10,8 @@ use proto::sky::{dark, Weather, DAY_MINUTES};
 /// half a tile: how finely the light falls off
 const HALF: i32 = TS / 2;
 const STEPS: usize = 13;
+/// each kind of tile on a map
+pub const MAP_COLOURS: [u32; 8] = [0x3c9a44, 0x2a66c8, 0x9a5a48, 0xcaa46c, 0xb39a70, 0x1e5f2a, 0xe4d48c, 0x64a84c];
 const ORDER: [u8; 16] = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
 
 pub struct Sky {
@@ -82,22 +84,28 @@ impl App {
     }
 
     /// Everything that shines: middle in half tiles, and how far.
-    fn lights(&self, s: &Session) -> Vec<(i32, i32, i32)> {
-        let mut v: Vec<(i32, i32, i32)> = s.furniture.iter().filter_map(|f| {
+    fn lights(&self, s: &Session, cx: i32, cy: i32) -> Vec<(i32, i32, i32)> {
+        let near = |x: i32, y: i32| self.in_view(x * TS - cx, y * TS - cy, 5 * TS, 5 * TS);
+        let mut v: Vec<(i32, i32, i32)> = s.furniture.iter().filter(|f| near(f.x, f.y)).filter_map(|f| {
             let r = match f.kind.as_str() {
                 "streetlamp" => 10,
                 "campfire" => 9,
                 "lamp" | "fireplace" => 8,
+                "phonebox" => 7,
+                "fountain" => 6,
+                "homeboard" | "mapboard" => 6,
                 "jukebox" | "arcade" | "tv" | "computer" | "fishtank" => 4,
                 _ => return None,
             };
             let w = self.furnish.def(&f.kind).map_or(1, |d| d.w);
             Some((f.x * 2 + w, f.y * 2 + 1, r))
         }).collect();
-        v.extend(s.portals.iter().map(|p| (p.x * 2 + 1, p.y * 2 + 1, 6)));
-        v.extend(s.doors.iter().map(|d| (d.x * 2 + 1, d.y * 2 + 2, 5)));
+        // lit windows, and the ground in front of them
+        v.extend(s.houses.iter().filter(|h| h.lit && self.in_view(h.x * TS - cx, h.y * TS - cy, h.w * TS, h.h * TS)).flat_map(|h| [1, h.w / 2, h.w - 2].map(|a| ((h.x + a) * 2 + 1, (h.y + h.h) * 2 - 1, 7))));
+        v.extend(s.portals.iter().filter(|p| near(p.x, p.y)).map(|p| (p.x * 2 + 1, p.y * 2 + 1, 6)));
+        v.extend(s.doors.iter().filter(|p| near(p.x, p.y)).map(|d| (d.x * 2 + 1, d.y * 2 + 2, 5)));
         // everyone carries a little light, so nobody gets lost in the dark
-        v.extend(s.players.values().map(|p| (p.x * 2 + 1, p.y * 2 + 1, if p.id == s.you { 6 } else { 4 })));
+        v.extend(s.players.values().filter(|p| near(p.x, p.y)).map(|p| (p.x * 2 + 1, p.y * 2 + 1, if p.id == s.you { 6 } else { 4 })));
         v
     }
 
@@ -107,7 +115,7 @@ impl App {
         let dim = if weather == Weather::Rain { 2 } else { 0 };
         let level = dark(minute).max(dim);
         if level > 0 {
-            let lights = self.lights(s);
+            let lights = self.lights(s, cx, cy);
             self.sprinkle(&self.sky.night, cx, cy, |hx, hy| {
                 // how much of the dark the nearest light takes away
                 let lit = lights.iter().map(|l| { let (dx, dy) = (l.0 - hx, l.1 - hy); let d2 = dx * dx + dy * dy; if d2 >= l.2 * l.2 { 0 } else { 12 - 12 * d2 / (l.2 * l.2) } }).max().unwrap_or(0);
@@ -136,7 +144,7 @@ impl App {
                     let y = (r * 13 + t * (5 + r % 5) / 130) % (h + 8) - 4;
                     let sway = ((t / 60 + r) % 40 - 20).abs() / 3;
                     let size = 2 + (r % 3 == 0) as u16;
-                    Rectangle { x: ((r * 7 + i * 131 + sway - cx).rem_euclid(w)) as i16, y: y as i16, width: size, height: size }
+                    Rectangle { x: ((r * 7 + i * 131 + sway - cx % w).rem_euclid(w)) as i16, y: y as i16, width: size, height: size }
                 }).collect();
                 set(0xf8fafc);
                 let _ = c.poly_fill_rectangle(b, self.ui.gc, &flakes);
@@ -172,7 +180,7 @@ impl App {
         }
         for (k, r) in runs.iter().enumerate().filter(|r| !r.1.is_empty()) {
             // the dots stay with the ground when we walk
-            let _ = self.ui.conn.change_gc(dots[k], &ChangeGCAux::new().tile_stipple_x_origin(-cx).tile_stipple_y_origin(-cy));
+            let _ = self.ui.conn.change_gc(dots[k], &ChangeGCAux::new().tile_stipple_x_origin((-cx).rem_euclid(4)).tile_stipple_y_origin((-cy).rem_euclid(4)));
             for part in r.chunks(500) {
                 let _ = self.ui.conn.poly_fill_rectangle(self.buf, dots[k], part);
             }
@@ -222,7 +230,7 @@ impl App {
             }
         }
         for (t, r) in runs.iter().enumerate() {
-            let _ = ui.conn.change_gc(ui.gc, &ChangeGCAux::new().foreground([0x3c9a44, 0x2a66c8, 0x9a5a48, 0xcaa46c, 0xb39a70, 0x1e5f2a, 0xe4d48c, 0x64a84c][t]));
+            let _ = ui.conn.change_gc(ui.gc, &ChangeGCAux::new().foreground(MAP_COLOURS[t]));
             for part in r.chunks(1000) {
                 let _ = ui.conn.poly_fill_rectangle(b, ui.gc, part);
             }

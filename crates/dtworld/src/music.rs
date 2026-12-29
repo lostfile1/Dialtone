@@ -124,9 +124,9 @@ impl App {
             return;
         }
         let Screen::World(s) = &self.screen else { return };
-        let Some(t) = s.tiles.get((y * s.w + x).max(0) as usize) else { return };
+        let Some(t) = s.tile(x, y) else { return };
         let on_rug = s.furniture.iter().any(|f| self.flat(f) && self.furnish.def(&f.kind).is_some_and(|d| d.covers((f.x, f.y), x, y)));
-        let f = match *t {
+        let f = match t {
             _ if on_rug => Fx::StepSoft,
             T_FLOOR | T_PATH => Fx::StepHard,
             T_SAND => Fx::StepSand,

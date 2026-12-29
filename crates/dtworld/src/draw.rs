@@ -30,7 +30,9 @@ impl App {
         match &self.overlay {
             Overlay::None => {}
             Overlay::Wardrobe(row) => self.draw_wardrobe(*row),
+            Overlay::Map if self.endless() => self.draw_far(),
             Overlay::Map => self.draw_map(),
+            Overlay::Plan(row) => self.draw_plan(*row),
             Overlay::Furnish => self.draw_furnish(),
             Overlay::Welcome => self.draw_welcome(),
             _ => self.draw_list(),
@@ -459,30 +461,39 @@ impl App {
         let (cx, cy) = self.camera(s);
         ui.fill(b, 0x101820, 0, 0, w, mh);
         let (x0, y0) = (cx.div_euclid(TS), cy.div_euclid(TS));
+        let near: Vec<_> = s.houses.iter().filter(|h| self.in_view(h.x * TS - cx, h.y * TS - cy, h.w * TS, h.h * TS)).collect();
         for ty in y0..=y0 + mh / TS + 1 {
             for tx in x0..=x0 + w / TS + 1 {
-                if tx < 0 || ty < 0 || tx >= s.w || ty >= s.h {
-                    continue;
+                let Some(mut t) = s.tile(tx, ty) else { continue };
+                if t == T_WALL && near.iter().any(|h| h.covers(tx, ty)) {
+                    t = self.ground_under(tx, ty);
                 }
-                self.draw_tile(s.tiles[(ty * s.w + tx) as usize], tx, ty, tx * TS - cx, ty * TS - cy);
+                self.draw_tile(t, tx, ty, tx * TS - cx, ty * TS - cy);
             }
         }
-        for f in s.furniture.iter().filter(|f| self.flat(f)) {
+        let seen = |x: i32, y: i32| self.in_view(x * TS - cx, y * TS - cy, 3 * TS, 3 * TS);
+        for f in s.furniture.iter().filter(|f| seen(f.x, f.y) && self.flat(f)) {
             self.draw_piece(f, cx, cy);
         }
         for (x, y) in &s.path {
             ui.fill(b, ui.theme.accent, x * TS - cx + 14, y * TS - cy + 14, 4, 4);
         }
         // doors to other rooms, then portals to other worlds
-        for d in &s.doors {
+        self.draw_houses(s, cx, cy);
+        for d in s.doors.iter().filter(|d| seen(d.x, d.y) && !near.iter().any(|h| h.covers(d.x, d.y))) {
             let (x, y) = (d.x * TS - cx, d.y * TS - cy);
+            if d.stairs != 0 {
+                self.draw_stairs(d.stairs > 0, x, y);
+                ui.text(b, x + TS / 2 - ui.text_w(&d.label) / 2, y - ch - 1, pal::BLACK, pal::FACE, &d.label);
+                continue;
+            }
             ui.fill(b, 0x3a2412, x + 3, y, TS - 6, TS);
             ui.fill(b, 0x8a5a2c, x + 6, y + 3, TS - 12, TS - 3);
             ui.fill(b, 0x5e3a1a, x + TS / 2 - 1, y + 3, 2, TS - 3);
             ui.fill(b, ui.theme.accent, x + TS / 2 + 3, y + 17, 3, 3);
             ui.text(b, x + TS / 2 - ui.text_w(&d.label) / 2, y - ch - 1, pal::BLACK, pal::FACE, &d.label);
         }
-        for p in &s.portals {
+        for p in s.portals.iter().filter(|p| seen(p.x, p.y)) {
             let (x, y) = (p.x * TS - cx, p.y * TS - cy);
             let cols = [pal::HOT, pal::ACCENT, pal::TITLE2, pal::TITLE];
             for r in 0..4 {
@@ -491,16 +502,16 @@ impl App {
             ui.text(b, x + TS / 2 - ui.text_w(&p.label) / 2, y - ch - 2, pal::WHITE, pal::TITLE, &p.label);
         }
         let mine = s.players.get(&s.you).map(|p| (p.x, p.y));
-        for it in &s.items {
+        for it in s.items.iter().filter(|i| seen(i.x, i.y)) {
             let (x, y) = (it.x * TS - cx, it.y * TS - cy);
             let bob = if it.kind >= KIND_NOTE { 0 } else { ((self.frame / 2 + hash(it.x, it.y)) % 2) as i32 };
             ui.fill(b, 0x1a3a22, x + 10, y + 25, 12, 3);
             self.draw_icon(it.kind, x + 10, y + 9 - bob);
         }
         // people, drawn back to front
-        let mut people: Vec<&Player> = s.players.values().collect();
+        let mut people: Vec<&Player> = s.players.values().filter(|p| seen(p.x, p.y)).collect();
         people.sort_by_key(|p| (p.y, p.id));
-        let mut standing: Vec<&proto::furniture::Furn> = s.furniture.iter().filter(|f| !self.flat(f)).collect();
+        let mut standing: Vec<&proto::furniture::Furn> = s.furniture.iter().filter(|f| seen(f.x, f.y) && !self.flat(f)).collect();
         standing.sort_by_key(|f| (self.foot(f), f.x));
         let mut standing = standing.into_iter().peekable();
         for p in &people {
@@ -525,7 +536,7 @@ impl App {
         for f in standing {
             self.draw_piece(f, cx, cy);
         }
-        if let Some((jx, jy)) = self.jukebox() {
+        if let Some((jx, jy)) = self.jukebox().filter(|j| seen(j.0, j.1)) {
             self.draw_notes(jx * TS - cx, (jy - 1) * TS - cy);
         }
         self.draw_sky(s, cx, cy);
@@ -540,6 +551,7 @@ impl App {
         }
         if self.overlay == Overlay::None {
             self.draw_carry(s, cx, cy);
+            self.draw_placing(s, cx, cy);
         }
         // what you are standing on
         if let Some(it) = s.items.iter().find(|i| Some((i.x, i.y)) == mine) {
@@ -580,20 +592,22 @@ impl App {
             }
             ui.text(b, 12 + TILE_COUNT as i32 * 30, 2 + (30 - ch) / 2, pal::BLACK, pal::FACE, TILE_NAMES[s.brush as usize]);
         } else if s.room != "main" {
-            ui.text(b, 8, 6, pal::WHITE, pal::DARK, &format!(" {} ", s.room));
+            ui.text(b, 8, 6, pal::WHITE, pal::DARK, &format!(" {} ", clean_text(&s.room, 44)));
         }
         self.draw_time();
         // one line under the world: the latest news for a moment, else hints
         ui.bevel(b, 0, mh, w, h - mh, true, pal::FACE);
         let per = ((w - 20) / ui.cw as i32).max(10) as usize;
-        let all: &[&str] = if self.furnish.carry.is_some() {
+        let all: &[&str] = if self.homes.placing.is_some() {
+            &["Click: your house goes there", "Esc: leave it"]
+        } else if self.furnish.carry.is_some() {
             &["Click: put it down", "R: turn it", "Right-click or Esc: let go"]
         } else if s.build {
             &["Click: paint", "1-8: tile", "F: furniture", "Right-click: lift", "B: stop building"]
         } else if s.can_build {
-            &["Enter: chat", "V: talk", "B: build", "U: furniture", "I: inventory", "Tab: wardrobe", "F: friends", "M: mail", "N: map", "E: explore"]
+            &["Enter: chat", "V: talk", "B: build", "U: furniture", "I: inventory", "Tab: wardrobe", "F: friends", "M: mail", "H: homes", "N: map", "E: explore"]
         } else {
-            &["Enter: chat", "V: talk", "I: inventory", "Tab: wardrobe", "F: friends", "M: mail", "N: map", "E: explore"]
+            &["Enter: chat", "V: talk", "I: inventory", "Tab: wardrobe", "F: friends", "M: mail", "H: homes", "N: map", "E: explore"]
         };
         let hint = &dtui::hints(all, per);
         match self.log.last().filter(|_| self.heard.1.elapsed() < FRESH) {

@@ -45,6 +45,7 @@ input,select{font:inherit;color:var(--ink);padding:7px 9px;min-height:38px;borde
 <section class="w7"><h2>What happened</h2><div class="in"><div class="well log" id="log"></div></div></section>
 <section class="w5"><h2>Banned and muted</h2><div class="in"><div class="well" id="bans"></div></div></section>
 <section class="w5"><h2>Backups</h2><div class="in"><div class="well" id="backs"></div><p style="margin:10px 0 0"><button id="bnow">Make one now</button></p></div></section>
+<section class="w5"><h2>Homes, longest without a visit first</h2><div class="in"><div class="well" id="places"></div></div></section>
 <section class="w7"><h2>Type a command</h2><div class="in"><form id="cmd" class="row"><input id="line" maxlength="300" placeholder="help" aria-label="Command" autocapitalize="off" autocomplete="off" spellcheck="false"><button>Do it</button></form><div class="well said" id="said" role="log" aria-live="polite"></div></div></section>
 </main>
 <script>
@@ -88,12 +89,15 @@ function show(d){
   // only when something changed, so that what is being used stays put
   const now=JSON.stringify([d.order.closed,d.order.silent,d.homes,d.drops,d.name]);
   if(now!=sets&&(sets=now))$("sets").replaceChildren(
-    toggle("Let newcomers in",!d.order.closed,"newcomers"),toggle("Talking out loud",!d.order.silent,"voices"),toggle("Visitors can make a room",d.homes,"homes"),toggle("Anyone can drop files",d.drops,"drops"),
+    toggle("Let newcomers in",!d.order.closed,"newcomers"),toggle("Talking out loud",!d.order.silent,"voices"),toggle("Everyone can make a home",d.homes,"homes"),toggle("Anyone can drop files",d.drops,"drops"),
     choose("Weather",["auto","clear","rain","snow","fog"],"weather"),choose("Time of day",["quick","real","morning","day","evening","night"],"time"),
     (()=>{const x=el("div",null,"set");x.append(el("span","Name of the world"),btn("Change",()=>{const n=prompt("What should it be called?",d.name);if(n&&n!=d.name)run("name "+n)}));return x})());
   fill($("log"),d.order.log.map(l=>{const e=el("div");e.append(el("time",ago(d.now-l.time)+": "),l.by+" "+l.what);return e}),"Nothing yet.");
   fill($("bans"),d.order.bans.map(b=>{const e=el("div",null,"person");e.append(el("b",b.name),btn("Lift the ban",()=>run("unban #"+b.key.slice(0,12))));return e})
     .concat(d.order.mutes.map(m=>{const e=el("div",null,"person");e.append(el("b",m.name+", muted for "+m.mins+" min"),btn("Unmute",()=>run("unmute "+m.name)));return e})),"Nobody.");
+  fill($("places"),d.places.map(h=>{const e=el("div",null,"person"),b=el("b",h.name);
+    b.append(el("small",[h.by&&"by "+h.by,h.rooms+(h.rooms==1?" room":" rooms"),h.who,"last visit "+ago(d.now-h.seen)].filter(Boolean).join(", ")));
+    e.append(b,btn("Remove",()=>{if(confirm("Remove the home "+h.name+" and everything in it? This can't be undone."))run("unhome "+h.name+" yes")}));return e}),"Nobody has a home here yet.");
   fill($("backs"),d.backups.map(b=>el("div",b.name+", "+ago(d.now-b.made)+", "+b.mb+" MB")),"None yet. One is made every day.");
 }
 async function load(){

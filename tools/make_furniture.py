@@ -298,6 +298,52 @@ im, d = piece(1, 1)
 d.ellipse((0, 9, 15, 15), fill=GRY2, outline=K); d.ellipse((2, 10, 13, 14), fill=(60, 40, 30))
 d.line((3, 13, 12, 10), fill=WOOD, width=2); d.line((3, 10, 12, 13), fill=WOOD2, width=2)
 d.polygon([(4, 11), (5, 6), (7, 8), (8, 1), (10, 6), (12, 5), (11, 11)], fill=ORG); d.polygon([(6, 11), (7, 7), (8, 5), (9, 8), (9, 11)], fill=YEL); dots(im, WHT, (8, 10), (7, 10))
+# paving, a square of slabs that joins up on all sides
+im, d = piece(3, 3)
+d.rectangle((0, 0, 47, 47), fill=(176, 170, 158))
+for y in range(6):
+    for x in range(-1, 6):
+        x0, y0 = x * 8 + (y % 2) * 4, y * 8
+        c = [(190, 184, 172), (182, 176, 164), (198, 192, 180), (186, 178, 170)][(x * 3 + y * 5) % 4 if 0 <= x < 5 else (y * 5) % 4]
+        d.rectangle((x0, y0, x0 + 6, y0 + 6), fill=c); d.line((x0, y0, x0 + 6, y0), fill=(210, 204, 192)); d.line((x0 + 7, y0, x0 + 7, y0 + 7), fill=(140, 134, 124))
+    d.line((0, y * 8 + 7, 47, y * 8 + 7), fill=(140, 134, 124))
+# a telephone's dial, laid in the paving
+import math
+im, d = piece(3, 3)
+im.paste(cells[-2])
+d.ellipse((0, 0, 47, 47), fill=VIO2, outline=K); d.ellipse((2, 2, 45, 45), fill=TEAL, outline=TEAL3); d.ellipse((5, 5, 42, 42), fill=TEAL2)
+for i in range(10):
+    a = math.radians(-62 - i * 29)
+    x, y = 23.5 + 14.6 * math.cos(a), 23.5 + 14.6 * math.sin(a)
+    d.ellipse((x - 3.4, y - 3.4, x + 3.4, y + 3.4), fill=CRM, outline=K)
+    dots(im, K, (round(x), round(y)))
+d.ellipse((15, 15, 32, 32), fill=YEL, outline=K); d.ellipse((17, 17, 30, 30), outline=YEL2)
+d.arc((19, 20, 28, 28), 180, 360, fill=K, width=2); d.rectangle((18, 24, 20, 26), fill=K); d.rectangle((27, 24, 29, 26), fill=K)
+d.line((40, 35, 45, 40), fill=GRY3, width=2)
+# the board of homes: a window with a list, on two posts
+im, d = piece(2, 2)
+box(d, 4, 20, 6, 31, WOOD2); box(d, 25, 20, 27, 31, WOOD2)
+box(d, 0, 2, 31, 23, GRY3, lo=GRY); d.rectangle((2, 4, 29, 8), fill=VIO2); d.rectangle((26, 5, 28, 7), fill=GRY3); d.rectangle((4, 6, 14, 6), fill=WHT)
+d.rectangle((2, 10, 29, 21), fill=WHT)
+for i, c in enumerate((RED, TEAL, YEL2)):
+    y = 11 + i * 4
+    d.polygon([(4, y + 1), (6, y - 1), (8, y + 1)], fill=c); d.rectangle((5, y + 1, 7, y + 2), fill=c); d.line((11, y + 1, 26 - i * 5, y + 1), fill=GRY2)
+# the board with a map
+im, d = piece(2, 2)
+box(d, 4, 20, 6, 31, WOOD2); box(d, 25, 20, 27, 31, WOOD2)
+box(d, 0, 2, 31, 23, GRY3, lo=GRY); d.rectangle((2, 4, 29, 8), fill=VIO2); d.rectangle((26, 5, 28, 7), fill=GRY3); d.rectangle((4, 6, 10, 6), fill=WHT)
+d.rectangle((2, 10, 29, 21), fill=GRN); d.rectangle((3, 11, 8, 14), fill=BLU); d.line((2, 17, 29, 17), fill=CRM); d.line((16, 10, 16, 21), fill=CRM)
+for p in ((11, 12), (20, 12), (25, 13), (10, 19), (22, 19)):
+    d.rectangle((p[0], p[1], p[0] + 2, p[1] + 1), fill=RED)
+d.rectangle((15, 16, 17, 18), fill=YEL)
+# telephone box
+im, d = piece(1, 2)
+box(d, 1, 3, 14, 31, RED, hi=RED3); d.rectangle((0, 1, 15, 4), fill=RED2, outline=K); d.rectangle((3, 2, 12, 3), fill=WHT)
+d.rectangle((3, 7, 12, 27), fill=BLU3, outline=RED2)
+box(d, 6, 10, 10, 17, K); d.rectangle((7, 12, 9, 15), fill=GRY3); d.line((5, 9, 5, 17), fill=K); dots(im, YEL, (8, 11))
+for y in (13, 20):
+    d.line((3, y, 12, y), fill=RED2)
+d.line((4, 8, 4, 12), fill=WHT); d.rectangle((2, 29, 13, 30), fill=RED2)
 
 ROWS = (len(cells) + 7) // 8
 sheet = Image.new("RGBA", (8 * 48, ROWS * 64), (0, 0, 0, 0))

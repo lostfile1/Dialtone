@@ -52,6 +52,8 @@ settle() {
 # from this machine; see: sudo dialtone-world web $1
 # Others worth knowing:
 #   --max 200                 most people at once (64)
+#   --homes 1000              most homes (500)
+#   --rooms 64                most rooms in a home (32)
 #   --shared 4096             megabytes for filing cabinets (1024)
 #   --open-router             ask a home router to let visitors in
 #   --backups /mnt/disk/x     keep backups on another disk; it must also be

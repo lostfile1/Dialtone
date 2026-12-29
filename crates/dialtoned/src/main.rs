@@ -8,10 +8,12 @@ mod cabinets;
 mod club;
 mod console;
 mod folk;
+mod homes;
 mod order;
 mod pass;
 mod router;
 mod sky;
+mod village;
 
 use proto::doc::{difference, DocHost, INSERT_MAX};
 use proto::furniture::{builtin, Furn, FurnDef, Kind, Made, MADE_MAX, MADE_PER_KEY, PIECES_MAX};
@@ -29,7 +31,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// Goes up when an older dialtoned would lose something by saving the file.
-const FORMAT: u32 = 1;
+const FORMAT: u32 = 2;
 const MAIN: &str = "main";
 const MAX_ROOMS: usize = 64;
 const MAX_CONNS: usize = 256;
@@ -52,6 +54,12 @@ struct DoorDef {
     to: String,
     tx: i32,
     ty: i32,
+    /// as in Door
+    #[serde(default)]
+    stairs: i8,
+    /// set into a wall, which closes again when it goes
+    #[serde(default)]
+    wall: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -69,6 +77,17 @@ struct Room {
     /// under the open sky; the main room is, unless it was changed
     #[serde(default)]
     outdoors: Option<bool>,
+    /// what lies beyond its edges, if it goes on
+    #[serde(default)]
+    land: Option<village::Endless>,
+    #[serde(skip)]
+    wild: village::Wild,
+    /// part of someone's home
+    #[serde(default)]
+    at_home: bool,
+    /// how many stairs up from the ground
+    #[serde(default)]
+    level: i32,
     #[serde(default)]
     doors: Vec<DoorDef>,
     #[serde(default)]
@@ -223,7 +242,22 @@ struct World {
     #[serde(default)]
     things: BTreeMap<String, Thing>,
     #[serde(default)]
+    /// rooms of homes are files of their own, and only here while used
+    #[serde(serialize_with = "but_homes")]
     rooms: BTreeMap<String, Room>,
+    /// everyone's homes by name, kept in a file of their own
+    #[serde(skip)]
+    places: BTreeMap<String, homes::Home>,
+    #[serde(default)]
+    houses: Vec<village::Built>,
+    #[serde(default)]
+    village: Option<village::Village>,
+    /// where visitors can't put houses: middle and how far
+    #[serde(default)]
+    closed: Vec<(i32, i32, i32)>,
+    /// just made: its land is still to be opened up
+    #[serde(default)]
+    fresh: bool,
     owner: Option<String>,
     /// keys allowed to build besides the owner
     #[serde(default)]
@@ -271,13 +305,17 @@ struct World {
     items: Vec<WorldItem>,
 }
 
+fn but_homes<S: serde::Serializer>(rooms: &BTreeMap<String, Room>, s: S) -> Result<S::Ok, S::Error> {
+    s.collect_map(rooms.iter().filter(|r| !r.1.at_home))
+}
+
 impl Room {
     fn new(w: i32, h: i32, map: Vec<u8>) -> Room {
-        Room { w, h, tiles: String::new(), map, portals: vec![], items: vec![], outdoors: None, doors: vec![], furniture: vec![], keepers: vec![], taken: HashSet::new() }
+        Room { w, h, tiles: String::new(), map, portals: vec![], items: vec![], outdoors: None, land: None, wild: Default::default(), at_home: false, level: 0, doors: vec![], furniture: vec![], keepers: vec![], taken: HashSet::new() }
     }
     fn tile(&self, x: i32, y: i32) -> Option<u8> {
         if x < 0 || y < 0 || x >= self.w || y >= self.h {
-            return None;
+            return self.beyond(x, y);
         }
         Some(self.map[(y * self.w + x) as usize])
     }
@@ -290,6 +328,11 @@ impl Room {
     }
     fn free(&self, x: i32, y: i32) -> bool {
         self.open(x, y) && !self.special(x, y)
+    }
+    /// What stands here, without what came after an older program was made.
+    fn furniture_for(&self, ver: u32) -> Vec<Furn> {
+        let new = |k: &str| matches!(k, "paving" | "dial" | "homeboard" | "mapboard" | "phonebox");
+        self.furniture.iter().filter(|f| ver >= 4 || !new(&f.kind)).cloned().collect()
     }
     fn spawn_point(&self) -> (i32, i32) {
         let (cx, cy) = (self.w / 2, self.h / 2);
@@ -309,7 +352,7 @@ impl Room {
         [(0, 1), (0, -1), (1, 0), (-1, 0)].iter().map(|(dx, dy)| (x + dx, y + dy)).find(|(a, b)| self.free(*a, *b)).unwrap_or((x, y))
     }
     fn door_list(&self) -> Vec<Door> {
-        self.doors.iter().map(|d| Door { x: d.x, y: d.y, label: if d.to == MAIN { "outside".into() } else { d.to.clone() } }).collect()
+        self.doors.iter().map(|d| Door { x: d.x, y: d.y, label: if d.to == MAIN { "outside".into() } else { homes::last(&d.to).into() }, stairs: d.stairs }).collect()
     }
 }
 
@@ -370,6 +413,8 @@ struct Client {
     /// where they call from, or what stands for it if they came through
     /// another world
     place: IpAddr,
+    /// the square of land they were last sent the surroundings of
+    land_at: Option<(i32, i32)>,
 }
 
 /// A file being relayed between two players. The world only sees sealed
@@ -406,6 +451,11 @@ struct State {
     tables: HashMap<(String, u32), Table>,
     club: HashMap<(String, u32), club::Club>,
     memory: folk::Memory,
+    homes: homes::Loaded,
+    homes_max: usize,
+    rooms_each: usize,
+    /// houses with someone in
+    lights: HashSet<String>,
     /// the weather people were last told of
     sky_shown: Option<proto::sky::Weather>,
     max_players: usize,
@@ -417,6 +467,20 @@ struct State {
 }
 
 impl State {
+    /// A wall beside this spot that has room for a door, and which way it is.
+    fn wall_by(&self, room: &str, x: i32, y: i32) -> Option<((i32, i32), (i32, i32))> {
+        let r = &self.world.rooms[room];
+        [(0, -1), (-1, 0), (1, 0), (0, 1)].into_iter().map(|d| ((x + d.0, y + d.1), d)).find(|((wx, wy), d)| {
+            // the wall goes on at both sides, with no door in it there
+            let along = [(wx + d.1, wy + d.0), (wx - d.1, wy - d.0)];
+            r.tile(*wx, *wy) == Some(T_WALL) && !r.special(*wx, *wy) && !(room == MAIN && self.in_a_house(*wx, *wy)) && along.iter().all(|(a, b)| r.tile(*a, *b) == Some(T_WALL) && !r.special(*a, *b))
+        })
+    }
+    /// Show a door that was just put into a wall.
+    fn new_door(&self, room: &str, at: (i32, i32)) {
+        self.cast(room, &S2C::Tile { x: at.0, y: at.1, tile: T_FLOOR });
+        self.cast(room, &S2C::Doors { doors: self.world.rooms[room].door_list() });
+    }
     fn room(&self, id: u32) -> &Room {
         &self.world.rooms[&self.clients[&id].room]
     }
@@ -444,6 +508,8 @@ impl State {
     }
     fn save(&mut self) {
         self.dirty = false;
+        self.save_homes();
+        self.save_land();
         world_as_text(&mut self.world);
         let tmp = self.path.with_extension("tmp");
         if let Ok(s) = serde_json::to_string(&self.world) {
@@ -548,6 +614,8 @@ impl State {
     /// How much space dropped files and songs take, with those on the way.
     fn stored(&self) -> u64 {
         let ground: u64 = self.world.rooms.values().flat_map(|r| &r.items).filter_map(|i| i.file.as_ref()).map(|f| f.size).sum();
+        // and what lies in rooms that are put away
+        let ground = ground + self.world.places.values().flat_map(|h| &h.rooms).filter(|r| !self.world.rooms.contains_key(r.0)).map(|r| r.1.ground).sum::<u64>();
         ground + self.world.tracks.iter().map(|t| t.size).sum::<u64>() + self.uploads.values().map(|u| u.size).sum::<u64>()
     }
 
@@ -836,6 +904,9 @@ impl State {
     }
     /// Move a player into a room and show it to them.
     fn enter(&mut self, id: u32, room: &str, x: i32, y: i32) {
+        if !self.have(room) {
+            return;
+        }
         self.leave_table(id);
         let old = self.clients[&id].room.clone();
         let c = self.clients.get_mut(&id).unwrap();
@@ -845,9 +916,11 @@ impl State {
         let player = c.player.clone();
         self.cast(&old, &S2C::Leave { id });
         let r = &self.world.rooms[room];
-        self.tell(id, &S2C::Room { room: room.into(), w: r.w, h: r.h, tiles: hex(&r.map), players: self.people_in(room), portals: r.portals.clone(), items: r.items.clone(), doors: r.door_list(), furniture: r.furniture.clone(), can_build: self.builds_here(id) });
+        self.tell(id, &S2C::Room { room: room.into(), w: r.w, h: r.h, tiles: hex(&r.map), players: self.people_in(room), portals: r.portals.clone(), items: r.items.clone(), doors: r.door_list(), furniture: r.furniture_for(self.clients[&id].ver), can_build: self.builds_here(id) });
         self.tell(id, &self.music_in(room));
         self.sky_for(id);
+        self.land_for(id);
+        self.at_home(id);
         self.folk_see(id);
         for c in self.clients.values().filter(|c| c.room == room && c.player.id != id) {
             c.tx.send(serde_json::to_string(&S2C::Join { player: player.clone() }).unwrap());
@@ -855,120 +928,113 @@ impl State {
     }
 }
 
+/// The square where people arrive, seen from its middle: a paved place with
+/// a road out to each side. None where the ground is left as it is.
+fn square_tile(dx: i32, dy: i32) -> Option<u8> {
+    let (a, b) = (dx.abs(), dy.abs());
+    Some(match () {
+        _ if a <= 8 && b <= 5 || b <= 1 || a <= 1 => T_PATH,
+        // the roads have flowers and a row of trees on both sides
+        _ if b == 2 && a >= 10 => if a % 3 == 0 { T_FLOWERS } else { T_GRASS },
+        _ if b == 3 && a >= 10 => if a % 3 == 2 { T_TREE } else { T_GRASS },
+        _ if a == 2 && b >= 7 => if b % 3 == 0 { T_FLOWERS } else { T_GRASS },
+        _ if a == 3 && b >= 7 => if b % 3 == 2 { T_TREE } else { T_GRASS },
+        _ if a <= 10 && b <= 10 => T_GRASS,
+        _ => return None,
+    })
+}
+/// What stands on it: the kind, and where from its middle.
+fn square_pieces() -> Vec<(&'static str, i32, i32)> {
+    let mut v: Vec<_> = (0..15).map(|i| (if i == 7 { "dial" } else { "paving" }, i % 5 * 3 - 7, i / 5 * 3 - 4)).collect();
+    v.extend([("homeboard", -4, -3), ("mapboard", 3, -3), ("phonebox", -6, -3), ("phonebox", 6, -3), ("fountain", -6, 2), ("fountain", 5, 2), ("bench", -5, 6), ("bench", 4, 6)]);
+    // a game on each side, with a seat at both ends
+    v.extend([("stool", -4, 3), ("chess", -3, 3), ("stool", -2, 3), ("stool", 2, 3), ("checkers", 3, 3), ("stool", 4, 3)]);
+    v.extend([(-9, -6), (9, -6), (-9, 6), (9, 6)].map(|(x, y)| ("streetlamp", x, y)));
+    v
+}
+
 fn default_map(w: i32, h: i32) -> Vec<u8> {
-    let mut t = vec![T_GRASS; (w * h) as usize];
-    let mut set = |x: i32, y: i32, v: u8| {
-        if x >= 0 && y >= 0 && x < w && y < h {
-            t[(y * w + x) as usize] = v;
-        }
-    };
-    for x in 0..w {
-        set(x, 0, T_TREE);
-        set(x, h - 1, T_TREE);
-    }
-    for y in 0..h {
-        set(0, y, T_TREE);
-        set(w - 1, y, T_TREE);
-    }
-    // pond with a sandy shore
-    for y in 4..10 {
-        for x in 5..13 {
-            let edge = y == 4 || y == 9 || x == 5 || x == 12;
-            set(x, y, if edge { T_SAND } else { T_WATER });
-        }
-    }
-    // a small house: solid from outside, its door leads to a room inside
-    let (hx, hy) = (w - 14, 5);
-    for y in hy..hy + 6 {
-        for x in hx..hx + 8 {
-            set(x, y, T_WALL);
-        }
-    }
-    set(hx + 3, hy + 5, T_FLOOR);
-    // paths
-    for y in hy + 6..h / 2 + 1 {
-        set(hx + 3, y, T_PATH);
-    }
-    for x in 3..w - 3 {
-        set(x, h / 2, T_PATH);
-    }
-    // scattered trees and flowers
     let mut s: u32 = 0x1995;
-    for _ in 0..70 {
+    let mut dice = || {
         s = s.wrapping_mul(1664525).wrapping_add(1013904223);
-        let x = 1 + (s >> 8) as i32 % (w - 2);
-        let y = 1 + (s >> 20) as i32 % (h - 2);
-        if t[(y * w + x) as usize] == T_GRASS && y != h / 2 {
-            t[(y * w + x) as usize] = if s & 1 == 0 { T_TREE } else { T_FLOWERS };
+        s >> 8
+    };
+    (0..w * h).map(|i| {
+        let (x, y) = (i % w, i / w);
+        let r = dice() % 100;
+        if let Some(t) = square_tile(x - w / 2, y - h / 2) {
+            return t;
         }
-    }
-    t
+        // a pond with a sandy shore in one corner
+        if (2..9).contains(&x) && (3..9).contains(&y) {
+            return if x == 2 || x == 8 || y == 3 || y == 8 { T_SAND } else { T_WATER };
+        }
+        match r {
+            _ if x == 0 || y == 0 || x == w - 1 || y == h - 1 => T_TREE,
+            0..=6 => T_TREE,
+            7..=13 => T_FLOWERS,
+            _ => T_GRASS,
+        }
+    }).collect()
 }
 
-/// A plain walled room with its doorway in the middle of the bottom wall.
-fn interior() -> Room {
-    let (w, h) = (16, 11);
-    let mut m = vec![T_FLOOR; (w * h) as usize];
-    for y in 0..h {
-        for x in 0..w {
-            if x == 0 || y == 0 || x == w - 1 || y == h - 1 {
-                m[(y * w + x) as usize] = T_WALL;
-            }
-        }
-    }
-    m[((h - 1) * w + w / 2) as usize] = T_FLOOR;
-    Room::new(w, h, m)
-}
-
-/// Build an interior called `name`, joined by a door at (x, y) in `from`.
-fn add_interior(world: &mut World, from: &str, x: i32, y: i32, name: &str) {
-    let mut r = interior();
-    let (dx, dy) = (r.w / 2, r.h - 1);
-    r.doors.push(DoorDef { x: dx, y: dy, to: from.into(), tx: x, ty: y });
+/// Join a room called `name` to `from`, with a door on both sides. The way
+/// back is the first of its doors.
+fn join(world: &mut World, from: &str, at: (i32, i32), name: &str, mut r: Room, back: (i32, i32), wall: bool, stairs: i8) {
+    r.set_tile(back.0, back.1, T_FLOOR);
+    r.doors.push(DoorDef { x: back.0, y: back.1, to: from.into(), tx: at.0, ty: at.1, stairs: -stairs, wall });
     world.rooms.insert(name.into(), r);
-    world.rooms.get_mut(from).unwrap().doors.push(DoorDef { x, y, to: name.into(), tx: dx, ty: dy });
+    let f = world.rooms.get_mut(from).unwrap();
+    if wall {
+        f.set_tile(at.0, at.1, T_FLOOR);
+    }
+    f.doors.push(DoorDef { x: at.0, y: at.1, to: name.into(), tx: back.0, ty: back.1, stairs, wall });
+}
+
+/// A room behind a wall: its own door is in the wall opposite.
+fn behind(side: (i32, i32)) -> (Room, (i32, i32)) {
+    let (w, h) = (16, 11);
+    let back = match side {
+        (0, -1) => (w / 2, h - 1),
+        (0, 1) => (w / 2, 0),
+        (-1, 0) => (w - 1, h / 2),
+        _ => (0, h / 2),
+    };
+    (Room::new(w, h, sky::walls(w, h)), back)
 }
 
 fn new_world() -> World {
     let (w, h) = (40, 30);
     let mut world = World {
-        format: FORMAT, name: "A New World".into(), things: BTreeMap::new(), rooms: BTreeMap::new(), owner: None, builders: vec![], bans: vec![], mail: vec![], scores: vec![], tracks: vec![], retired: HashSet::new(), open_drops: false, homes: false, order: Default::default(), sky: Default::default(), folk: vec![],
+        format: FORMAT, name: "A New World".into(), things: BTreeMap::new(), rooms: BTreeMap::new(), places: BTreeMap::new(), houses: vec![], village: None, closed: vec![], fresh: true, owner: None, builders: vec![], bans: vec![], mail: vec![], scores: vec![], tracks: vec![], retired: HashSet::new(), open_drops: false, homes: false, order: Default::default(), sky: Default::default(), folk: vec![],
         tileset: None, w: 0, h: 0, tiles: String::new(), portals: vec![], items: vec![],
     };
     world.rooms.insert(MAIN.into(), Room::new(w, h, default_map(w, h)));
-    add_interior(&mut world, MAIN, w - 11, 10, "house");
     furnish_start(&mut world);
     world
 }
 
 /// Something to see and do in a world that has only just been made.
 fn furnish_start(world: &mut World) {
-    let note = |x, y, text: &str| WorldItem { x, y, kind: KIND_NOTE, name: "Dialtone".into(), file: None, note: Some(text.into()), thing: None, by: String::new() };
     let main = world.rooms.get_mut(MAIN).unwrap();
     let (sx, sy) = main.spawn_point();
-    main.items.push(note(sx + 2, sy, "Hello! This world is running on somebody's own computer. Its owner can change all of it: the ground, the rooms and what stands in them. The path to the right leads to the house. /pickup clears this note away."));
-    let bench = |id, x, y| Furn { id, kind: "bench".into(), x, y, flip: false };
-    main.furniture.extend([bench(1, sx - 4, sy - 1), bench(2, sx + 5, sy + 1)]);
-    for (id, kind, x, y) in [(3, "streetlamp", sx + 3, sy - 1), (4, "campfire", sx + 6, sy + 3)] {
-        main.map[(y * main.w + x) as usize] = T_GRASS;
-        main.furniture.push(Furn { id, kind: kind.into(), x, y, flip: false });
+    // a corner with a fire and music
+    let camp = [("campfire", 13, 8), ("bench", 10, 6), ("bench", 14, 6), ("jukebox", 17, 8), ("easel", 11, 9)];
+    for (_, dx, dy) in camp {
+        for x in 0..2 {
+            main.map[((sy + dy) * main.w + sx + dx + x) as usize] = T_GRASS;
+        }
     }
+    for (i, (kind, dx, dy)) in square_pieces().into_iter().chain(camp).enumerate() {
+        main.furniture.push(Furn { id: i as u32 + 1, kind: kind.into(), x: sx + dx, y: sy + dy, flip: false });
+    }
+    let hello = "Hello! This world is running on somebody's own computer. The board on the left lists the homes here, and the one on the right is a map. The phone boxes call other worlds. Most things do something when you click them: the game tables, the easel, the jukebox by the fire. /pickup clears this note away.";
+    main.items.push(WorldItem { x: sx, y: sy + 3, kind: KIND_NOTE, name: "Dialtone".into(), file: None, note: Some(hello.into()), thing: None, by: String::new() });
     let mut things = vec![];
-    if let Some(h) = world.rooms.get_mut("house") {
-        for (i, (kind, x, y)) in [
-            ("bookshelf", 1, 1), ("clock", 3, 1), ("jukebox", 4, 1), ("fireplace", 7, 1), ("calendar", 10, 1), ("cabinet", 11, 1), ("arcade", 14, 1),
-            ("rug", 6, 4), ("armchair", 6, 4), ("sofa", 7, 6), ("lamp", 9, 4),
-            ("stool", 2, 5), ("checkers", 3, 5), ("stool", 4, 5), ("stool", 2, 7), ("cards", 3, 7), ("stool", 4, 7), ("stool", 10, 5), ("chess", 11, 5), ("stool", 12, 5), ("easel", 5, 1),
-            ("plant", 1, 9), ("fishtank", 13, 6), ("plant", 14, 9),
-        ].into_iter().enumerate() {
-            h.furniture.push(Furn { id: i as u32 + 1, kind: kind.into(), x, y, flip: false });
-        }
-        h.items.push(note(9, 8, "Most things here do something. Click the jukebox, the easel, the arcade cabinet or one of the game tables to play. The calendar and the filing cabinet can be shared with people you choose. The board and the page on the floor are for drawing and writing together."));
-        for (x, kind, name, text) in [(11, KIND_BOARD, "Scribbles", ""), (12, KIND_DOC, "Things to do", "Things to do\n\n[ ] Put some furniture in (U)\n[ ] Add another room (/door NAME)\n[ ] Invite someone over (/invite)\n")] {
-            let id = nonce()[..16].to_string();
-            things.push((id.clone(), Thing { name: name.into(), kind, open: true, strokes: vec![], next: 0, text: text.into(), doc: DocHost::new(text), changed: 0, editors: vec![], versions: vec![], kept_at: Some(Instant::now()) }));
-            h.items.push(WorldItem { x, y: 8, kind, name: name.into(), file: None, note: None, thing: Some(id), by: String::new() });
-        }
+    for (dx, kind, name, text) in [(-1, KIND_BOARD, "Scribbles", ""), (1, KIND_DOC, "Things to do", "Things to do\n\n[ ] Make a home (/home)\n[ ] Put some furniture in (U)\n[ ] Invite someone over (/invite)\n")] {
+        let id = nonce()[..16].to_string();
+        things.push((id.clone(), Thing { name: name.into(), kind, open: true, strokes: vec![], next: 0, text: text.into(), doc: DocHost::new(text), changed: 0, editors: vec![], versions: vec![], kept_at: Some(Instant::now()) }));
+        main.items.push(WorldItem { x: sx + dx, y: sy + 3, kind, name: name.into(), file: None, note: None, thing: Some(id), by: String::new() });
     }
     world.things.extend(things);
 }
@@ -978,7 +1044,7 @@ fn world_as_text(w: &mut World) -> &World {
     for t in w.things.values_mut().filter(|t| t.kind == KIND_DOC) {
         t.text = t.doc.text.iter().collect();
     }
-    for r in w.rooms.values_mut() {
+    for r in w.rooms.values_mut().filter(|r| !r.at_home) {
         r.tiles = hex(&r.map);
     }
     w
@@ -1123,6 +1189,7 @@ fn main() {
     let (mut name, mut owner, mut tiles) = (None, None, None);
     let mut max_players = 64;
     let mut shared_max = 1u64 << 30;
+    let (mut homes_max, mut rooms_each) = (500, proto::homes::ROOMS_EACH);
     let (mut backups, mut no_backups) = (None, false);
     let mut action: Option<Option<String>> = None;
     let (mut tell, mut web) = (None, None);
@@ -1136,6 +1203,8 @@ fn main() {
             "--owner" => owner = args.next(),
             "--tiles" => tiles = args.next(),
             "--max" => max_players = args.next().and_then(|n| n.parse().ok()).expect("--max NUMBER"),
+            "--homes" => homes_max = args.next().and_then(|n| n.parse().ok()).expect("--homes NUMBER"),
+            "--rooms" => rooms_each = args.next().and_then(|n| n.parse().ok()).expect("--rooms NUMBER"),
             "--backups" => backups = args.next().map(PathBuf::from),
             "--no-backups" => no_backups = true,
             "--pass-on" => whom = args.next().and_then(|s| pass::Whom::read(&s)).unwrap_or_else(|| { eprintln!("--pass-on takes `anyone`, or the keys of the worlds it is for with commas between"); std::process::exit(2) }),
@@ -1152,7 +1221,7 @@ fn main() {
             "--restore" => action = Some(Some(args.next().expect("--restore NAME or latest"))),
             "--shared" => shared_max = args.next().and_then(|n| n.parse::<u64>().ok()).expect("--shared MEGABYTES") << 20,
             _ => {
-                eprintln!("usage: dialtoned [--listen ADDR:PORT] [--data world.json] [--name NAME] [--owner PUBKEY]\n                 [--max PLAYERS] [--shared MEGABYTES] [--tiles SHEET.png | --tiles none]\n                 [--backups FOLDER | --no-backups]\n                 [--open-router | --through ADDR:PORT] [--pass-on anyone | --pass-on KEY,KEY]\n                 [--web ADDR:PORT]\n       dialtoned --data world.json --console, or --tell COMMAND     look after one that runs\n       dialtoned --data world.json --init [--name NAME] [--owner PUBKEY]     make it and stop\n       dialtoned --data world.json --key     print its key\n       dialtoned [--data world.json] [--backups FOLDER] --list-backups | --restore NAME | --restore latest");
+                eprintln!("usage: dialtoned [--listen ADDR:PORT] [--data world.json] [--name NAME] [--owner PUBKEY]\n                 [--max PLAYERS] [--shared MEGABYTES] [--tiles SHEET.png | --tiles none]\n                 [--backups FOLDER | --no-backups]\n                 [--open-router | --through ADDR:PORT] [--pass-on anyone | --pass-on KEY,KEY]\n                 [--web ADDR:PORT] [--homes MOST] [--rooms MOST-IN-A-HOME]\n       dialtoned --data world.json --console, or --tell COMMAND     look after one that runs\n       dialtoned --data world.json --init [--name NAME] [--owner PUBKEY]     make it and stop\n       dialtoned --data world.json --key     print its key\n       dialtoned [--data world.json] [--backups FOLDER] --list-backups | --restore NAME | --restore latest");
                 std::process::exit(2);
             }
         }
@@ -1251,11 +1320,17 @@ fn main() {
         None => println!("owner:     unclaimed - the first key to log in becomes the owner"),
     }
 
-    let state = Arc::new(Mutex::new(State { world, backup, kicked: HashMap::new(), made: BTreeMap::new(), clients: HashMap::new(), next_id: 1, path: data, ident: ident.clone(), xfers: HashMap::new(), next_xfer: 1, uploads: HashMap::new(), jukes: HashMap::new(), tables: HashMap::new(), club: HashMap::new(), memory: Default::default(), sky_shown: None, max_players, cabs: BTreeMap::new(), shared_max, dirty: false }));
+    let state = Arc::new(Mutex::new(State { world, backup, kicked: HashMap::new(), made: BTreeMap::new(), clients: HashMap::new(), next_id: 1, path: data, ident: ident.clone(), xfers: HashMap::new(), next_xfer: 1, uploads: HashMap::new(), jukes: HashMap::new(), tables: HashMap::new(), club: HashMap::new(), memory: Default::default(), homes: Default::default(), homes_max, rooms_each, lights: HashSet::new(), sky_shown: None, max_players, cabs: BTreeMap::new(), shared_max, dirty: false }));
     {
         let mut st = state.lock().unwrap();
         st.load_made();
         st.load_cabinets();
+        if let Err(e) = st.load_land().and_then(|_| st.load_homes()) {
+            die(e);
+        }
+        if std::mem::take(&mut st.world.fresh) {
+            st.open_up();
+        }
         // songs that were still arriving when we last stopped
         for p in std::fs::read_dir(st.path.with_extension("music")).into_iter().flatten().flatten().map(|e| e.path()) {
             if p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("new-")) {
@@ -1309,6 +1384,8 @@ fn main() {
                 if n % 40 == 0 {
                     st.mind_folk();
                     st.mind_sky();
+                    st.mind_lights();
+                    st.mind_homes();
                 }
             }
         });
@@ -1479,16 +1556,17 @@ fn serve(stream: TcpStream, state: Arc<Mutex<State>>, ident: Arc<Identity>, exch
             portals: r.portals.clone(),
             room: MAIN.into(),
             doors: r.door_list(),
-            furniture: r.furniture.clone(),
+            furniture: r.furniture_for(ver),
             tileset: st.world.tileset.as_ref().and_then(|t| unhex(t)).map(|t| sha256_hex(&t)),
         };
         tx.send(serde_json::to_string(&welcome).unwrap());
         st.cast(MAIN, &S2C::Join { player: player.clone() });
         println!("+ {}", player.name);
         let visible_to = visible_to.into_iter().take(500).collect();
-        st.clients.insert(id, Client { tx, player, room: MAIN.into(), visible_to, desk: None, feeds: VecDeque::new(), table: None, spoke: None, listens: true, coin: None, lifted: None, sock: Some(stream.try_clone()?), place: ip, ver });
+        st.clients.insert(id, Client { tx, player, room: MAIN.into(), visible_to, desk: None, feeds: VecDeque::new(), table: None, spoke: None, listens: true, coin: None, lifted: None, sock: Some(stream.try_clone()?), place: ip, land_at: None, ver });
         st.tell(id, &st.music_in(MAIN));
         st.sky_for(id);
+        st.land_for(id);
         st.came(id);
         let mails = st.take_mail(&key);
         if !mails.is_empty() {
@@ -1511,6 +1589,7 @@ fn serve(stream: TcpStream, state: Arc<Mutex<State>>, ident: Arc<Identity>, exch
     let mut last_move = Instant::now() - Duration::from_secs(1);
     let mut actions = Bucket::new(40.0, 80.0);
     let mut talk = Bucket::new(1.0, 8.0);
+    let mut looks = Bucket::new(2.0, 10.0);
     let mut edits = Bucket::new(100.0, 200.0);
     let mut voice = Bucket::new(26.0, 40.0);
     let mut warned = Instant::now() - Duration::from_secs(60);
@@ -1532,7 +1611,8 @@ fn serve(stream: TcpStream, state: Arc<Mutex<State>>, ident: Arc<Identity>, exch
         // file chunks are bounded by the size that was agreed instead
         let ok = match &msg {
             C2S::FileChunk { .. } | C2S::DropChunk { .. } | C2S::Edit { .. } => true,
-            C2S::Club { ask: proto::club::Ask::Guess { .. } } => talk.take(),
+            C2S::Club { ask: proto::club::Ask::Guess { .. } } | C2S::HomeSet { .. } => talk.take(),
+            C2S::Far { .. } | C2S::Homes | C2S::Visit { .. } => looks.take(),
             // 25 packets make a second; more than that is not speech
             C2S::Voice { .. } => {
                 if !voice.take() {
@@ -1594,15 +1674,28 @@ fn handle(st: &mut State, id: u32, key: &str, msg: C2S, last_move: &mut Instant)
             }
             *last_move = Instant::now();
             if let Some(d) = st.room(id).doors.iter().find(|d| d.x == x && d.y == y).cloned() {
+                if !st.may_enter(key, &d.to) {
+                    return st.info(id, "That home is only open to people its owner chose.");
+                }
+                // out of a home, to its house or where people arrive
+                if d.to == MAIN && st.home_of(&st.clients[&id].room).is_some() {
+                    let (x, y) = st.doorstep(&st.clients[&id].room.clone());
+                    return st.enter(id, MAIN, x, y);
+                }
+                st.have(&d.to);
                 if let Some(r) = st.world.rooms.get(&d.to) {
                     let (lx, ly) = r.landing(d.tx, d.ty);
                     return st.enter(id, &d.to, lx, ly);
                 }
             }
+            if st.clients[&id].ver < 4 && !(0..st.room(id).w).contains(&x) | !(0..st.room(id).h).contains(&y) {
+                return st.info(id, "The land goes on from here, but this version of Dialtone can't show it. A newer one can.");
+            }
             let p = &mut st.clients.get_mut(&id).unwrap().player;
             p.x = x;
             p.y = y;
             st.cast_from(id, &S2C::Move { id, x, y });
+            st.walked(id);
             st.folk_see(id);
         }
         C2S::Chat { text } => {
@@ -1651,12 +1744,16 @@ fn handle(st: &mut State, id: u32, key: &str, msg: C2S, last_move: &mut Instant)
             if covered && !walkable(tile) {
                 return st.info(id, "There is furniture there. Take it away first.");
             }
+            if room == MAIN && st.in_a_house(x, y) {
+                return st.info(id, "That belongs to a house.");
+            }
             let r = st.room_mut(id);
             if tile >= TILE_COUNT || r.tile(x, y).is_none() || r.tile(x, y) == Some(tile) || (!walkable(tile) && (occupied || r.special(x, y))) {
                 return;
             }
-            let i = (y * r.w + x) as usize;
-            r.map[i] = tile;
+            if !r.set_tile(x, y, tile) {
+                return st.info(id, "This world's land has as many changes as it can hold.");
+            }
             st.save();
             st.cast(&room, &S2C::Tile { x, y, tile });
         }
@@ -1805,6 +1902,10 @@ fn handle(st: &mut State, id: u32, key: &str, msg: C2S, last_move: &mut Instant)
         }
         C2S::Cabinet { .. } | C2S::CabinetPut { .. } | C2S::CabinetDo { .. } | C2S::CabinetOld { .. } => st.cab_msg(id, key, msg),
         C2S::Club { ask } => st.club_ask(id, ask),
+        C2S::Homes => st.home_list(id),
+        C2S::HomeSet { plan, at } => st.home_set(id, plan, at),
+        C2S::Visit { place } => st.go_to(id, &clean_text(&place, 80)),
+        C2S::Far { step } => st.far(id, step),
         C2S::LeaveTable => st.leave_table(id),
         C2S::Sit { .. } | C2S::StandUp | C2S::Computer | C2S::Play { .. } | C2S::Again => {
             let c = &st.clients[&id];
@@ -1965,7 +2066,7 @@ fn handle(st: &mut State, id: u32, key: &str, msg: C2S, last_move: &mut Instant)
         }
         C2S::Discard { kind } => {
             let Some(by) = st.made.get(&kind).map(|m| m.by.clone()) else { return };
-            let used = st.world.rooms.values().any(|r| r.furniture.iter().any(|f| f.kind == kind));
+            let used = st.world.rooms.values().any(|r| r.furniture.iter().any(|f| f.kind == kind)) || st.world.places.values().flat_map(|h| h.rooms.values()).any(|k| k.made.contains(&kind));
             if !st.is_owner(key) && by != key {
                 return st.info(id, "Only whoever made it, or the owner, can remove it from this world.");
             }
@@ -2280,7 +2381,7 @@ fn command(st: &mut State, id: u32, is_owner: bool, cmd: &str) {
     let verb = parts.next().unwrap_or("");
     let rest = parts.next().unwrap_or("").trim();
     let (px, py) = { let p = &st.clients[&id].player; (p.x, p.y) };
-    const OWNER_ONLY: [&str; 17] = ["time", "weather", "roof", "grow", "land", "announce", "drops", "homes", "keeper", "unportal", "name", "builder", "builders", "item", "door", "undoor", "rooms"];
+    const OWNER_ONLY: [&str; 21] = ["square", "warp", "endless", "nobuild", "homelist", "unhome", "time", "weather", "roof", "grow", "land", "announce", "drops", "homes", "unportal", "name", "builder", "builders", "item", "door", "rooms"];
     if st.order_command(id, key, verb, rest) {
         return;
     }
@@ -2288,16 +2389,34 @@ fn command(st: &mut State, id: u32, is_owner: bool, cmd: &str) {
     if OWNER_ONLY.contains(&verb) && !is_owner {
         return st.info(id, "Only the world's owner can do that.");
     }
+    // in a home, its owner has a say too
+    let owns = is_owner || st.home_of(&st.clients[&id].room).is_some_and(|(_, h)| h.owner == key);
+    // and a guest over the rooms they made there
+    let made = verb == "undoor" && { let c = &st.clients[&id]; st.world.rooms[&c.room].doors.iter().filter(|d| (d.x - c.player.x).abs() + (d.y - c.player.y).abs() <= 1).any(|d| st.home_of(&d.to).is_some_and(|(_, h)| h.rooms[&d.to].by.as_ref().is_some_and(|b| b.0 == key))) };
+    if matches!(verb, "keeper" | "undoor") && !owns && !made {
+        return st.info(id, "Only the world's owner can do that, or in a home whoever it belongs to.");
+    }
     match verb {
+        "home" | "guest" | "roommate" | "room" | "stairs" | "homelist" | "unhome" => st.home_command(id, key, verb, rest),
+        "homes" if rest.is_empty() && st.clients[&id].ver >= 4 && !is_owner => st.home_list(id),
+        "endless" | "square" | "nobuild" | "warp" => st.land_command(id, verb, rest),
+        "start" => st.go_to(id, ""),
+        "go" => st.go_to(id, rest),
         "who" => {
-            let names: Vec<String> = st.clients.values().filter(|c| c.sock.is_some()).map(|c| if c.room == MAIN { c.player.name.clone() } else { format!("{} ({})", c.player.name, c.room) }).collect();
+            let names: Vec<String> = st.clients.values().filter(|c| c.sock.is_some()).map(|c| match st.home_of(&c.room) {
+                _ if c.room == MAIN => c.player.name.clone(),
+                // which home, only when everyone may know
+                Some((_, h)) if h.who != proto::homes::Who::Public && !staff => format!("{} (in a home)", c.player.name),
+                _ => format!("{} ({})", c.player.name, c.room),
+            }).collect();
             st.info(id, &format!("Here now: {}", if names.is_empty() { "nobody".into() } else { names.join(", ") }));
         }
         "help" => {
+            st.info(id, "Homes: /home (make one, or change yours)  /room NAME (a door in the wall beside you, to a new room)  /stairs up, /stairs down (to a new level)  /guest NAME (who may come in)  /roommate NAME (who may make rooms in it)  /go NAME (straight there)  /start  - H lists all homes");
             st.info(id, "Anyone: /who  /msg NAME TEXT  /mail NAME TEXT  /friend NAME  /send NAME FILE  /accept  /decline  /pickup  /ignore NAME  /report NAME WHAT");
             st.info(id, "Builders: /note TEXT  /board NAME  /doc NAME  /share (let everyone edit the one you stand on)  /cabinet NAME  /calendar NAME  /bot NAME (someone to talk to; /bot help)");
             if is_owner {
-                st.info(id, "Owner: /keeper NAME (lets them build in the room you are in)  /homes (visitors may make their own room with /home)");
+                st.info(id, "Owner: /keeper NAME (lets them build in the room you are in)  /homes (may everyone make homes, or only builders?)  /homelist  /unhome NAME  /nobuild TILES  /endless  /square  /warp X Y");
                 st.info(id, "Owner: /door ROOM  /undoor  /rooms  /portal ADDR LABEL  /unportal  /name NAME  /item KIND NAME  /drops");
                 st.info(id, "Owner: /land NAME WIDTH HEIGHT (a new place outdoors)  /grow WIDTH HEIGHT  /time  /weather  /roof (open sky or not, for this room)  /announce TEXT");
                 st.info(id, "Owner: /builder NAME  /builders  /helper NAME (lets them keep order)  /helpers  /voices (on or off)  /backup  /backups");
@@ -2317,58 +2436,32 @@ fn command(st: &mut State, id: u32, is_owner: bool, cmd: &str) {
         "cabinet" | "calendar" => st.name_cabinet(id, key, rest),
         "door" => {
             let name = clean_text(rest, 24);
-            if name.is_empty() || name == "outside" {
-                return st.info(id, "Usage: /door ROOM NAME - stand where the doorway should go.");
+            if name.is_empty() || name == "outside" || name.contains('/') || st.world.places.contains_key(&proto::homes::slug(&name)) {
+                return st.info(id, "Usage: /door ROOM NAME - stand beside the wall where the doorway should go.");
             }
             if st.world.rooms.contains_key(&name) {
                 return st.info(id, "There is already a room with that name.");
             }
-            if st.world.rooms.len() >= MAX_ROOMS {
+            if st.world.rooms.values().filter(|r| !r.at_home).count() >= MAX_ROOMS {
                 return st.info(id, "This world has as many rooms as it can hold.");
             }
-            if st.room(id).special(px, py) {
-                return st.info(id, "There is already a door or portal here.");
+            if st.home_of(&st.clients[&id].room).is_some() {
+                return st.info(id, "In a home, /room NAME adds a room.");
             }
             let here = st.clients[&id].room.clone();
-            add_interior(&mut st.world, &here, px, py, &name);
+            let Some((at, side)) = st.wall_by(&here, px, py) else {
+                return st.info(id, "A door goes in a wall: stand right beside one, not in a corner or next to another door. /land makes a way to somewhere outdoors.");
+            };
+            let (r, back) = behind(side);
+            join(&mut st.world, &here, at, &name, r, back, true, 0);
             st.save();
-            st.cast(&here, &S2C::Doors { doors: st.world.rooms[&here].door_list() });
-            st.info(id, &format!("Built {name}. Step off and back on to go in; B builds inside it too."));
+            st.new_door(&here, at);
+            st.info(id, &format!("Built {name}. The door is in the wall beside you; B builds inside it too."));
         }
         "homes" => {
             st.world.homes = !st.world.homes;
             st.save();
-            st.info(id, if st.world.homes { "Visitors can make one room each with /home now." } else { "Visitors can't make rooms now. The ones they have stay." });
-        }
-        "home" => {
-            let (key, name, here) = { let c = &st.clients[&id]; (c.player.key.clone(), c.player.name.clone(), c.room.clone()) };
-            if !st.world.homes && !is_owner {
-                return st.info(id, "This world's owner hasn't turned on homes for visitors.");
-            }
-            if let Some((n, _)) = st.world.rooms.iter().find(|(_, r)| r.keepers.first() == Some(&key)) {
-                return st.info(id, &format!("You already have {n} here."));
-            }
-            if here != MAIN || st.world.rooms.len() >= MAX_ROOMS {
-                return st.info(id, if here != MAIN { "Stand outside, where the door should go." } else { "This world has as many rooms as it can hold." });
-            }
-            // not on something, and not right beside another door
-            let near = st.room(id).doors.iter().any(|d| (d.x - px).abs() + (d.y - py).abs() <= 1);
-            if near || st.room(id).special(px, py) || st.room(id).items.iter().any(|i| i.x == px && i.y == py) || st.room(id).spawn_point() == (px, py) {
-                return st.info(id, "Pick a clearer spot for your door.");
-            }
-            let nick = name.split('#').next().unwrap_or("guest").to_string();
-            let mut room = format!("{nick}'s place");
-            if st.world.rooms.contains_key(&room) {
-                room = format!("{name}'s place");
-            }
-            if st.world.rooms.contains_key(&room) {
-                return st.info(id, "There is already a room by that name.");
-            }
-            add_interior(&mut st.world, &here, px, py, &room);
-            st.world.rooms.get_mut(&room).unwrap().keepers.push(key);
-            st.save();
-            st.cast(&here, &S2C::Doors { doors: st.world.rooms[&here].door_list() });
-            st.info(id, "Your room is ready: step off and back on to go in. B builds and furnishes it.");
+            st.info(id, if st.world.homes { "Everyone can make a home with /home now." } else { "Only builders can make homes now. The ones there are stay." });
         }
         "keeper" => match st.find(rest) {
             Ok(who) => {
@@ -2398,6 +2491,10 @@ fn command(st: &mut State, id: u32, is_owner: bool, cmd: &str) {
             if d.to == MAIN || st.clients.values().any(|c| c.room == d.to) {
                 return st.info(id, "Remove a room from outside it, when nobody is in it.");
             }
+            if st.home_of(&d.to).is_some_and(|(n, _)| n == d.to) {
+                return st.info(id, "That is somebody's home. /unhome NAME removes it.");
+            }
+            st.have(&d.to);
             if st.world.rooms.get(&d.to).is_some_and(|r| r.doors.len() > 1) {
                 return st.info(id, "That room has other doors in it. Remove those rooms first.");
             }
@@ -2411,9 +2508,18 @@ fn command(st: &mut State, id: u32, is_owner: bool, cmd: &str) {
             for (x, y) in spots {
                 st.clear_spot(&d.to, x, y);
             }
+            if st.home_of(&d.to).is_some() {
+                st.drop_room(&d.to);
+            }
+            st.pull_down(&d.to);
             st.world.rooms.remove(&d.to);
+            st.show_houses();
             st.world.folk.retain(|b| b.room != d.to);
             st.room_mut(id).doors.retain(|q| q.to != d.to);
+            if d.wall {
+                st.room_mut(id).set_tile(d.x, d.y, T_WALL);
+                st.cast(&here, &S2C::Tile { x: d.x, y: d.y, tile: T_WALL });
+            }
             st.save();
             st.cast(&here, &S2C::Doors { doors: st.world.rooms[&here].door_list() });
             st.info(id, &format!("Removed {}.", d.to));

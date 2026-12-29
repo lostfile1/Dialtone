@@ -4,6 +4,7 @@
 //! JSON: what happens comes in on the program's standard input, and what it
 //! wants done is read from its output. Everyone sees that it is a bot.
 
+use proto::land::{CHUNK, REACH};
 use proto::furniture::{builtin, Furn, Kind};
 use proto::*;
 use serde_json::{json, Value};
@@ -37,11 +38,15 @@ struct Here {
     w: i32,
     h: i32,
     tiles: Vec<u8>,
+    /// squares of land that has no end, those near us
+    land: Option<HashMap<(i32, i32), Vec<u8>>>,
     people: HashMap<u32, Player>,
     doors: Vec<Door>,
     furniture: Vec<Furn>,
     path: VecDeque<(i32, i32)>,
     stepped: Option<Instant>,
+    /// how often we tried for the next tile
+    tries: u8,
 }
 
 fn person(p: &Player) -> Value {
@@ -65,6 +70,12 @@ impl Here {
         }
         b
     }
+    fn tile(&self, x: i32, y: i32) -> Option<u8> {
+        if let Some(c) = self.land.as_ref().and_then(|l| l.get(&(x.div_euclid(CHUNK), y.div_euclid(CHUNK)))) {
+            return c.get((y.rem_euclid(CHUNK) * CHUNK + x.rem_euclid(CHUNK)) as usize).copied();
+        }
+        (x >= 0 && y >= 0 && x < self.w && y < self.h).then(|| self.tiles[(y * self.w + x) as usize])
+    }
     /// The shortest way to a tile, not through doors that lead elsewhere.
     fn route(&self, to: (i32, i32)) -> Option<VecDeque<(i32, i32)>> {
         let start = self.at()?;
@@ -85,7 +96,7 @@ impl Here {
                 continue;
             }
             for n in [(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)] {
-                let free = n.0 >= 0 && n.1 >= 0 && n.0 < self.w && n.1 < self.h && walkable(self.tiles[(n.1 * self.w + n.0) as usize]) && !blocked.contains(&n);
+                let free = self.tile(n.0, n.1).is_some_and(walkable) && !blocked.contains(&n);
                 if free && !from.contains_key(&n) {
                     from.insert(n, (x, y));
                     q.push_back(n);
@@ -95,7 +106,7 @@ impl Here {
         None
     }
     fn place(&self, event: &str, world: &str) -> Value {
-        json!({"event": event, "world": world, "you": self.people.get(&self.you).map(person), "room": self.room, "width": self.w, "height": self.h,
+        json!({"event": event, "world": world, "you": self.people.get(&self.you).map(person), "room": self.room, "width": self.w, "height": self.h, "endless": self.land.is_some(),
             "people": self.people.values().filter(|p| p.id != self.you).map(person).collect::<Vec<_>>(), "doors": self.doors.iter().map(|d| json!({"x": d.x, "y": d.y, "to": d.label})).collect::<Vec<_>>()})
     }
 }
@@ -303,6 +314,7 @@ impl Here {
         let t = unhex(tiles).filter(|t| (1..=500).contains(&w) && (1..=500).contains(&h) && t.len() == (w * h) as usize).ok_or("bad map from world")?;
         (self.room, self.w, self.h, self.tiles, self.doors, self.furniture) = (clean_text(&room, 30), w, h, t, doors, furniture);
         self.people = people.into_iter().map(|p| (p.id, p)).collect();
+        self.land = None;
         self.path.clear();
         Ok(())
     }
@@ -310,22 +322,28 @@ impl Here {
     /// Take the next step, if it is time to. Says so on getting there.
     fn walk(&mut self, out: &mut Vec<C2S>) -> Option<Value> {
         let at = self.at()?;
-        let &next = self.path.front()?;
-        if at == next {
+        if self.path.front() == Some(&at) {
             self.path.pop_front();
-            self.stepped = None;
-            let Some(&n) = self.path.front() else { return Some(json!({"event": "there", "x": at.0, "y": at.1})) };
-            out.push(C2S::Move { x: n.0, y: n.1 });
-            self.stepped = Some(Instant::now());
-        } else if self.stepped.is_none() || self.stepped.is_some_and(|t| t.elapsed() > Duration::from_millis(900)) {
-            if self.stepped.is_some() {
-                self.path.clear();
-                self.stepped = None;
-                return Some(json!({"event": "stuck", "x": at.0, "y": at.1}));
+            self.tries = 0;
+            if self.path.is_empty() {
+                return Some(json!({"event": "there", "x": at.0, "y": at.1}));
             }
-            out.push(C2S::Move { x: next.0, y: next.1 });
-            self.stepped = Some(Instant::now());
         }
+        let &next = self.path.front()?;
+        // a world ignores steps that come too fast, so one may have to be
+        // asked for again
+        let wait = if self.tries == 0 { 110 } else { 400 };
+        if self.stepped.is_some_and(|t| t.elapsed() < Duration::from_millis(wait)) {
+            return None;
+        }
+        if self.tries >= 3 {
+            self.path.clear();
+            self.tries = 0;
+            return Some(json!({"event": "stuck", "x": at.0, "y": at.1}));
+        }
+        self.tries += 1;
+        out.push(C2S::Move { x: next.0, y: next.1 });
+        self.stepped = Some(Instant::now());
         None
     }
 
@@ -356,8 +374,27 @@ impl Here {
                 self.fill(room, w, h, &tiles, players, doors, furniture)?;
                 Some(self.place("room", world))
             }
-            S2C::Tile { x, y, tile } if x >= 0 && y >= 0 && x < self.w && y < self.h => {
-                self.tiles[(y * self.w + x) as usize] = tile;
+            S2C::Tile { x, y, tile } => {
+                if let Some(c) = self.land.as_mut().and_then(|l| l.get_mut(&(x.div_euclid(CHUNK), y.div_euclid(CHUNK)))) {
+                    c[(y.rem_euclid(CHUNK) * CHUNK + x.rem_euclid(CHUNK)) as usize] = tile;
+                }
+                if x >= 0 && y >= 0 && x < self.w && y < self.h {
+                    self.tiles[(y * self.w + x) as usize] = tile;
+                }
+                None
+            }
+            S2C::Land => {
+                self.land = Some(HashMap::new());
+                None
+            }
+            S2C::Chunk { cx, cy, tiles } => {
+                let (x, y) = self.at().unwrap_or_default();
+                let (mx, my) = (x.div_euclid(CHUNK), y.div_euclid(CHUNK));
+                if let (Some(l), Some(t)) = (&mut self.land, unhex(&tiles).filter(|t| t.len() == (CHUNK * CHUNK) as usize)) {
+                    // only what is near is kept, however far we walk
+                    l.retain(|(a, b), _| (a - mx).abs() <= REACH + 1 && (b - my).abs() <= REACH + 1);
+                    l.insert((cx, cy), t);
+                }
                 None
             }
             S2C::Doors { doors } => {

@@ -368,3 +368,306 @@ fn the_first_version_is_told_nothing_it_would_choke_on() {
     }
     panic!("heard nothing");
 }
+
+// ---- homes ----
+
+fn named(w: &World, id: &Identity, nick: &str) -> (dtnet::Wire, u32, (i32, i32)) {
+    let mut wire = dtnet::dial(&w.addr, None, Duration::from_secs(5)).unwrap();
+    let me = dtnet::Me { nick: nick.into(), ..Default::default() };
+    match dtnet::login(&mut wire, &w.addr, id, &me, false).unwrap() {
+        S2C::Welcome { you, players, .. } => {
+            let p = players.iter().find(|p| p.id == you).unwrap();
+            let at = (p.x, p.y);
+            (wire, you, at)
+        }
+        m => panic!("{m:?}"),
+    }
+}
+fn news(w: &mut dtnet::Wire, part: &str) -> String {
+    for _ in 0..400 {
+        if let S2C::Info { text } = w.recv().unwrap() {
+            if text.contains(part) {
+                return text;
+            }
+        }
+    }
+    panic!("never heard \"{part}\"");
+}
+fn room_of(w: &mut dtnet::Wire) -> String {
+    for _ in 0..400 {
+        if let S2C::Room { room, .. } = w.recv().unwrap() {
+            return room;
+        }
+    }
+    panic!("went nowhere");
+}
+fn homes(w: &mut dtnet::Wire) -> Vec<proto::homes::Card> {
+    w.send(&C2S::Homes).unwrap();
+    for _ in 0..400 {
+        if let S2C::Homes { homes, .. } = w.recv().unwrap() {
+            return homes;
+        }
+    }
+    panic!("no list");
+}
+fn plan(name: &str, who: proto::homes::Who) -> C2S {
+    C2S::HomeSet { plan: proto::homes::Plan { name: name.into(), about: "A place".into(), who, house: true, walls: 1, roof: 2 }, at: None }
+}
+
+#[test]
+fn homes_and_who_may_come_in() {
+    use proto::homes::Who;
+    let (boss, mira, sam, eve) = (someone(), someone(), someone(), someone());
+    let mut w = World::new("homes", &["--owner", &boss.public_hex()]);
+    let (mut b, ..) = named(&w, &boss, "boss");
+    let (mut m, ..) = named(&w, &mira, "mira");
+    let (mut s, ..) = named(&w, &sam, "sam");
+    // only builders make homes, unless the owner says otherwise
+    m.send(&plan("mira", Who::Public)).unwrap();
+    news(&mut m, "Builders can make a home");
+    say(&mut b, "/builder mira");
+    news(&mut b, "can now build");
+    m.send(&plan("mira", Who::Public)).unwrap();
+    assert_eq!(room_of(&mut m), "mira");
+    news(&mut m, "Its house is on the map, on a path");
+    // a second one changes the first
+    m.send(&plan("other", Who::Friends)).unwrap();
+    news(&mut m, "Your home is changed");
+
+    // friends only: not in the list of others, and not to be entered
+    assert!(homes(&mut s).iter().all(|h| h.name != "mira"));
+    s.send(&C2S::Visit { place: "mira".into() }).unwrap();
+    news(&mut s, "only open to people its owner chose");
+    say(&mut m, "/guest sam");
+    news(&mut m, "on your list");
+    s.send(&C2S::Visit { place: "Mira".into() }).unwrap();
+    assert_eq!(room_of(&mut s), "mira");
+    // a guest can't build there or make rooms, until allowed to
+    say(&mut s, "/room Attic");
+    news(&mut s, "/roommate");
+    say(&mut m, "/roommate sam");
+    news(&mut s, "You can make rooms in mira now");
+    // people come in at the bottom; a door needs a wall that has room for it
+    walk_to(&mut s, (8, 9), (5, 9));
+    say(&mut s, "/room Sam's Attic");
+    news(&mut s, "Sam's Attic is there");
+    say(&mut s, "/room Second");
+    news(&mut s, "next to another door");
+    walk_to(&mut s, (5, 9), (3, 9));
+    walk_to(&mut s, (3, 9), (3, 5));
+    say(&mut s, "/room Middle");
+    news(&mut s, "A door goes in a wall");
+    say(&mut s, "/stairs up");
+    news(&mut s, "The stairs lead to Level 2");
+    say(&mut s, "/stairs up");
+    news(&mut s, "stairs up in this room already");
+    s.send(&C2S::Visit { place: "mira/sams-attic".into() }).unwrap();
+    assert_eq!(room_of(&mut s), "mira/Sam's Attic");
+    s.send(&C2S::Place { kind: "lamp".into(), x: 3, y: 3, flip: false }).unwrap();
+    hear(&mut s, |m| matches!(m, S2C::Placed { .. }));
+    let card = homes(&mut m).into_iter().find(|h| h.name == "mira").unwrap();
+    assert_eq!((card.here, card.rooms, card.mine), (2, vec!["Level 2 (sam)".to_string(), "Sam's Attic (sam)".to_string()], true));
+
+    // hidden: not listed, but there for whoever has the address
+    m.send(&plan("mira", Who::Hidden)).unwrap();
+    news(&mut m, "Your home is changed");
+    let (mut e, ..) = named(&w, &eve, "eve");
+    assert!(homes(&mut e).iter().all(|h| h.name != "mira"));
+    e.send(&C2S::Visit { place: "mira".into() }).unwrap();
+    assert_eq!(room_of(&mut e), "mira");
+    // shutting the door puts out those who aren't on the list
+    m.send(&plan("mira", Who::Friends)).unwrap();
+    assert_eq!(room_of(&mut e), "main");
+
+    // all of it is still there after the world starts again
+    drop((b, m, s, e));
+    let port: u16 = w.addr.rsplit(':').next().unwrap().parse().unwrap();
+    unsafe_term(&mut w);
+    let w = World::at(w.dir.clone(), port, "homes", &["--owner", &boss.public_hex()]);
+    let (mut s, ..) = named(&w, &sam, "sam");
+    s.send(&C2S::Visit { place: "mira/sams-attic".into() }).unwrap();
+    for _ in 0..400 {
+        if let S2C::Room { room, furniture, .. } = s.recv().unwrap() {
+            assert_eq!(room, "mira/Sam's Attic");
+            assert!(furniture.iter().any(|f| f.kind == "lamp"));
+            let world = std::fs::read_to_string(w.dir.join("world.json")).unwrap();
+            assert!(!world.contains("Attic"), "rooms of homes have files of their own");
+            return;
+        }
+    }
+    panic!("the attic is gone");
+}
+/// In a straight line, waiting for each step.
+fn walk_to(w: &mut dtnet::Wire, from: (i32, i32), to: (i32, i32)) {
+    let (mut x, mut y) = from;
+    while (x, y) != to {
+        x += (to.0 - x).signum();
+        y += (to.1 - y).signum();
+        std::thread::sleep(Duration::from_millis(80));
+        w.send(&C2S::Move { x, y }).unwrap();
+        hear(w, |m| matches!(m, S2C::Move { x: a, y: b, .. } if (*a, *b) == (x, y)));
+    }
+}
+fn unsafe_term(w: &mut World) {
+    let _ = Command::new("kill").arg(w.child.id().to_string()).status();
+    let _ = w.child.wait();
+}
+
+/// The tiles someone has been sent, as a client keeps them.
+#[derive(Default)]
+struct Ground(std::collections::HashMap<(i32, i32), Vec<u8>>);
+impl Ground {
+    fn take(&mut self, m: &S2C) {
+        if let S2C::Chunk { cx, cy, tiles } = m {
+            self.0.insert((*cx, *cy), unhex(tiles).unwrap());
+        }
+    }
+    fn at(&self, x: i32, y: i32) -> Option<u8> {
+        let c = proto::land::CHUNK;
+        self.0.get(&(x.div_euclid(c), y.div_euclid(c))).map(|t| t[(y.rem_euclid(c) * c + x.rem_euclid(c)) as usize])
+    }
+}
+
+#[test]
+fn a_village_grows_and_shrinks() {
+    use proto::homes::Who;
+    let boss = someone();
+    let w = World::new("village", &["--owner", &boss.public_hex()]);
+    let land = || std::fs::read_to_string(w.dir.join("world.land")).unwrap();
+    let (mut b, _, start) = named(&w, &boss, "boss");
+    say(&mut b, "/homes");
+    news(&mut b, "Everyone can make a home");
+    let before = land();
+    let people: Vec<Identity> = (0..14).map(|_| someone()).collect();
+    for (i, p) in people.iter().enumerate() {
+        let (mut p, ..) = named(&w, p, "neighbour");
+        p.send(&plan(&format!("home-no-{i}"), if i % 2 == 0 { Who::Public } else { Who::Hidden })).unwrap();
+        news(&mut p, "on a path from the start");
+    }
+    let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(w.dir.join("world.json")).unwrap()).unwrap();
+    let houses: Vec<(i32, i32)> = v["houses"].as_array().unwrap().iter().filter(|h| h["house"]["room"] != "house").map(|h| (h["house"]["x"].as_i64().unwrap() as i32, h["house"]["y"].as_i64().unwrap() as i32)).collect();
+    assert_eq!(houses.len(), 14);
+    for (i, a) in houses.iter().enumerate() {
+        assert!(houses[..i].iter().all(|b| (a.0 - b.0).abs() > 7 || (a.1 - b.1).abs() > 5), "{houses:?}");
+    }
+    // walk the paths from the start: each door can be reached on them
+    let mut g = Ground::default();
+    drop(b);
+    let (mut b, ..) = named(&w, &boss, "boss");
+    for (x, y) in &houses {
+        say(&mut b, &format!("/warp {} {}", x + 3, y + 5));
+        // no faster than a person could type
+        std::thread::sleep(Duration::from_millis(1050));
+    }
+    say(&mut b, "that is all");
+    loop {
+        let m = b.recv().unwrap();
+        g.take(&m);
+        if matches!(&m, S2C::Chat { text, .. } if text == "that is all") {
+            break;
+        }
+    }
+    let mut seen = std::collections::HashSet::from([start]);
+    let mut q = vec![start];
+    while let Some((x, y)) = q.pop() {
+        for n in [(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)] {
+            if g.at(n.0, n.1) == Some(T_PATH) && seen.insert(n) {
+                q.push(n);
+            }
+        }
+    }
+    for (x, y) in &houses {
+        assert!(seen.contains(&(x + 3, y + 5)), "no path to the door at {x},{y}");
+    }
+    // take all of them away again, in another order: the land is as it was
+    for i in [3, 9, 0, 12, 7, 1, 13, 5, 2, 11, 4, 10, 6, 8] {
+        assert!(told(&w, &format!("unhome home-no-{i} yes")).contains("is gone."));
+    }
+    w.until("saved", || std::fs::read_to_string(w.dir.join("world.homes/list.json")).unwrap() == "{}");
+    assert_eq!(land(), before);
+    assert_eq!(std::fs::read_dir(w.dir.join("world.homes")).unwrap().count(), 1);
+}
+
+/// The square everyone arrives on: no house of its own, a board of homes,
+/// and roads out to all four sides.
+#[test]
+fn the_square() {
+    let boss = someone();
+    let w = World::new("square", &["--owner", &boss.public_hex()]);
+    let mut b = dtnet::dial(&w.addr, None, Duration::from_secs(5)).unwrap();
+    let S2C::Welcome { w: rw, h: rh, tiles, doors, furniture, items, players, .. } = dtnet::login(&mut b, &w.addr, &boss, &dtnet::Me { nick: "boss".into(), ..Default::default() }, false).unwrap() else { panic!() };
+    assert!(doors.is_empty());
+    let t = unhex(&tiles).unwrap();
+    let at = |x: i32, y: i32| t[(y * rw + x) as usize];
+    assert_eq!((players[0].x, players[0].y), (rw / 2, rh / 2));
+    for (x, y) in [(0, rh / 2), (rw - 1, rh / 2), (rw / 2, 0), (rw / 2, rh - 1)] {
+        assert_eq!(at(x, y), T_PATH);
+    }
+    assert!(!t.contains(&T_WALL));
+    for k in ["dial", "homeboard", "mapboard", "phonebox", "chess", "jukebox"] {
+        assert!(furniture.iter().any(|f| f.kind == k), "{k}");
+    }
+    // nothing solid in the way of the roads, and nothing on top of anything
+    let mut taken = std::collections::HashSet::new();
+    for f in furniture.iter() {
+        let d = furniture::builtin(&f.kind).unwrap();
+        for (x, y) in (0..d.h).flat_map(|y| (0..d.w).map(move |x| (f.x + x, f.y + y))).filter(|_| d.is != furniture::Kind::Rug) {
+            assert!((x - rw / 2).abs() > 1 && (y - rh / 2).abs() > 1, "{} blocks a road", f.kind);
+            assert!(taken.insert((x, y)), "{} stands in something", f.kind);
+        }
+    }
+    assert!(items.iter().all(|i| !taken.contains(&(i.x, i.y))));
+    say(&mut b, "/square");
+    news(&mut b, "has its square already");
+}
+
+#[test]
+fn walking_far_and_to_the_very_end() {
+    let (boss, old) = (someone(), someone());
+    let w = World::new("far", &["--owner", &boss.public_hex()]);
+    let (mut b, you, _) = named(&w, &boss, "boss");
+    let edge = proto::land::EDGE;
+    let mut g = Ground::default();
+    for x in [1_000_000, -30_000_000, 49_999_900] {
+        say(&mut b, &format!("/warp {x} -{x}").replace("--", ""));
+        let mut at = None;
+        for _ in 0..200 {
+            match b.recv().unwrap() {
+                S2C::Room { players, .. } => at = players.iter().find(|p| p.id == you).map(|p| (p.x, p.y)),
+                m @ S2C::Chunk { .. } => {
+                    g.take(&m);
+                    if at.is_some_and(|(x, y)| g.at(x + 60, y + 60).is_some() && g.at(x - 60, y - 60).is_some()) {
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let (px, py) = at.unwrap();
+        assert!((px - x).abs() < 80, "{px} for {x}");
+        assert!(g.at(px, py).is_some_and(walkable));
+        // what is painted out there stays, and costs next to nothing
+        b.send(&C2S::SetTile { x: px + 1, y: py, tile: T_WALL }).unwrap();
+        hear(&mut b, |m| matches!(m, S2C::Tile { x, tile: T_WALL, .. } if *x == px + 1));
+    }
+    assert!(std::fs::metadata(w.dir.join("world.land")).unwrap().len() < 60_000);
+    say(&mut b, &format!("/warp {} 0", edge + 5000));
+    news(&mut b, "Usage");
+    // 0.1.0 can't show it, and must never be led there
+    let mut o = dtnet::dial(&w.addr, None, Duration::from_secs(5)).unwrap();
+    let S2C::Welcome { you, players, w: rw, .. } = dtnet::login_like_the_first(&mut o, &old).unwrap() else { panic!() };
+    let (mut x, y) = players.iter().find(|p| p.id == you).map(|p| (p.x, p.y)).unwrap();
+    let t = Instant::now();
+    loop {
+        assert!(t.elapsed() < Duration::from_secs(20));
+        o.send(&C2S::Move { x: x - 1, y }).unwrap();
+        std::thread::sleep(Duration::from_millis(80));
+        match o.recv().unwrap() {
+            S2C::Move { id, x: nx, .. } if id == you => x = nx,
+            S2C::Info { text } if text.contains("The land goes on") => break,
+            S2C::Chunk { .. } | S2C::Land | S2C::Houses { .. } => panic!("0.1.0 would hang up"),
+            _ => {}
+        }
+        assert!((0..rw).contains(&x));
+    }
+}

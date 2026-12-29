@@ -79,6 +79,18 @@ pub fn parse_addr(s: &str) -> (String, Option<String>) {
     (a, k.filter(|k| !k.is_empty()))
 }
 
+/// Take the place inside a world off an address: `host/key/mira/cellar` or
+/// `host/mira`. A key is 16 or more digits of 0-9 and a-f, which no home may
+/// be called.
+pub fn split_place(s: &str) -> (String, Option<String>) {
+    let Some((host, rest)) = s.trim().split_once('/') else { return (s.trim().into(), None) };
+    let (first, more) = rest.split_once('/').unwrap_or((rest, ""));
+    let key = first.len() >= 16 && first.bytes().all(|b| b.is_ascii_hexdigit());
+    let (addr, place) = if key || first.is_empty() { (if key { format!("{host}/{first}") } else { host.into() }, more) } else { (host.into(), rest) };
+    let place = clean_text(place.trim_matches('/'), 80);
+    (addr, (!place.is_empty()).then_some(place))
+}
+
 /// The world behind the host, if it is reached that way, and the host.
 pub fn split_addr(addr: &str) -> (Option<&str>, &str) {
     addr.split_once('@').map_or((None, addr), |(k, h)| (Some(k), h))
@@ -582,6 +594,10 @@ mod tests {
         assert_eq!(parse_addr(&format!("{k}@[::1]:7/{k}")), (format!("{k}@[::1]:7"), Some(k.clone())));
         assert_eq!(short_addr(&format!("{k}@a:7")), "abababab..@a:7");
         assert_eq!(split_addr("a:7"), (None, "a:7"));
+        let full = format!("{k}@a:7");
+        for (s, a, p) in [("a:7/mira/cellar/", "a:7", Some("mira/cellar")), ("a:7/deadbeefdeadbeef/mira", "a:7/deadbeefdeadbeef", Some("mira")), ("a:7/deadbeefdeadbeef", "a:7/deadbeefdeadbeef", None), (" a:7 ", "a:7", None), ("a/", "a", None), (&format!("{full}/bob"), &full, Some("bob"))] {
+            assert_eq!(split_place(s), (a.to_string(), p.map(String::from)), "{s}");
+        }
         assert_eq!(parse_addr("::1"), ("[::1]:4040".into(), None));
         assert_eq!(parse_addr("[::1]:5"), ("[::1]:5".into(), None));
     }

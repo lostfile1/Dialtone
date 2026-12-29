@@ -18,6 +18,9 @@ pub enum Overlay {
     Welcome,
     /// the whole of the room we are in
     Map,
+    /// the directory of homes, and the settings of our own
+    Homes(usize),
+    Plan(usize),
     /// a filing cabinet; the earlier versions of a file in it; who shares
     /// it; and choosing whom to add
     Cabinet(usize),
@@ -206,6 +209,7 @@ impl App {
                 foot: vec!["Enter: go to them   L: letter   X: remove   R: look again", if self.share { "S: friends CAN see where you are (from your next visit)" } else { "S: friends can NOT see where you are" }],
             },
             Overlay::Jukebox(sel) => self.jukebox_list(*sel),
+            Overlay::Homes(sel) => self.homes_list(*sel),
             Overlay::Cabinet(sel) => self.cabinet_list(*sel),
             Overlay::CabOld(path, sel) => self.cab_old_list(path, *sel),
             Overlay::CabPeople(sel) => self.cab_people_list(*sel),
@@ -217,7 +221,7 @@ impl App {
                 empty: "Worlds your bookmarks lead to will show up here.",
                 foot: vec!["Enter: go there   R: look again   Esc: close"],
             },
-            Overlay::None | Overlay::Wardrobe(_) | Overlay::Furnish | Overlay::Welcome | Overlay::Map => List { title: String::new(), rows: vec![], sel: 0, empty: "", foot: vec![] },
+            Overlay::None | Overlay::Wardrobe(_) | Overlay::Furnish | Overlay::Welcome | Overlay::Map | Overlay::Plan(_) => List { title: String::new(), rows: vec![], sel: 0, empty: "", foot: vec![] },
         }
     }
 
@@ -294,8 +298,8 @@ impl App {
     fn set_sel(&mut self, i: usize) {
         match &mut self.overlay {
             Overlay::Bag => self.bag.sel = i,
-            Overlay::GiveTo(s) | Overlay::Person(_, s) | Overlay::Friends(s) | Overlay::Explore(s) | Overlay::Jukebox(s) | Overlay::Cabinet(s) | Overlay::CabOld(_, s) | Overlay::CabPeople(s) | Overlay::CabAdd(s) => *s = i,
-            Overlay::None | Overlay::Wardrobe(_) | Overlay::Furnish | Overlay::Welcome | Overlay::Map => {}
+            Overlay::GiveTo(s) | Overlay::Person(_, s) | Overlay::Friends(s) | Overlay::Explore(s) | Overlay::Jukebox(s) | Overlay::Homes(s) | Overlay::Cabinet(s) | Overlay::CabOld(_, s) | Overlay::CabPeople(s) | Overlay::CabAdd(s) => *s = i,
+            Overlay::None | Overlay::Wardrobe(_) | Overlay::Furnish | Overlay::Welcome | Overlay::Map | Overlay::Plan(_) => {}
         }
     }
 
@@ -471,13 +475,14 @@ impl App {
                 }
             }
             Overlay::Jukebox(sel) => self.jukebox_choose(sel),
+            Overlay::Homes(sel) => self.homes_choose(sel),
             Overlay::Cabinet(_) | Overlay::CabOld(..) | Overlay::CabPeople(_) | Overlay::CabAdd(_) => self.cabinet_choose(),
             Overlay::Explore(sel) => {
                 if let Some(f) = self.found.get(sel).cloned() {
                     self.go(&f.addr, Some(&f.key));
                 }
             }
-            Overlay::None | Overlay::Wardrobe(_) | Overlay::Furnish | Overlay::Welcome | Overlay::Map => {}
+            Overlay::None | Overlay::Wardrobe(_) | Overlay::Furnish | Overlay::Welcome | Overlay::Map | Overlay::Plan(_) => {}
         }
     }
 }

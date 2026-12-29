@@ -14,9 +14,9 @@ pub const LOOK: usize = 6;
 pub const INVITE: usize = 7;
 const STEPS: [(&str, &str); 8] = [
     ("Walk about", "Use the arrow keys, or click where you want to go."),
-    ("Read a note", "Step on the yellow note on the path. Anything on the ground tells you what it is when you stand on it."),
+    ("Read a note", "Step on the yellow note in the square. Anything on the ground tells you what it is when you stand on it."),
     ("Say something", "Press Enter, type, and press Enter again. Esc takes you back to walking."),
-    ("Go indoors", "Follow the path to the door of the house and walk into it."),
+    ("Go to a home", "Click the board with the list, or press H, and pick one. A door does it too. /home makes one of your own."),
     ("Try something", "Click the arcade cabinet, a game table, the easel or the jukebox. The calendar and filing cabinet are for sharing with others."),
     ("Make it yours", "Press U, choose a piece of furniture, and click where it should go. B lets you paint the ground too."),
     ("Dress up", "Press Tab and change how you look."),
@@ -116,7 +116,7 @@ impl App {
     fn missing(&self, s: &Session, i: usize) -> bool {
         match i {
             NOTE => !s.items.iter().any(|i| i.note.is_some()),
-            DOOR => s.doors.is_empty(),
+            DOOR => s.doors.is_empty() && !s.can_build,
             PLAY => !s.furniture.iter().any(|f| matches!(f.kind.as_str(), "arcade" | "checkers" | "chess" | "cards" | "easel" | "jukebox" | "calendar" | "cabinet")),
             BUILD => !s.can_build,
             _ => false,

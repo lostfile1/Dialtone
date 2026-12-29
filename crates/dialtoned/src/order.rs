@@ -118,7 +118,7 @@ impl State {
         if let Some(until) = self.kicked.get(key).filter(|t| **t > Instant::now()) {
             return Some(format!("You were put out of this world. You can come back in {}.", length((*until - Instant::now()).as_secs())));
         }
-        let known = self.rank(key) > 0 || self.can_build(key) || self.world.order.seen.contains_key(key) || self.world.rooms.values().any(|r| r.keepers.iter().any(|k| k == key));
+        let known = self.rank(key) > 0 || self.can_build(key) || self.world.order.seen.contains_key(key) || self.world.rooms.values().any(|r| r.keepers.iter().any(|k| k == key)) || self.home_by(key).is_some();
         if known || self.world.owner.is_none() {
             return None;
         }
@@ -158,7 +158,7 @@ impl State {
 
     /// Someone by the start of their name or by their tag: those here
     /// first, then those who were.
-    fn whom(&self, pat: &str) -> Result<(String, String), String> {
+    pub fn whom(&self, pat: &str) -> Result<(String, String), String> {
         let here = self.find(pat);
         if let Ok(id) = here {
             let p = &self.clients[&id].player;
