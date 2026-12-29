@@ -178,7 +178,7 @@ impl State {
     fn put_out(&mut self, key: &str, why: &str) {
         for c in self.clients.values().filter(|c| c.player.key == key) {
             c.tx.send(serde_json::to_string(&S2C::Error { text: why.into() }).unwrap());
-            if let Ok(s) = c.sock.try_clone() {
+            if let Some(s) = c.sock.as_ref().and_then(|s| s.try_clone().ok()) {
                 std::thread::spawn(move || {
                     std::thread::sleep(Duration::from_millis(400));
                     let _ = s.shutdown(std::net::Shutdown::Both);
@@ -353,6 +353,17 @@ impl State {
         true
     }
 
+    /// The same for the web page.
+    pub fn order_status(&self) -> serde_json::Value {
+        let o = &self.world.order;
+        serde_json::json!({
+            "closed": o.closed, "silent": o.silent,
+            "log": o.log.iter().rev().take(60).map(|e| serde_json::json!({"time": e.time, "by": e.by, "what": e.what})).collect::<Vec<_>>(),
+            "bans": self.world.bans.iter().map(|k| serde_json::json!({"key": k, "name": o.banned.get(k).map_or_else(|| tag(k), |b| b.name.clone())})).collect::<Vec<_>>(),
+            "mutes": o.mutes.iter().filter_map(|(k, m)| Some(serde_json::json!({"name": m.1, "mins": self.muted(k)?.div_ceil(60)}))).collect::<Vec<_>>(),
+        })
+    }
+
     /// Tell someone who was muted or unmuted, and close or open what they
     /// have in front of them.
     fn hush_change(&self, key: &str, text: &str) {
@@ -374,7 +385,7 @@ impl State {
             },
             // they can still write to those who keep order
             C2S::Whisper { to_key, .. } | C2S::MailSend { to_key, .. } => self.rank(to_key) == 0,
-            C2S::FileOffer { .. } | C2S::DropFile { .. } | C2S::HoldFile { .. } | C2S::AddTrack { .. } | C2S::Upload { .. } | C2S::Draw { .. } | C2S::Wipe | C2S::Erase { .. } | C2S::Queue { .. } => true,
+            C2S::FileOffer { .. } | C2S::DropFile { .. } | C2S::HoldFile { .. } | C2S::AddTrack { .. } | C2S::Upload { .. } | C2S::Draw { .. } | C2S::Wipe | C2S::Erase { .. } | C2S::Queue { .. } | C2S::Club { ask: proto::club::Ask::Guess { .. } | proto::club::Ask::Stroke { .. } } => true,
             C2S::Voice { .. } => return true,
             _ => false,
         };

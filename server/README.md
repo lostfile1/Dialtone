@@ -20,6 +20,8 @@ rented server.
        sudo dialtone-world new main --owner YOUR_KEY --title "My Place"
 
 3. Let TCP port 4040 in, if there is a firewall (`sudo ufw allow 4040/tcp`).
+   At home, your router has to let people in as well. Add `--open-router` in
+   `/etc/dialtone/main.conf` to have the server ask it, and restart the world.
 4. Send people the line it printed, with your server's address in it.
 
 You are the owner when you visit. `/help` in the chat lists what you can do;
@@ -33,11 +35,29 @@ its own that can only write to `/var/lib/dialtone`.
 | Command | Does |
 |---------|------|
 | `sudo dialtone-world list` | every world here, and whether it runs |
+| `sudo dialtone-world console main` | who is here, notices, kick, ban, settings; `help` lists it all |
+| `sudo dialtone-world tell main say Tea is ready` | one such command, for scripts |
+| `sudo dialtone-world web main` | where its web page is, and the password |
 | `sudo dialtone-world log main` | what it has said |
 | `sudo dialtone-world restart main` | also `start` and `stop` |
 | `sudo dialtone-world invite main` | the line to send people |
 | `sudo dialtone-world backups main` | the backups there are |
 | `sudo dialtone-world restore main latest` | go back to one |
+
+![The web page](../docs/screenshot-server.png)
+
+**The web page** does the same as the console with buttons. It can only be
+reached from the server itself, because its password would otherwise cross the
+network unprotected. `dialtone-world web main` prints the one line that brings it
+to your own computer through `ssh`.
+
+**A world made at home** with Dialtone 0.1 (My World) can move here. Copy
+`~/.local/share/dialtone/world` to the server, then:
+
+    sudo dialtone-world adopt mine ./world
+
+It keeps its key, rooms, owner and everything else. The copy you made it from is
+left alone.
 
 **Several worlds** can run side by side: `dialtone-world new` again with another
 name. Each has its own port, key, owner and backups. Join them with `/portal`.
@@ -63,14 +83,15 @@ In `/etc/dialtone/main.conf`; restart the world after a change.
 | `--backups FOLDER` | where daily backups go; `--no-backups` makes none |
 | `--pass-on anyone` | pass calls on, see below; or `--pass-on KEY,KEY` for chosen worlds |
 | `--open-router` | ask the router to let visitors in, for a server at home |
+| `--web ADDR:PORT` | the web page to look after it with |
 | `--through ADDR:PORT` | be reached through another world that passes calls on |
 | `--tiles SHEET.png` | the world's own tiles: 128x16, eight 16x16 tiles in the order grass, water, wall, floor, path, tree, sand, flowers. `--tiles none` goes back. See `examples/night-tiles.png` |
 
 ### Helping friends behind a router
 
-Some home routers won't let visitors in. With `--pass-on anyone`, your server
-passes calls on to worlds that can't be reached themselves; their owners choose
-it under F7 > "How they get here". Everything they say is sealed from you, but
+Some home routers won't let visitors in, even with `--open-router`. With `--pass-on anyone`, your server
+passes calls on to servers that can't be reached themselves; their owners put
+`--through YOUR-ADDRESS:4040` in the options. Everything they say is sealed from you, but
 it goes over your connection, up to 120 calls at once. Name the worlds' keys
 instead of `anyone` to do it only for friends. It is off unless you turn it on.
 
@@ -84,3 +105,13 @@ The world is `world.json` and the things beside it with the same name: `.key`,
 `.files/`, `.history/`, `.furniture/`, `.music/`, `.cabinets/` and `.backups/`.
 Without `--owner`, the first person to come in owns it, so on a public address
 always give it. Stop it with Ctrl+C or `kill`; it saves first.
+
+To look after it, run `./dialtoned --data world.json --console` in another
+terminal, or add `--web 127.0.0.1:4140` for the web page (its password is in
+`world.webkey`).
+
+## Bots
+
+Bots that live in a world are made in it with `/bot NAME`. Programs can visit
+too, and `dtbot` is in this download for that; see
+[Bots](../examples/bots/README.md).

@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dialtone server</title>
+<style>
+:root{--desk:#1f7a7a;--face:#c4c0b8;--title:#4c2a8a;--title2:#17a29b;--accent:#f0b43c;--hot:#d6246e;--ink:#161412;--shade:#5f5b54;--paper:#fcfaee}
+*{box-sizing:border-box}
+body{margin:0;background:var(--desk);color:var(--ink);font:15px/1.45 "DejaVu Sans Mono","Liberation Mono",Menlo,Consolas,monospace;padding:14px}
+main{max-width:1080px;margin:auto;display:grid;gap:14px;grid-template-columns:repeat(12,1fr)}
+section{grid-column:span 12;background:var(--face);border:2px solid;border-color:#fff #55524c #55524c #fff;min-width:0}
+@media(min-width:860px){.w7{grid-column:span 7}.w5{grid-column:span 5}}
+h2{margin:3px;padding:5px 10px;font-size:15px;font-weight:700;color:#fff;background:linear-gradient(90deg,var(--title) 60%,var(--title2))}
+.in{padding:10px 12px 14px}
+.well{background:var(--paper);border:2px solid;border-color:#55524c #fff #fff #55524c;padding:8px 10px;max-height:320px;overflow:auto}
+button{font:inherit;color:var(--ink);background:var(--face);border:2px solid;border-color:#fff #55524c #55524c #fff;padding:6px 12px;min-height:38px;cursor:pointer}
+button:active,button[aria-pressed=true]{border-color:#55524c #fff #fff #55524c;background:#dcd8ce}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--title);outline-offset:1px}
+input,select{font:inherit;color:var(--ink);padding:7px 9px;min-height:38px;border:2px solid;border-color:#55524c #fff #fff #55524c;background:#fff;min-width:0;border-radius:0}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.row input{flex:1 1 160px}
+.facts{display:flex;flex-wrap:wrap;gap:4px 26px;margin:0}
+.facts div{display:flex;gap:8px}.facts dt{color:var(--shade)}.facts dd{margin:0;font-weight:700}
+.person{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;padding:7px 0;border-bottom:1px solid #d8d2be}
+.person:last-child{border:0}.person b{flex:1 1 200px;overflow-wrap:anywhere}.person small{color:var(--shade);display:block;font-weight:400}
+.person button{min-height:34px;padding:3px 9px}
+.set{display:flex;justify-content:space-between;gap:12px;align-items:center;padding:5px 0}
+.set span{min-width:0}
+.log div{padding:2px 0;overflow-wrap:anywhere}.log time{color:var(--shade)}
+.said{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:10px;min-height:3em}
+.bad{color:#a5124e;font-weight:700}
+.dim{color:var(--shade)}
+#gate{max-width:440px;margin:12vh auto}
+[hidden]{display:none!important}
+</style>
+<section id="gate"><h2>Dialtone server</h2><div class="in">
+<form id="login" class="row"><label for="pw" style="flex:1 1 100%">Password for this world</label><input id="pw" type="password" autocomplete="current-password" required><button>Go in</button></form>
+<p id="why" class="bad" role="alert"></p>
+<p class="dim">On the server, <code>sudo dialtone-world web NAME</code> shows it.</p></div></section>
+<main id="all" hidden>
+<section><h2 id="name">...</h2><div class="in"><dl class="facts" id="facts"></dl><p id="trouble" class="bad" role="alert" hidden></p></div></section>
+<section class="w7"><h2 id="phead">Here now</h2><div class="in"><div class="well" id="people"></div>
+<form id="notice" class="row" style="margin-top:10px"><input id="ntext" maxlength="180" placeholder="A notice to everyone here" aria-label="A notice to everyone here"><button>Send</button></form></div></section>
+<section class="w5"><h2>Settings</h2><div class="in" id="sets"></div></section>
+<section class="w7"><h2>What happened</h2><div class="in"><div class="well log" id="log"></div></div></section>
+<section class="w5"><h2>Banned and muted</h2><div class="in"><div class="well" id="bans"></div></div></section>
+<section class="w5"><h2>Backups</h2><div class="in"><div class="well" id="backs"></div><p style="margin:10px 0 0"><button id="bnow">Make one now</button></p></div></section>
+<section class="w7"><h2>Type a command</h2><div class="in"><form id="cmd" class="row"><input id="line" maxlength="300" placeholder="help" aria-label="Command" autocapitalize="off" autocomplete="off" spellcheck="false"><button>Do it</button></form><div class="well said" id="said" role="log" aria-live="polite"></div></div></section>
+</main>
+<script>
+"use strict";
+const $=i=>document.getElementById(i);
+let key="",timer=0,sets="";
+try{key=sessionStorage.getItem("key")||""}catch(e){}
+const el=(t,text,cls)=>{const e=document.createElement(t);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e};
+const btn=(t,f)=>{const b=el("button",t);b.type="button";b.onclick=f;return b};
+async function call(path,body){
+  const r=await fetch(path,{method:body==null?"GET":"POST",headers:{"X-Key":key},body});
+  if(r.status==401||r.status==429){out(await r.text());throw 0}
+  if(!r.ok)throw new Error(await r.text());
+  return r.json();
+}
+function out(why){clearTimeout(timer);$("all").hidden=true;$("gate").hidden=false;$("why").textContent=key?why:"";key="";try{sessionStorage.removeItem("key")}catch(e){}}
+async function run(line){
+  try{const a=await call("do",line);$("said").textContent=a.join("\n")||"Done.";await load()}
+  catch(e){if(e)$("said").textContent="That did not reach the server."}
+}
+const ago=s=>s<60?"just now":s<5400?Math.round(s/60)+" min ago":s<129600?Math.round(s/3600)+" h ago":Math.round(s/86400)+" days ago";
+const long=s=>s<5400?Math.max(1,Math.round(s/60))+" min":s<172800?Math.round(s/3600)+" h":Math.round(s/86400)+" days";
+// a name is given with its tag, so it can only mean one person
+const plain=n=>n.replace(/ \(bot\)$/,"");
+function fill(box,rows,none){const y=box.scrollTop;box.replaceChildren(...(rows.length?rows:[el("div",none,"dim")]));box.scrollTop=y}
+function facts(d){$("facts").replaceChildren(...d.map(([k,v])=>{const e=el("div");e.append(el("dt",k),el("dd",v));return e}))}
+function toggle(label,on,cmd){const d=el("div",null,"set");const b=btn(on?"On":"Off",()=>run(cmd));b.setAttribute("aria-pressed",on);b.setAttribute("aria-label",label);d.append(el("span",label),b);return d}
+function choose(label,list,cmd){const d=el("div",null,"set"),s=el("select");s.setAttribute("aria-label",label);s.append(new Option("Change...",""),...list.map(x=>new Option(x,x)));s.onchange=()=>{if(s.value)run(cmd+" "+s.value);s.value=""};d.append(el("span",label),s);return d}
+function show(d){
+  document.title=d.name+" - Dialtone server";$("name").textContent=d.name;
+  facts([["Here",d.people.length+" of "+d.max],["Running for",long(d.up)],["Time there",d.time],["Weather",d.weather],["Rooms",d.rooms],["Bots",d.bots.length],["Version",d.version]]);
+  $("trouble").hidden=!d.backup_trouble;$("trouble").textContent="The last backup did not work: "+d.backup_trouble;
+  fill($("people"),d.people.map(p=>{
+    const e=el("div",null,"person"),b=el("b",p.name);
+    b.append(el("small",[p.room,["","keeps order","owner"][p.rank],p.builds?"builds":"",p.muted?"muted for "+p.muted+" min":""].filter(Boolean).join(", ")));
+    e.append(b);
+    if(p.rank<2){const n=plain(p.name);
+      e.append(p.muted?btn("Unmute",()=>run("unmute "+n)):btn("Mute",()=>run("mute "+n+" 60")),btn("Put out",()=>run("kick "+n)),
+        btn("Ban",()=>{const w=prompt("Ban "+p.name+"? You can say why.");if(w!==null)run("ban "+n+" "+w)}),btn(p.rank?"Not a helper":"Helper",()=>run("helper "+n)))}
+    return e}),"Nobody is here.");
+  // only when something changed, so that what is being used stays put
+  const now=JSON.stringify([d.order.closed,d.order.silent,d.homes,d.drops,d.name]);
+  if(now!=sets&&(sets=now))$("sets").replaceChildren(
+    toggle("Let newcomers in",!d.order.closed,"newcomers"),toggle("Talking out loud",!d.order.silent,"voices"),toggle("Visitors can make a room",d.homes,"homes"),toggle("Anyone can drop files",d.drops,"drops"),
+    choose("Weather",["auto","clear","rain","snow","fog"],"weather"),choose("Time of day",["quick","real","morning","day","evening","night"],"time"),
+    (()=>{const x=el("div",null,"set");x.append(el("span","Name of the world"),btn("Change",()=>{const n=prompt("What should it be called?",d.name);if(n&&n!=d.name)run("name "+n)}));return x})());
+  fill($("log"),d.order.log.map(l=>{const e=el("div");e.append(el("time",ago(d.now-l.time)+": "),l.by+" "+l.what);return e}),"Nothing yet.");
+  fill($("bans"),d.order.bans.map(b=>{const e=el("div",null,"person");e.append(el("b",b.name),btn("Lift the ban",()=>run("unban #"+b.key.slice(0,12))));return e})
+    .concat(d.order.mutes.map(m=>{const e=el("div",null,"person");e.append(el("b",m.name+", muted for "+m.mins+" min"),btn("Unmute",()=>run("unmute "+m.name)));return e})),"Nobody.");
+  fill($("backs"),d.backups.map(b=>el("div",b.name+", "+ago(d.now-b.made)+", "+b.mb+" MB")),"None yet. One is made every day.");
+}
+async function load(){
+  clearTimeout(timer);
+  try{const d=await call("status");show(d);$("gate").hidden=true;$("all").hidden=false}
+  catch(e){if(!e)return;$("trouble").hidden=false;$("trouble").textContent="The server doesn't answer. Trying again..."}
+  timer=setTimeout(load,document.hidden?20000:4000);
+}
+$("login").onsubmit=e=>{e.preventDefault();key=$("pw").value.trim();$("pw").value="";try{sessionStorage.setItem("key",key)}catch(x){}load()};
+$("notice").onsubmit=e=>{e.preventDefault();const t=$("ntext").value.trim();if(t){$("ntext").value="";run("say "+t)}};
+$("cmd").onsubmit=e=>{e.preventDefault();run($("line").value||"help");$("line").select()};
+$("bnow").onclick=()=>run("backup");
+if(key)load();else $("pw").focus();
+</script>
+</html>

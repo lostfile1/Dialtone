@@ -161,3 +161,208 @@ fn one_side_is_newer() {
     assert_eq!(std::fs::read_to_string(dir.join("world.json")).unwrap(), text);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+// ---- living in a world ----
+
+fn say(w: &mut dtnet::Wire, text: &str) {
+    w.send(&C2S::Chat { text: text.into() }).unwrap();
+}
+/// The next thing said by someone whose name starts so.
+fn hear_from(w: &mut dtnet::Wire, who: &str) -> String {
+    for _ in 0..80 {
+        if let S2C::Chat { from, text } = w.recv().unwrap() {
+            if from.starts_with(who) {
+                return text;
+            }
+        }
+    }
+    panic!("{who} said nothing");
+}
+fn told(w: &World, line: &str) -> String {
+    let o = Command::new(env!("CARGO_BIN_EXE_dialtoned")).current_dir(&w.dir).args(["--tell", line]).output().unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    String::from_utf8_lossy(&o.stdout).into_owned()
+}
+
+#[test]
+fn a_bot_greets_gives_swaps_and_asks() {
+    let (boss, guest) = (someone(), someone());
+    let w = World::new("bots", &["--owner", &boss.public_hex()]);
+    let mut b = enter(&w.addr, &boss).unwrap();
+    for l in ["/bot Rosa", "/bot Rosa greet Hello {name}!", "/bot Rosa say way out, lost = It's up the path, {name}.", "/bot Rosa give cake = gem Red gem", "/bot Rosa swap gem = key Tower key", "/bot Rosa quiz What has a trunk? = elephant"] {
+        say(&mut b, l);
+        hear(&mut b, |m| matches!(m, S2C::Info { text } if !text.contains("/bot Rosa -")));
+    }
+    let mut g = enter(&w.addr, &guest).unwrap();
+    // she is where people arrive, but it takes a step to be seen
+    let mut rosa = 0;
+    let (mut x, mut y) = (0, 0);
+    say(&mut b, "/kick nobody");
+    drop(g);
+    let mut wire = dtnet::dial(&w.addr, None, Duration::from_secs(5)).unwrap();
+    let me = dtnet::Me { nick: "guest".into(), ..Default::default() };
+    if let S2C::Welcome { you, players, .. } = dtnet::login(&mut wire, &w.addr, &guest, &me, false).unwrap() {
+        for p in &players {
+            if p.bot == 2 {
+                rosa = p.id;
+                assert_eq!(p.name, "Rosa (bot)");
+            }
+            if p.id == you {
+                (x, y) = (p.x, p.y);
+            }
+        }
+    }
+    assert!(rosa > 0);
+    g = wire;
+    g.send(&C2S::Move { x: x + 1, y }).unwrap();
+    assert_eq!(hear_from(&mut g, "Rosa"), "Hello guest!");
+    say(&mut g, "which is the WAY OUT?");
+    assert_eq!(hear_from(&mut g, "Rosa"), "It's up the path, guest.");
+    say(&mut g, "cake please");
+    let mut gem = None;
+    for _ in 0..40 {
+        if let S2C::Grant { item } = g.recv().unwrap() {
+            gem = Some(item);
+            break;
+        }
+    }
+    let gem = gem.unwrap();
+    assert!(item_valid(&gem) && gem.owner == guest.public_hex() && gem.name == "Red gem");
+    g.send(&C2S::Give { to: rosa, item: gem.clone() }).unwrap();
+    hear(&mut g, |m| matches!(m, S2C::Gave { id } if *id == gem.id));
+    hear(&mut g, |m| matches!(m, S2C::Grant { item } if item.name == "Tower key"));
+    assert!(hear_from(&mut g, "Rosa").starts_with("Thank you"));
+    // the same gem can't be used twice
+    g.send(&C2S::Give { to: rosa, item: gem }).unwrap();
+    assert!(hear_from(&mut g, "Rosa").contains("only take what"));
+    say(&mut g, "quiz");
+    assert_eq!(hear_from(&mut g, "Rosa"), "What has a trunk?");
+    say(&mut g, "an Elephant!");
+    assert!(hear_from(&mut g, "Rosa").starts_with("That's right"));
+    // a visitor can't change her
+    say(&mut g, "/bot Rosa remove");
+    hear(&mut g, |m| matches!(m, S2C::Info { text } if text.contains("Only those who build")));
+}
+
+#[test]
+fn nobody_sees_what_is_hidden_in_a_game() {
+    use proto::club::{Ask, Phase, View};
+    let (boss, other) = (someone(), someone());
+    let w = World::new("games", &["--owner", &boss.public_hex()]);
+    let mut wire = dtnet::dial(&w.addr, None, Duration::from_secs(5)).unwrap();
+    let S2C::Welcome { you, players, .. } = dtnet::login(&mut wire, &w.addr, &boss, &dtnet::Me { nick: "boss".into(), ..Default::default() }, false).unwrap() else { panic!() };
+    let (x, y) = players.iter().find(|p| p.id == you).map(|p| (p.x, p.y)).unwrap();
+    let mut a = wire;
+    let mut place = |kind: &str, dx: i32| {
+        a.send(&C2S::Place { kind: kind.into(), x: x + dx, y: y + 1, flip: false }).unwrap();
+        loop {
+            match a.recv().unwrap() {
+                S2C::Placed { piece } => return piece.id,
+                S2C::Info { text } => panic!("{text}"),
+                _ => {}
+            }
+        }
+    };
+    let (easel, table) = (place("easel", 0), place("cards", 1));
+    let mut b = enter(&w.addr, &other).unwrap();
+    let view = |w: &mut dtnet::Wire, fits: &dyn Fn(&View) -> bool| -> View {
+        for _ in 0..200 {
+            if let S2C::Club { view, .. } = w.recv().unwrap() {
+                if fits(&view) {
+                    return view;
+                }
+            }
+        }
+        panic!("no such view")
+    };
+    let ask = |w: &mut dtnet::Wire, ask: Ask| w.send(&C2S::Club { ask }).unwrap();
+    for w in [&mut a, &mut b] {
+        ask(w, Ask::Look { piece: easel });
+        ask(w, Ask::Sit { seat: 0 });
+    }
+    view(&mut a, &|v| matches!(v, View::Sketch { people, .. } if people.len() == 2));
+    ask(&mut a, Ask::Again);
+    let drawing = |v: &View| matches!(v, View::Sketch { phase: Phase::Drawing, .. });
+    let View::Sketch { word, you, drawer, .. } = view(&mut a, &drawing) else { panic!() };
+    let View::Sketch { word: gaps, .. } = view(&mut b, &drawing) else { panic!() };
+    assert!(you == drawer && proto::club::WORDS.contains(&word.as_str()));
+    assert!(gaps.chars().all(|c| c == '_' || c == ' ') && gaps.matches('_').count() == word.chars().filter(|c| *c != ' ').count());
+    // the one who draws can't guess, and those who guess can't draw
+    ask(&mut a, Ask::Guess { text: word.clone() });
+    ask(&mut b, Ask::Stroke { stroke: Stroke { id: 0, by: String::new(), color: 0, width: 4, pts: vec![(1, 1)], text: None } });
+    ask(&mut b, Ask::Guess { text: word.to_uppercase() });
+    let View::Sketch { people, word: out, .. } = view(&mut b, &|v| matches!(v, View::Sketch { phase: Phase::Between, .. })) else { panic!() };
+    assert!(out == word && people[1].got && people[1].score > people[0].score && people[0].score == 5);
+
+    for w in [&mut a, &mut b] {
+        ask(w, Ask::Look { piece: table });
+    }
+    ask(&mut a, Ask::Sit { seat: 0 });
+    ask(&mut a, Ask::Computer { seat: 1 });
+    ask(&mut a, Ask::Again);
+    let dealt = |v: &View| matches!(v, View::Cards { table: Some(_), .. });
+    let View::Cards { table: Some(mine), .. } = view(&mut a, &dealt) else { panic!() };
+    let View::Cards { table: Some(theirs), .. } = view(&mut b, &dealt) else { panic!() };
+    assert!(mine.hand.len() == 7 && theirs.hand.is_empty() && theirs.counts[0] == Some(7));
+}
+
+#[test]
+fn looked_after_from_outside() {
+    use std::io::{Read, Write};
+    let (boss, bad) = (someone(), someone());
+    let web = { let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap(); l.local_addr().unwrap().to_string() };
+    let w = World::new("admin", &["--owner", &boss.public_hex(), "--web", &web]);
+    let mut b = enter(&w.addr, &bad).unwrap();
+    assert!(told(&w, "who").contains("guest#"));
+    assert!(told(&w, "say tea is ready").contains("one person"));
+    hear(&mut b, |m| matches!(m, S2C::Info { text } if text == "Notice: tea is ready"));
+    // what the console does, it does as the owner, and is never seen
+    assert!(!told(&w, "who").contains("console"));
+    assert!(told(&w, "door Cellar").contains("can't be done from here"));
+    assert!(told(&w, &format!("ban #{} noise", tag(&bad.public_hex()))).contains("banned"));
+    assert!(enter(&w.addr, &bad).is_err());
+
+    let ask = |head: &str, body: &str| {
+        let mut s = std::net::TcpStream::connect(&web).unwrap();
+        s.write_all(format!("{head}\r\nContent-Length: {}\r\n\r\n{body}", body.len()).as_bytes()).unwrap();
+        let mut t = String::new();
+        s.read_to_string(&mut t).unwrap();
+        t
+    };
+    let key = std::fs::read_to_string(w.dir.join("world.webkey")).unwrap();
+    let key = key.trim();
+    assert!(ask("GET / HTTP/1.1", "").starts_with("HTTP/1.1 200") && !ask("GET / HTTP/1.1", "").contains(key));
+    assert!(ask("GET /status HTTP/1.1", "").starts_with("HTTP/1.1 401"));
+    assert!(ask("POST /do HTTP/1.1\r\nX-Key: guess", "unban guest").starts_with("HTTP/1.1 401"));
+    assert!(ask(&format!("GET /status HTTP/1.1\r\nX-Key: {key}"), "").contains("\"bans\":[{"));
+    assert!(ask(&format!("POST /do HTTP/1.1\r\nX-Key: {key}"), "unban guest").contains("can come in again"));
+    assert!(ask("GET /../world.key HTTP/1.1", "").starts_with("HTTP/1.1 404"));
+    // guessing gets slow
+    for _ in 0..12 {
+        ask("GET /status HTTP/1.1\r\nX-Key: guess", "");
+    }
+    assert!(ask("GET /status HTTP/1.1\r\nX-Key: guess", "").starts_with("HTTP/1.1 429"));
+    assert!(enter(&w.addr, &bad).is_ok());
+}
+
+#[test]
+fn the_first_version_is_told_nothing_it_would_choke_on() {
+    let me = someone();
+    let w = World::new("sky", &["--owner", &me.public_hex()]);
+    let mut a = enter(&w.addr, &me).unwrap();
+    hear(&mut a, |m| matches!(m, S2C::Sky { outdoors: true, .. }));
+    // log in the way 0.1.0 does
+    let mut old = dtnet::dial(&w.addr, None, Duration::from_secs(5)).unwrap();
+    dtnet::login_like_the_first(&mut old, &someone()).unwrap();
+    say(&mut a, "/weather snow");
+    hear(&mut a, |m| matches!(m, S2C::Sky { weather: proto::sky::Weather::Snow, .. }));
+    say(&mut a, "that's all");
+    for _ in 0..60 {
+        match old.recv().unwrap() {
+            S2C::Sky { .. } | S2C::Club { .. } => panic!("0.1.0 would hang up"),
+            S2C::Chat { text, .. } if text == "that's all" => return,
+            _ => {}
+        }
+    }
+    panic!("heard nothing");
+}

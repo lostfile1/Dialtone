@@ -60,8 +60,9 @@ fn main() -> Res<()> {
         ui.button(win, 14, clock_y, 120, 26, "24 hour", ui.theme.clock24);
         ui.button(win, 142, clock_y, 120, 26, "12 hour", !ui.theme.clock24);
         ui.text(win, 14, note_y - 22, pal::BLACK, pal::FACE, "Notices and world sounds");
-        ui.button(win, 14, note_y, 150, 26, if on("popups") { "Pop-ups: on" } else { "Pop-ups: off" }, on("popups"));
-        ui.button(win, 172, note_y, 150, 26, if on("sounds") { "Sounds: on" } else { "Sounds: off" }, on("sounds"));
+        ui.button(win, 14, note_y, 124, 26, if on("popups") { "Pop-ups: on" } else { "Pop-ups: off" }, on("popups"));
+        ui.button(win, 146, note_y, 124, 26, if on("sounds") { "Sounds: on" } else { "Sounds: off" }, on("sounds"));
+        ui.button(win, 278, note_y, 128, 26, if on("news") { "Updates: on" } else { "Updates: off" }, on("news"));
         ui.button(win, 14, world_y, 124, 26, if on("fx") { "Effects: on" } else { "Effects: off" }, on("fx"));
         ui.button(win, 146, world_y, 124, 26, if music() { "Music: on" } else { "Music: off" }, music());
         ui.button(win, 278, world_y, 128, 26, if on("voices") { "Voices: on" } else { "Voices: off" }, on("voices"));
@@ -100,8 +101,8 @@ fn main() -> Res<()> {
                 } else if y >= clock_y && y < clock_y + 26 && (14..262).contains(&x) {
                     dtui::set_setting("clock", if x < 138 { "24" } else { "12" });
                     changed = true;
-                } else if y >= note_y && y < note_y + 26 && (14..322).contains(&x) {
-                    let k = if x < 168 { "popups" } else { "sounds" };
+                } else if y >= note_y && y < note_y + 26 && (14..406).contains(&x) {
+                    let k = match x { ..=141 => "popups", 142..=273 => "sounds", _ => "news" };
                     dtui::set_setting(k, if on(k) { "off" } else { "on" });
                     changed = true;
                 } else if y >= world_y && y < world_y + 26 && (14..406).contains(&x) {

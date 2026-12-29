@@ -15,10 +15,14 @@ pub mod arcade;
 pub mod cabinet;
 pub mod lock;
 pub mod voice;
+pub mod cards;
 pub mod checkers;
+pub mod chess;
+pub mod club;
 pub mod doc;
 pub mod furniture;
 pub mod jukebox;
+pub mod sky;
 use furniture::{Furn, FurnDef, Made};
 
 pub const DEFAULT_PORT: u16 = 4040;
@@ -191,6 +195,10 @@ pub struct Player {
     /// optional custom avatar: hex of 16x16 RGB pixels, ff00ff = see-through
     #[serde(default)]
     pub sprite: Option<String>,
+    /// 0 for a person, 1 for a program somebody runs, 2 for one that lives
+    /// in the world. Everyone is told which.
+    #[serde(default)]
+    pub bot: u8,
 }
 
 pub const SPRITE_HEX: usize = 16 * 16 * 3 * 2;
@@ -239,7 +247,8 @@ pub struct Portal {
 /// messages are skipped by whoever doesn't know them, so this only matters
 /// where one side has to act differently for the other's sake.
 /// 1: Dialtone 0.1. 2: passes calls on, and skips what it doesn't know.
-pub const PROTO: u32 = 2;
+/// 3: the sky, bots, chess, cards and sketching.
+pub const PROTO: u32 = 3;
 fn first() -> u32 {
     1
 }
@@ -276,6 +285,9 @@ pub enum C2S {
         /// with `quiet`: leave the mail, stay, and keep cabinets in step
         #[serde(default)]
         sync: bool,
+        /// a program, not a person
+        #[serde(default)]
+        bot: bool,
     },
     /// While in step: something about the cabinet `id`.
     Cab { id: String, ask: cabinet::Ask },
@@ -316,6 +328,8 @@ pub enum C2S {
     Play { from: u8, to: u8 },
     /// Set the pieces out again; in a game under way, this gives it up.
     Again,
+    /// At a chess table, card table or easel.
+    Club { ask: club::Ask },
     /// Start a game on the arcade cabinet, or hand in a finished one.
     Coin,
     Tape { tape: arcade::Tape },
@@ -376,6 +390,9 @@ pub enum S2C {
     Hello { world_key: String, nonce: String, eph: String, sig: String },
     /// Calls will be passed on; also the answer to a Ping on that line.
     Posted,
+    /// How it is out there, on coming into a room and when it changes.
+    /// `pace` is how many real milliseconds a minute takes, 0 for stopped.
+    Sky { outdoors: bool, minute: u16, pace: u32, weather: sky::Weather },
     /// Someone is calling. `from` is a made-up address, the same each time
     /// for the same place, so the real one stays between them and us.
     Call { ticket: String, from: std::net::Ipv6Addr },
@@ -417,6 +434,7 @@ pub enum S2C {
     Tracks { tracks: Vec<jukebox::Track> },
     Table { piece: u32, game: checkers::Game, seats: [Option<String>; 2], you: Option<u8>, end: Option<checkers::End> },
     TableGone,
+    Club { piece: u32, view: club::View },
     Coin { seed: u64 },
     /// The world's best, and which of them was just made by you.
     Scores { best: Vec<arcade::Score>, new: Option<u32> },

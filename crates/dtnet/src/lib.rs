@@ -3,7 +3,7 @@
 //! All of it is plain files on the user's disk.
 
 pub mod furniture;
-pub mod own;
+pub mod news;
 pub mod shared;
 
 use proto::*;
@@ -109,7 +109,7 @@ fn remember_key(addr: &str, key: &str) {
 pub fn bookmarks() -> Vec<(String, String)> {
     match std::fs::read_to_string(config_dir().join("worlds")) {
         Ok(s) => s.lines().filter_map(|l| l.split_once('\t').map(|(a, n)| (a.to_string(), n.to_string()))).collect(),
-        Err(_) => vec![(format!("localhost:{DEFAULT_PORT}"), "World on this computer".to_string())],
+        Err(_) => vec![],
     }
 }
 
@@ -337,6 +337,8 @@ pub struct Me {
     pub look: Look,
     pub sprite: Option<String>,
     pub visible_to: Vec<String>,
+    /// this is a program speaking, not a person
+    pub bot: bool,
 }
 
 /// Log in on a fresh wire, and from now on remember this world's key.
@@ -352,11 +354,20 @@ pub fn login_sync(w: &mut Wire, addr: &str, id: &Identity, me: &Me) -> Result<S2
 fn login_as(w: &mut Wire, addr: &str, id: &Identity, me: &Me, quiet: bool, sync: bool) -> Result<S2C, String> {
     remember_key(addr, &w.world_key);
     let sig = id.sign(&login_msg(&w.their_nonce, &w.world_key, &w.my_eph, &w.world_eph));
-    w.send(&C2S::Login { ver: PROTO, key: id.public_hex(), nick: me.nick.clone(), sig, look: me.look, sprite: me.sprite.clone(), visible_to: me.visible_to.clone(), quiet, sync })?;
+    w.send(&C2S::Login { ver: PROTO, key: id.public_hex(), nick: me.nick.clone(), sig, look: me.look, sprite: me.sprite.clone(), visible_to: me.visible_to.clone(), quiet, sync, bot: me.bot })?;
     match w.recv()? {
         S2C::Error { text } => Err(text),
         m => Ok(m),
     }
+}
+
+/// Log in as version 0.1.0 did, to test that it still can.
+#[doc(hidden)]
+pub fn login_like_the_first(w: &mut Wire, id: &Identity) -> Result<S2C, String> {
+    let sig = id.sign(&login_msg(&w.their_nonce, &w.world_key, &w.my_eph, &w.world_eph));
+    let m = serde_json::json!({"t": "Login", "key": id.public_hex(), "nick": "old", "sig": sig, "look": Look::default()});
+    w.sealer.send_raw(&mut w.stream, m.to_string().as_bytes()).map_err(|e| e.to_string())?;
+    w.recv()
 }
 
 /// What a look through a world's letterbox found.

@@ -3,26 +3,17 @@
 Everything the desktop and its worlds can do. To install it, see the
 [front page](../README.md).
 
-## Your own world, and having people over
+## Finding a world
 
-Press **F7** (My World). Your world runs on your computer while you use
-Dialtone. "Who can come" opens it to others or shuts it again. "Copy its
-address" gives you the line to send them; they paste it with Ctrl+V at "Go to
-address". Its files are in `~/.local/share/dialtone/world/`.
+Every world is on a server that somebody looks after. Paste the address someone
+sent you at "Go to address" (Ctrl+V) and press Enter; worlds you have been to
+stay in the list. Explore (F2) follows the portals between them to find more.
 
-"How they get here" says whether people can come from outside your home:
+In a world, `/invite` copies its address for you to send to others.
 
-- **Straight here.** Dialtone asks your router to let visitors in (UPnP or
-  NAT-PMP), for as long as your world is open, and takes that back afterwards.
-  Many routers do this by themselves; on others it has to be turned on.
-- **Through another world.** If your router won't, or your provider shares one
-  address among several homes, choose a dedicated world you have been to. It
-  passes visitors on to you, if its owner allows that (`--pass-on`). It only
-  carries sealed data: it can't read what is said, change it, or pretend to be
-  your world. It does see which addresses call you and when.
-- Otherwise only people on your own network can come.
-
-For a world that is always there, run a [dedicated server](../server/README.md).
+To have a world of your own, [run a server](../server/README.md): an old PC or a
+Raspberry Pi will do. Version 0.1 could also keep a world on your own computer.
+If you made one it is still there, and that page tells how to take it along.
 
 ## In a world
 
@@ -38,20 +29,22 @@ For a world that is always there, run a [dedicated server](../server/README.md).
 | Tab | wardrobe, including your own 16x16 `~/Dialtone/avatar.png` |
 | B | build, if you may: click to paint, `1`-`8` pick a tile |
 | Esc, twice | back to your list of worlds |
-| F7 | your own world, who can come, and its backups |
+| N | a map of the room or place you are in |
 | V | talk out loud: tap for on and off, or hold it while you speak |
 
 On the start screen the same things are on F2-F6.
 
 Anyone: `/who`, `/msg NAME TEXT`, `/r TEXT` (answer the last message),
 `/mail NAME TEXT`, `/friend NAME`, `/send NAME FILE`, `/accept`, `/decline`,
-`/pickup` (clear away something you put down).
+`/pickup` (clear away something you put down), `/invite` (copy this world's
+address).
 
-Builders: `/note TEXT`, `/board NAME`, `/doc NAME`, `/share`.
+Builders: `/note TEXT`, `/board NAME`, `/doc NAME`, `/share`, `/bot NAME`.
 
 Owner: `/door ROOM`, `/undoor`, `/rooms`, `/portal ADDRESS LABEL`,
 `/unportal`, `/name NAME`, `/item KIND NAME`, `/homes`, `/keeper NAME`, `/drops` (let everyone drop
-files, not just builders), `/builder NAME`, `/builders`, `/kick NAME`,
+files, not just builders), `/land NAME`, `/grow WIDTH HEIGHT`, `/time`,
+`/weather`, `/roof`, `/announce TEXT`, `/builder NAME`, `/builders`, `/kick NAME`,
 `/ban NAME`, `/unban KEY`, `/bans`. Item kinds: key, flower, gem, star, cup,
 book, disk, coin.
 
@@ -59,6 +52,38 @@ book, disk, coin.
 
 `/door Workshop` puts a door where you stand and a new room behind it. Rooms
 can have doors to more rooms. Chat, notes and files stay in their room.
+
+### Land, day and night
+
+![night](screenshot-night.png)
+
+`/land Greenwood` puts a way in where you stand, to a new place outdoors with
+woods, lakes and paths. `/land Greenwood 150 120` says how big; up to 200 by 200
+tiles. `/grow WIDTH HEIGHT` makes the room or place you are in bigger. **N** shows
+a map of it; click there to walk.
+
+![map](screenshot-map.png)
+
+A day takes two hours and the weather changes by itself. The owner can choose
+otherwise: `/time real` follows the server's clock, `/time night` or
+`/time 17:30` stays there, and `/weather clear`, `rain`, `snow`, `fog` or `auto`.
+At night street lamps, campfires and windows light their surroundings, and
+everyone carries a little light. `/roof` takes the roof off the room you are in,
+or puts it on.
+
+### Bots
+
+`/bot Rosa` puts someone called Rosa where you stand. Teach her to greet people,
+answer to words, hand things out, swap them, or ask quiz questions:
+
+    /bot Rosa greet Hello {name}, welcome to {world}!
+    /bot Rosa say help, lost = The library is up the path.
+    /bot Rosa give cake = cup Slice of cake
+
+`/bot help` lists the rest. She only knows what she was told. Programs can be in
+a world too, for games, news or a link to a Discord channel; see
+[Bots](../examples/bots/README.md). Everything of the kind has "(bot)" after its
+name, which no person's name can have.
 
 ### A room of your own
 
@@ -74,7 +99,7 @@ A visitor can have a room to decorate in two ways:
 ![room](screenshot-room.png)
 
 Press B to build, then F (or U at any time) for the furniture list. There are
-38 pieces to start with.
+43 pieces to start with.
 
 - **Click** puts the piece down, and again for another. The outline is red
   where it won't fit. **R** turns it round.
@@ -117,19 +142,30 @@ of `pacat`, `pw-cat` or `aplay` is installed; without one, all is silent.
 
 ![games](screenshot-games.png)
 
-Two pieces from the furniture list can be played. Click one, or press Space
+Five pieces from the furniture list can be played. Click one, or press Space
 beside it.
 
 - **Checkers table.** Take a seat and wait for someone, or play the computer.
   Click a piece, then where it goes. If you can take a piece you must, and
   men that reach the far side become kings. Anyone else can watch. If you
   walk away the game stays set out, and whoever takes the seat plays on.
+- **Chess table.** The full rules, against someone or the computer. The world
+  calls check, mate and draws.
+- **Card table.** Eights, for two to four; the computer can take any seat. Put
+  down a card of the same suit or number, or an eight, which fits anything and
+  names the next suit. Whoever is out of cards first wins. After 45 seconds
+  without a move, the computer plays that turn for you.
+- **Sketching easel.** For two to eight. One draws a word and the others guess it
+  by typing; the sooner, the more points. Everyone draws twice.
 - **Arcade cabinet.** Crosstalk: tones come down the line in two kinds, and
   you can only hear one at a time. Left and Right move, Space switches. It
   waits for you while you are in another window. Each world keeps the ten
   best scores, one for each person.
 
-The world referees both. It checks each checkers move, and it plays your
+![chess](screenshot-chess.png)
+
+The world referees all of them. It checks every move, never shows anyone a card
+or a word they shouldn't see, and it plays your
 arcade game again from the keys you pressed, so a made-up score is refused.
 
 ### Shared folders
@@ -234,15 +270,13 @@ The owner can turn off talking out loud for the whole world with `/voices`.
 
 A world makes a whole copy of itself once a day while it runs, and keeps the
 last three, one a day for a week and one a week for four weeks. Unchanged files
-are shared between them, so they take little space. For your own world, F7 >
-Backups lists them and goes back to one.
-
-For a dedicated world, they are in `world.backups/` beside the world. **Put them on
+are shared between them, so they take little space.
+They are in `world.backups/` beside the world. **Put them on
 another disk** with `--backups FOLDER`; on the same one they don't help when it
-breaks. The owner can type `/backup` and `/backups`. To go back:
+breaks. The owner can type `/backup` and `/backups`. To go back, on the server:
 
-    dialtoned --data world.json --backups FOLDER --list-backups
-    dialtoned --data world.json --backups FOLDER --restore latest
+    sudo dialtone-world backups main
+    sudo dialtone-world restore main latest
 
 Every file is checked first, and what was there is set aside. A backup holds
 the world's key, so keep it private.
@@ -319,6 +353,11 @@ Double-click an icon to open it, drag to move it, right-click for the rest.
 Icons are read from PNG files; programs that only ship SVG icons get a tile
 with their first letter.
 
+### New versions
+
+Once a day Dialtone asks GitHub whether a newer version is out, and tells you if
+so. Nothing about you is sent. "Updates" in Settings turns it off.
+
 ### Notices
 
 A pop-up, a sound and a count beside the clock tell you about private
@@ -370,7 +409,7 @@ Everything else about you is in `~/.config/dialtone/`.
 - Notices come from the world browser, so it has to be running.
 - A room holds 400 pieces of furniture. Furniture can be mirrored but not
   turned to face away.
-- Checkers games are forgotten when the world restarts; arcade scores are kept.
+- Games on a table are forgotten when the world restarts; arcade scores are kept.
 - The world can tell a made-up arcade score from a played one, but not a
   person from a program that plays well.
 - Shared folders: files up to 64 MB, 1,500 to a cabinet, 1 GB for the whole

@@ -11,7 +11,13 @@ dialtone-world list             every world here, and whether it runs
 dialtone-world invite NAME      the line to send people
 dialtone-world log NAME         what it has said; Ctrl+C to stop looking
 dialtone-world start|stop|restart NAME
+dialtone-world console NAME     look after it: who is here, kick, ban, notices, settings
+dialtone-world tell NAME WORDS  one such command, for scripts
+dialtone-world web NAME         the same as a web page: where, and its password
 dialtone-world backups NAME     and: dialtone-world restore NAME latest
+dialtone-world adopt NAME FOLDER [--port N]
+                                take in a world from somewhere else, such as one
+                                made at home by Dialtone 0.1
 
 NAME is short: small letters, digits and dashes. Options for each world are in
 /etc/dialtone/NAME.conf; restart it after a change.
@@ -26,6 +32,43 @@ named() {
 there() { named "$1"; [ -e "$CONF/$1.conf" ] || fail "there is no world called $1 here"; }
 # as the server's own user, in the world's folder
 as_it() { w=$1; shift; (cd "$DATA/$w" && setpriv --reuid=dialtone --regid=dialtone --clear-groups /usr/local/bin/dialtoned --data world.json "$@"); }
+web_of() { sed -n 's/^OPTIONS=.*--web \([^ ]*\).*/\1/p' "$CONF/$1.conf"; }
+# the first free one from 4040 on, unless one was asked for
+choose_port() {
+    if [ -z "$port" ]; then
+        port=4040
+        while grep -qs -- ":$port\b" "$CONF"/*.conf; do port=$((port + 1)); done
+    fi
+    case "$port" in *[!0-9]*) fail "--port takes a number" ;; esac
+    [ "$port" -ge 1024 ] && [ "$port" -le 65535 ] || fail "choose a port from 1024 to 65535"
+}
+settle() {
+    web=4140
+    while grep -qs -- ":$web\b" "$CONF"/*.conf; do web=$((web + 1)); done
+    cat > "$CONF/$1.conf" <<C
+# Options for this world, all on one line. After a change:
+#   sudo dialtone-world restart $1
+# --web is the page to look after it with. At 127.0.0.1 it can only be reached
+# from this machine; see: sudo dialtone-world web $1
+# Others worth knowing:
+#   --max 200                 most people at once (64)
+#   --shared 4096             megabytes for filing cabinets (1024)
+#   --open-router             ask a home router to let visitors in
+#   --backups /mnt/disk/x     keep backups on another disk; it must also be
+#                             allowed with: systemctl edit dialtone@$1
+#                             [Service] ReadWritePaths=/mnt/disk/x
+#   --pass-on anyone          pass calls on for servers behind home routers
+OPTIONS=--listen 0.0.0.0:$port --web 127.0.0.1:$web
+C
+    systemctl enable --now "dialtone@$1" 2>/dev/null
+    sleep 1
+    systemctl is-active --quiet "dialtone@$1" || fail "it did not start. See: sudo dialtone-world log $1"
+    echo "\"$2\" is running, and will start with this machine."
+    echo "If there is a firewall, let TCP port $port in."
+    echo "To look after it: sudo dialtone-world console $1"
+    echo "Send people this, with your address in it:"
+    exec "$0" invite "$1"
+}
 port_of() { sed -n 's/^OPTIONS=.*--listen [^ ]*:\([0-9]*\).*/\1/p' "$CONF/$1.conf"; }
 
 [ $# -gt 0 ] || usage
@@ -45,33 +88,26 @@ new)
     [ $# = 0 ] || usage
     case "$owner" in *[!0-9a-fA-F]*) owner= ;; esac
     [ ${#owner} = 64 ] || fail "say whose it is with --owner KEY, the 64 digits that \`dtworld --whoami\` prints"
-    if [ -z "$port" ]; then
-        port=4040
-        while grep -qs -- ":$port\b" "$CONF"/*.conf; do port=$((port + 1)); done
-    fi
-    case "$port" in *[!0-9]*) fail "--port takes a number" ;; esac
-    [ "$port" -ge 1024 ] && [ "$port" -le 65535 ] || fail "choose a port from 1024 to 65535"
+    choose_port
     install -d -o dialtone -g dialtone -m 700 "$DATA/$n"
     as_it "$n" --name "$title" --owner "$owner" --init >/dev/null
-    cat > "$CONF/$n.conf" <<C
-# Options for this world, all on one line. After a change:
-#   sudo dialtone-world restart $n
-# Others worth knowing:
-#   --max 200                 most people at once (64)
-#   --shared 4096             megabytes for filing cabinets (1024)
-#   --backups /mnt/disk/x     keep backups on another disk; it must also be
-#                             allowed with: systemctl edit dialtone@$n
-#                             [Service] ReadWritePaths=/mnt/disk/x
-#   --pass-on anyone          pass calls on for worlds behind home routers
-OPTIONS=--listen 0.0.0.0:$port
-C
-    systemctl enable --now "dialtone@$n" 2>/dev/null
-    sleep 1
-    systemctl is-active --quiet "dialtone@$n" || fail "it did not start. See: sudo dialtone-world log $n"
-    echo "\"$title\" is running, and will start with this machine."
-    echo "If there is a firewall, let TCP port $port in."
-    echo "Send people this, with your address in it:"
-    exec "$0" invite "$n"
+    settle "$n" "$title"
+    ;;
+adopt)
+    root; [ $# -ge 2 ] || usage
+    n=$1; from=$2; shift 2; named "$n"; port=
+    [ $# = 0 ] || { [ $# = 2 ] && [ "$1" = --port ] || usage; port=$2; }
+    [ ! -e "$CONF/$n.conf" ] && [ ! -e "$DATA/$n" ] || fail "there is a world called $n already"
+    [ -f "$from/world.json" ] && [ -f "$from/world.key" ] || fail "there is no world in $from (it needs world.json and world.key)"
+    choose_port
+    install -d -o dialtone -g dialtone -m 700 "$DATA/$n"
+    # copied, not moved: what is there now stays as it is
+    for f in "$from"/world.*; do
+        case "$f" in *.lock | *.reach | *.ctl | *.webkey | *.staging) continue ;; esac
+        cp -R "$f" "$DATA/$n/"
+    done
+    chown -R dialtone:dialtone "$DATA/$n"
+    settle "$n" "$n"
     ;;
 list)
     root
@@ -84,6 +120,19 @@ list)
 invite)
     root; [ $# = 1 ] || usage; there "$1"
     echo "YOUR-ADDRESS:$(port_of "$1")/$(as_it "$1" --key)"
+    ;;
+console) root; [ $# = 1 ] || usage; there "$1"; as_it "$1" --console ;;
+tell) root; [ $# -ge 2 ] || usage; there "$1"; n=$1; shift; as_it "$n" --tell "$*" ;;
+web)
+    root; [ $# = 1 ] || usage; there "$1"
+    at=$(web_of "$1")
+    [ -n "$at" ] || fail "that world has no page. Put --web 127.0.0.1:4140 in $CONF/$1.conf and restart it"
+    echo "On this machine:  http://$at/"
+    echo "Password:         $(as_it "$1" --web-key)"
+    case "$at" in 127.0.0.1:*)
+        echo "From your own computer, run this first and leave it open, then use the same"
+        echo "address there:    ssh -L ${at##*:}:$at $(hostname)" ;;
+    esac
     ;;
 log) root; [ $# = 1 ] || usage; there "$1"; exec journalctl -u "dialtone@$1" -n 50 -f -o cat ;;
 start) root; [ $# = 1 ] || usage; there "$1"; systemctl enable --now "dialtone@$1" ;;

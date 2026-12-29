@@ -1,0 +1,30 @@
+# A program that is a bot in a Dialtone world. See examples/bots/README.md.
+[Unit]
+Description=Dialtone bot %i
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=dialtone
+Group=dialtone
+EnvironmentFile=/etc/dialtone/bots/%i.conf
+StateDirectory=dialtone-bots/%i
+WorkingDirectory=/var/lib/dialtone-bots/%i
+ExecStart=/usr/local/bin/dtbot --name %i --key bot.key $ADDRESS -- $PROGRAM
+Restart=always
+RestartSec=10
+UMask=0077
+# worlds and their keys are none of its business
+InaccessiblePaths=-/var/lib/dialtone
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+NoNewPrivileges=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictSUIDSGID=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

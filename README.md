@@ -24,30 +24,33 @@ You need Linux with X11.
 3. Log out and choose "Dialtone" at the login screen, or run `dtworld` in the
    desktop you already use.
 
-It makes you a small world that only you can enter, and shows you round.
-Press **F7** to have friends over. If text is missing or odd, install the
-standard X fonts (`xfonts-base` on Debian and Ubuntu).
+Then paste the address of a world, or run one yourself as below. A short guide
+shows you round the first time. If text is missing or odd, install the standard X
+fonts (`xfonts-base` on Debian and Ubuntu).
 `sudo ./install.sh --uninstall` takes it out again.
 
-## Host a world that is always there
+## Run a world
 
-The **dedicated server** is a separate download, `dialtone-server-...`. It is
-one program with nothing else to install, for any Linux machine, with or
-without a screen:
+Every world is on a **dedicated server**. That is a separate download,
+`dialtone-server-...`, for any Linux machine, with or without a screen. An old
+PC or a Raspberry Pi will do:
 
     sudo ./install.sh
     sudo dialtone-world new main --owner YOUR_KEY --title "My Place"
 
-See [running a server](server/README.md).
+You look after it from a terminal or a web page: who is there, notices, bans,
+settings and backups. See [running a server](server/README.md).
 
 ## What's in it
 
 | | |
 |---|---|
 | ![A furnished room](docs/screenshot-room.png) | ![Checkers and an arcade game](docs/screenshot-games.png) |
-| **Build and furnish** rooms, with pieces you draw yourself | **Play** checkers and the arcade cabinet; share a jukebox |
+| **Build and furnish** rooms, with pieces you draw yourself | **Play** chess, cards, checkers, a drawing game and the arcade |
 | ![A shared document](docs/screenshot-document.png) | ![A shared folder](docs/screenshot-cabinet.png) |
 | **Write and draw together**, with earlier versions kept | **Share folders and calendars**, sealed from the host if you like |
+| ![Night and rain](docs/screenshot-night.png) | ![A map of woods and lakes](docs/screenshot-map.png) |
+| **Day, night and weather**, with bots to talk to | **Woods, lakes and paths** as wide as you like |
 
 Also: your real files as your inventory, sealed letters and private messages,
 talking out loud to those near you, daily backups, and tools to keep order.
@@ -55,6 +58,7 @@ talking out loud to those near you, daily backups, and tools to keep order.
 - **[The guide](docs/GUIDE.md)**: everything it can do, all the keys and
   commands, and its limits
 - **[Running a server](server/README.md)**
+- **[Bots](examples/bots/README.md)**: make people to talk to, or write programs
 - **[How it talks](docs/PROTOCOL.md)**: the protocol
 - **[What's new](CHANGELOG.md)**
 
@@ -82,6 +86,7 @@ talking out loud to those near you, daily backups, and tools to keep order.
 | `dtfurn`     | Furniture Maker, a small pixel editor |
 | `dtsync`     | Keeps shared folders in step and gives reminders, in the background |
 | `dtcal`      | Calendar: your own and those you share |
+| `dtbot`      | Lets a program of yours be in a world |
 | `dtfiles`    | File manager |
 | `dtsettings` | Colours, clock, nickname, key backup |
 | `proto`, `dtnet`, `dtui`, `dtlaunch`, `dtsound` | Libraries: protocol and crypto, client networking and records, drawing, shortcuts |

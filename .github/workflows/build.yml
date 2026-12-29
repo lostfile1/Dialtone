@@ -46,7 +46,23 @@ jobs:
           test "$(grep -c ' active$' ../list)" = 2 && grep -q 4041 ../list
           key=$(sudo dialtone-world invite main | cut -d/ -f2)
           cargo run --release --locked --manifest-path "$GITHUB_WORKSPACE/Cargo.toml" -p dtnet --example describe -- "localhost:4040/$key" | grep "Test Place"
-          sudo ./install.sh | grep "restarted dialtone@main"
+          sudo ./install.sh | tee ../again; grep "restarted dialtone@main" ../again
+          # looked after from outside, and through its page
+          sudo dialtone-world tell main say hello | grep "0 people"
+          printf 'who\nquit\n' | sudo dialtone-world console main | grep "Here now: nobody"
+          pw=$(sudo dialtone-world web main | tee /dev/stderr | sed -n 's/^Password: *//p')
+          curl -fsS -H "X-Key: $pw" http://127.0.0.1:4140/status | grep '"name":"Test Place"'
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4140/status)" = 401
+          # a program as a bot
+          sudo install -d -o dialtone /var/lib/dialtone-bots/dicey && sudo cp "$GITHUB_WORKSPACE/examples/bots/dice.py" /var/lib/dialtone-bots/dicey/
+          printf 'ADDRESS=localhost:4040\nPROGRAM=/usr/bin/python3 dice.py\n' | sudo tee /etc/dialtone/bots/dicey.conf
+          sudo systemctl enable --now dialtone-bot@dicey; sleep 3
+          sudo dialtone-world tell main who | grep "dicey#.*(bot)"
+          # a world from elsewhere
+          mkdir ../old && ./dialtoned --data ../old/world.json --name "Old Place" --owner "$(printf 'c%.0s' $(seq 64))" --init
+          sudo dialtone-world adopt third ../old
+          test "$(sudo dialtone-world invite third | cut -d/ -f2)" = "$(./dialtoned --data ../old/world.json --key)"
+          sudo dialtone-world tell third who
           sudo dialtone-world stop second
           sudo test -s /var/lib/dialtone/main/world.json
           sudo journalctl -u dialtone@main -o cat | tail -20

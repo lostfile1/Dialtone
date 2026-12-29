@@ -14,7 +14,7 @@ fn key_color(key: &str) -> u32 {
     f(b[0]) << 16 | f(b[1]) << 8 | f(b[2])
 }
 
-fn hash(x: i32, y: i32) -> u32 {
+pub fn hash(x: i32, y: i32) -> u32 {
     let mut h = (x as u32).wrapping_mul(374761393) ^ (y as u32).wrapping_mul(668265263);
     h = (h ^ (h >> 13)).wrapping_mul(1274126177);
     h ^ (h >> 16)
@@ -30,6 +30,7 @@ impl App {
         match &self.overlay {
             Overlay::None => {}
             Overlay::Wardrobe(row) => self.draw_wardrobe(*row),
+            Overlay::Map => self.draw_map(),
             Overlay::Furnish => self.draw_furnish(),
             Overlay::Welcome => self.draw_welcome(),
             _ => self.draw_list(),
@@ -84,6 +85,15 @@ impl App {
         ui.text(b, ix + 6, y + 6, pal::BLACK, pal::WHITE, &format!("{shown}_"));
         ui.text(b, 16, y + ch + 22, pal::SHADE, pal::FACE, &dtui::hints(&["Enter or click: go", "Ctrl+V: paste", "Ctrl+D: forget a world"], ((w - 32) / ui.cw as i32) as usize));
         let per = ((w - 32) / ui.cw as i32).max(10) as usize;
+        if self.bookmarks.is_empty() {
+            for (i, l) in dtui::wrap("No worlds yet. If someone sent you an address, paste it below. To have one of your own, put the Dialtone server on a machine that stays on.", ((w - 60) / ui.cw as i32) as usize).iter().enumerate() {
+                ui.text(b, 22, y0 + 6 + i as i32 * (ch + 3), pal::SHADE, pal::PAPER, l);
+            }
+        }
+        if let Some(v) = &self.newer {
+            let t = format!("Dialtone {v} is out: {}", dtnet::news::PAGE);
+            ui.text(b, 16, self.h - ch - 8, th.title, pal::FACE, &t.chars().take(per).collect::<String>());
+        }
         for (i, line) in dtui::wrap(&self.msg, per).iter().take(3).enumerate() {
             ui.text(b, 16, y + 2 * ch + 28 + i as i32 * (ch + 2), pal::HOT, pal::FACE, line);
         }
@@ -518,6 +528,7 @@ impl App {
         if let Some((jx, jy)) = self.jukebox() {
             self.draw_notes(jx * TS - cx, (jy - 1) * TS - cy);
         }
+        self.draw_sky(s, cx, cy);
         // names last, so no wardrobe hides them
         for p in people {
             let (x, y) = (p.x * TS - cx, p.y * TS - cy - if self.seated(s, p.x, p.y) { 7 } else { 0 });
@@ -571,6 +582,7 @@ impl App {
         } else if s.room != "main" {
             ui.text(b, 8, 6, pal::WHITE, pal::DARK, &format!(" {} ", s.room));
         }
+        self.draw_time();
         // one line under the world: the latest news for a moment, else hints
         ui.bevel(b, 0, mh, w, h - mh, true, pal::FACE);
         let per = ((w - 20) / ui.cw as i32).max(10) as usize;
@@ -579,9 +591,9 @@ impl App {
         } else if s.build {
             &["Click: paint", "1-8: tile", "F: furniture", "Right-click: lift", "B: stop building"]
         } else if s.can_build {
-            &["Enter: chat", "V: talk", "B: build", "U: furniture", "I: inventory", "Tab: wardrobe", "F: friends", "M: mail", "E: explore"]
+            &["Enter: chat", "V: talk", "B: build", "U: furniture", "I: inventory", "Tab: wardrobe", "F: friends", "M: mail", "N: map", "E: explore"]
         } else {
-            &["Enter: chat", "V: talk", "I: inventory", "Tab: wardrobe", "F: friends", "M: mail", "E: explore"]
+            &["Enter: chat", "V: talk", "I: inventory", "Tab: wardrobe", "F: friends", "M: mail", "N: map", "E: explore"]
         };
         let hint = &dtui::hints(all, per);
         match self.log.last().filter(|_| self.heard.1.elapsed() < FRESH) {

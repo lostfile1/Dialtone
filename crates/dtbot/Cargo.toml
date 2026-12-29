@@ -1,0 +1,10 @@
+[package]
+name = "dtbot"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+proto = { path = "../proto" }
+dtnet = { path = "../dtnet" }
+serde_json.workspace = true

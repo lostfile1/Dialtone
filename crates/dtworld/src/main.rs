@@ -7,6 +7,7 @@
 
 mod cabinet;
 mod chat;
+mod club;
 mod desk;
 mod draw;
 mod files;
@@ -14,6 +15,7 @@ mod furnish;
 mod games;
 mod lists;
 mod music;
+mod sky;
 mod tour;
 mod voice;
 
@@ -36,7 +38,7 @@ const TS: i32 = 32; // tile size in pixels
 const FRESH: Duration = Duration::from_secs(7);
 
 /// Buttons on the start screen, and the function key that does the same.
-const MENU_BUTTONS: [(&str, u8); 6] = [("Explore F2", 2), ("Friends F3", 3), ("Mail F4", 4), ("Inventory F5", 5), ("Look F6", 6), ("My World F7", 7)];
+const MENU_BUTTONS: [(&str, u8); 5] = [("Explore F2", 2), ("Friends F3", 3), ("Mail F4", 4), ("Inventory F5", 5), ("Look F6", 6)];
 
 /// Everything we are allowed to say to a world, encrypted on the way out.
 struct Outbox {
@@ -106,12 +108,14 @@ enum News {
     ExploreDone,
     Peek(String, dtnet::Peek),
     PeekDone,
+    Newer(String),
 }
 
 struct App {
     voice: voice::Voice,
-    /// the backup that Enter was pressed on once
-    sure: Option<usize>,
+    sky: sky::Sky,
+    /// the version that is out, if it is newer than this
+    newer: Option<String>,
     /// the last thing a world told us before hanging up
     bye: Option<(String, Instant)>,
     /// when Esc was pressed with nothing left to close
@@ -239,7 +243,12 @@ fn people(v: Vec<Player>) -> HashMap<u32, Player> {
 
 /// Take a player as the world describes them, but name them by their key.
 fn honest(mut p: Player) -> Player {
-    p.name = dtnet::true_name(&p.name, &p.key);
+    p.name = match p.bot {
+        // people can't have brackets in their names, so this can't be faked
+        0 => dtnet::true_name(&p.name, &p.key),
+        2 => clean_text(&p.name, 30),
+        _ => format!("{} (bot)", dtnet::true_name(&p.name, &p.key)),
+    };
     p.sprite = p.sprite.filter(|s| sprite_ok(s));
     p
 }
@@ -269,17 +278,6 @@ fn main() -> Res<()> {
             "--tour" => {
                 dtui::set_setting("tour", "again");
                 tour = true;
-            }
-            "--start-own" => {
-                // only if there is one
-                if dtnet::own::exists() {
-                    dtnet::own::start()?;
-                }
-                return Ok(());
-            }
-            "--stop-own" => {
-                dtnet::own::stop();
-                return Ok(());
             }
             "--whoami" => {
                 let id = dtnet::identity()?;
@@ -342,7 +340,7 @@ fn main() -> Res<()> {
     let furnish = furnish::Furnish::new(&ui, win)?;
     let (news_tx, news_rx) = channel();
     let mut app = App {
-        voice: voice::Voice::new(&keys), sure: None, bye: None, leaving: None, tour: tour::Tour::default(), cab: cabinet::Cab::default(), addr: String::new(),
+        voice: voice::Voice::new(&keys), sky: sky::Sky::new(&ui, win)?, newer: None, bye: None, leaving: None, tour: tour::Tour::default(), cab: cabinet::Cab::default(), addr: String::new(),
         games: games::Games::new(&ui, &keys)?, sound: music::Sound::new(), a_reload: ui.atom("_DT_RELOAD"), chat, desk, furnish, log: vec![], alerts: vec![], heard: (0, Instant::now()), pos: (44, 58),
         ui, win, buf, w, h, ident, me, nick: dtnet::nick(), screen: Screen::Menu, bookmarks: dtnet::bookmarks(), friends: dtnet::friends(), whereabouts: vec![],
         share: dtui::setting("share").as_deref() == Some("on"), sel: 0, input: String::new(), msg: String::new(), frame: 0, look: Look::default(), sprite: None,
@@ -354,7 +352,9 @@ fn main() -> Res<()> {
         app.set_picture(true);
     }
     app.peek();
+    app.ask_news();
     app.tour.resume();
+    app.old_world();
     if tour || (new && start.is_none()) {
         app.welcome();
     }
@@ -363,6 +363,7 @@ fn main() -> Res<()> {
     }
 
     let mut last = Instant::now();
+    let mut stepped = Instant::now();
     let mut last_peek = Instant::now();
     let mut last_ping = Instant::now();
     let mut dirty = true;
@@ -388,6 +389,8 @@ fn main() -> Res<()> {
                 Event::FocusOut(e) if e.event == app.games.win => (app.games.focus, app.games.dirty) = (false, true),
                 Event::Expose(e) if e.window == app.games.win => app.games.dirty = true,
                 Event::ConfigureNotify(e) if e.window == app.games.win => {}
+                Event::MotionNotify(e) if e.event == app.games.win => app.club_drag(e.event_x as i32, e.event_y as i32),
+                Event::ButtonRelease(e) if e.event == app.games.win => app.club_ink(false),
                 Event::ButtonPress(e) if e.event == app.desk.win => app.desk_press(e.event_x as i32, e.event_y as i32, e.detail, u16::from(e.state) & 1 != 0, e.time),
                 Event::MotionNotify(e) if e.event == app.win => app.furnish.mouse = (e.event_x as i32, e.event_y as i32),
                 Event::MotionNotify(e) if e.event == app.desk.win => app.desk_drag(e.event_x as i32, e.event_y as i32),
@@ -459,6 +462,8 @@ fn main() -> Res<()> {
         app.pump_desk();
         dirty |= app.pump_cabinet();
         app.pump_game();
+        app.club_tick();
+        app.hear_sky();
         app.draw_game();
         app.draw_desk();
         if app.log.len() != app.heard.0 {
@@ -480,9 +485,13 @@ fn main() -> Res<()> {
             last_ping = Instant::now();
             app.send(C2S::Ping);
         }
-        if matches!(app.screen, Screen::World(_)) && last.elapsed() > Duration::from_millis(150) {
-            app.frame = app.frame.wrapping_add(1);
-            dirty = true;
+        if matches!(app.screen, Screen::World(_)) {
+            if stepped.elapsed() > Duration::from_millis(150) {
+                stepped = Instant::now();
+                app.frame = app.frame.wrapping_add(1);
+                dirty = true;
+            }
+            dirty |= app.falling() && last.elapsed() > Duration::from_millis(60);
         }
         if dirty {
             last = Instant::now();
@@ -504,26 +513,15 @@ impl App {
 
     fn go(&mut self, addr: &str, expect: Option<&str>) {
         self.nick = dtnet::nick();
-        let me = Me { nick: self.nick.clone(), look: self.look, sprite: self.sprite.clone(), visible_to: if self.share { self.friends.iter().map(|f| f.key.clone()).collect() } else { vec![] } };
-        let mut met = connect(addr, expect, &self.ident, &me);
-        // our own world is asleep, or was never made
-        if met.is_err() && addr == dtnet::own::ADDR && !dtnet::own::running() {
-            self.msg = "Starting your own world...".into();
-            self.draw();
-            self.ui.flush();
-            met = match dtnet::own::start() {
-                Ok(()) => connect(addr, expect, &self.ident, &me),
-                Err(e) if e.starts_with("another") => met,
-                Err(e) => Err(e),
-            };
-        }
+        let me = Me { nick: self.nick.clone(), look: self.look, sprite: self.sprite.clone(), visible_to: if self.share { self.friends.iter().map(|f| f.key.clone()).collect() } else { vec![] }, bot: false };
+        let met = connect(addr, expect, &self.ident, &me);
         match met {
             Ok((s, owner)) => {
                 self.ui.set_title(self.win, &format!("{} - Dialtone", s.name));
                 self.ui.set_title(self.chat.win, &format!("Chat - {}", s.name));
                 self.log.push((pal::TITLE, format!("Arrived in {}.", s.name)));
                 if owner {
-                    self.log.push((pal::TITLE, "This is your world. /help lists what you can do in it.".into()));
+                    self.log.push((pal::TITLE, "You own this world. /help lists what you can do in it.".into()));
                 }
                 // re-read: another window may have added some
                 self.bookmarks = dtnet::bookmarks();
@@ -539,6 +537,7 @@ impl App {
                 self.close_game();
                 self.drop_transfers();
                 self.voice_moved_on();
+                self.sky_gone();
                 self.cab.moved_on();
                 self.addr = addr.to_string();
                 dtnet::shared::found_at(&s.world_key, addr);
@@ -672,6 +671,30 @@ impl App {
 
     // ---- background work ----
 
+    /// Has a newer Dialtone come out?
+    fn ask_news(&mut self) {
+        if dtui::setting("news").as_deref() == Some("off") {
+            return;
+        }
+        let tx = self.news_tx.clone();
+        std::thread::spawn(move || {
+            if let Some(v) = dtnet::news::check() {
+                let _ = tx.send(News::Newer(v));
+            }
+        });
+    }
+    /// The first version kept a world of one's own on this computer. It is
+    /// still there, but has to move to a server; say so, once.
+    fn old_world(&mut self) {
+        let at = dtnet::home().join(".local/share/dialtone/world");
+        if at.join("world.json").exists() && dtui::setting("oldworld").is_none() {
+            dtui::set_setting("oldworld", "told");
+            self.bookmarks.retain(|b| b.0 != format!("localhost:{DEFAULT_PORT}"));
+            dtnet::save_bookmarks(&self.bookmarks);
+            self.msg = "Worlds are on servers now. Yours is safe in ~/.local/share/dialtone/world: \"dialtone-world adopt\" puts it on a server.".into();
+        }
+    }
+
     /// Look in on every bookmarked world: collect mail, see who is there.
     fn peek(&mut self) {
         if self.peeking {
@@ -725,6 +748,7 @@ impl App {
                 News::Found(f) => self.found.push(f),
                 News::ExploreDone => self.exploring = false,
                 News::PeekDone => self.peeking = false,
+                News::Newer(v) => self.newer = Some(v),
                 News::Peek(addr, p) => {
                     // friends who have turned up since we last looked
                     for k in p.friends.iter().filter(|k| !self.whereabouts.iter().any(|(o, _)| o == *k)) {
@@ -933,7 +957,8 @@ impl App {
             }
             m @ (S2C::Board { .. } | S2C::Drawn { .. } | S2C::Erased { .. } | S2C::Wiped { .. } | S2C::Doc { .. } | S2C::Edited { .. } | S2C::Cursor { .. } | S2C::Seats { .. } | S2C::ThingGone { .. } | S2C::History { .. } | S2C::Version { .. }) => self.desk_msg(m),
             m @ (S2C::Placed { .. } | S2C::Unplaced { .. } | S2C::Catalogue { .. } | S2C::Uploaded { .. } | S2C::Discarded { .. } | S2C::Made { .. }) => self.furn_msg(m),
-            m @ (S2C::Table { .. } | S2C::TableGone | S2C::Coin { .. } | S2C::Scores { .. }) => self.game_msg(m),
+            S2C::Sky { outdoors, minute, pace, weather } => self.sky_msg(outdoors, minute, pace, weather),
+            m @ (S2C::Club { .. } | S2C::Table { .. } | S2C::TableGone | S2C::Coin { .. } | S2C::Scores { .. }) => self.game_msg(m),
             m @ (S2C::Cabinet { .. } | S2C::CabinetMore { .. } | S2C::CabinetOld { .. }) => self.cabinet_msg(m),
             m @ (S2C::Tracks { .. } | S2C::Music { .. } | S2C::TrackChunk { .. }) => self.music_msg(m),
             m => self.file_msg(m),
@@ -1007,6 +1032,14 @@ impl App {
                 Ok((k, n)) => self.befriend(k, n),
                 Err(e) => fail(self, e),
             },
+            "/invite" => {
+                let Screen::World(s) = &self.screen else { return };
+                let to = if dtnet::split_addr(&self.addr).0.is_some() { self.addr.clone() } else { format!("{}/{}", self.addr, s.world_key) };
+                self.lend(&to);
+                self.tried(tour::INVITE);
+                let near = if self.addr.starts_with("localhost:") || self.addr.starts_with("127.") { " It says localhost: put the server's own address there first." } else { "" };
+                self.say(pal::TITLE, format!("Copied: {to}  Send it to someone; they paste it at \"Go to address\".{near}"));
+            }
             "/portal" if !a.is_empty() => {
                 let (addr, typed) = dtnet::parse_addr(&a);
                 // pin the far world's key into the portal, so travellers
@@ -1077,12 +1110,15 @@ impl App {
                 self.tried(tour::LOOK);
                 self.overlay = Overlay::Wardrobe(0)
             }
-            7 => self.my_world(),
             _ => {}
         }
     }
 
     fn key(&mut self, k: Key, ctrl: bool) {
+        if self.overlay == Overlay::Map {
+            self.overlay = Overlay::None;
+            return;
+        }
         if let Overlay::Wardrobe(row) = self.overlay {
             return self.wardrobe_key(row, k);
         }
@@ -1173,6 +1209,7 @@ impl App {
                         'f' => self.function(3),
                         'm' => self.function(4),
                         'e' => self.function(2),
+                        'n' => self.overlay = Overlay::Map,
                         _ => {}
                     },
                     _ => {}
@@ -1267,6 +1304,7 @@ impl App {
         match self.overlay {
             Overlay::None => {}
             Overlay::Wardrobe(_) => return,
+            Overlay::Map => return self.click_map(x, y),
             Overlay::Furnish => return self.furnish_click(x, y),
             Overlay::Welcome => return self.click_welcome(x, y),
             _ => return self.list_click(x, y),
@@ -1323,12 +1361,14 @@ impl App {
             let (px, py) = (p.x * TS - cx, p.y * TS - cy);
             x >= px + 4 && x < px + 28 && y >= py - 6 && y < py + 31
         });
-        if let Some(p) = person {
+        // someone standing behind a game doesn't get in its way
+        let game = self.game_at(tx, ty);
+        if let Some(p) = person.filter(|p| game.as_ref().is_none_or(|g| p.y >= g.3)) {
             self.overlay = Overlay::Person(p.id, 0);
             return;
         }
         // a game: walk up to it and sit down to it
-        if let Some((kind, piece, gx, gy)) = self.game_at(tx, ty) {
+        if let Some((kind, piece, gx, gy)) = game {
             let path = route(s, gx, gy);
             if let Screen::World(s) = &mut self.screen {
                 s.path = path.into();

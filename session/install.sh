@@ -6,7 +6,7 @@ set -eu
 cd "$(dirname "$0")"
 PREFIX="${PREFIX:-/usr/local}"
 ROOT="${DESTDIR:-}"
-BINS="dialtoned dtwm dtpanel dtdesk dtapps dtworld dtfiles dtsettings dtmail dtfurn dtsync dtcal dialtone-session"
+BINS="dtwm dtpanel dtdesk dtapps dtworld dtfiles dtsettings dtmail dtfurn dtsync dtcal dtbot dialtone-session"
 SESSION="$ROOT/usr/share/xsessions/dialtone.desktop"
 
 if [ "${1:-}" = "--uninstall" ]; then
@@ -25,3 +25,7 @@ sed "s|^Exec=.*|Exec=$PREFIX/bin/dialtone-session|" dialtone.desktop > "$SESSION
 chmod 644 "$SESSION"
 echo "Installed. Log out and pick \"Dialtone\" at the login screen,"
 echo "or run dtworld in the desktop you have."
+if [ -z "$ROOT" ] && [ -x "$PREFIX/bin/dialtoned" ] && [ ! -e /etc/systemd/system/dialtone@.service ]; then
+    # it came with version 0.1; the server is a download of its own now
+    rm -f "$PREFIX/bin/dialtoned"
+fi

@@ -25,6 +25,7 @@ together:
 - A new field has a default, so messages without it still make sense.
 - A message somebody doesn't know is skipped, and the line stays good. 0.1.0
   hangs up instead, so check `ver` before sending it something new.
+- 3 added the sky, bots, chess, cards and sketching.
 - A saved world has a `format`. A server refuses to open one newer than it
   knows, rather than lose part of it.
 
@@ -44,3 +45,16 @@ at `HOST:PORT`.
 
 `Call` also carries a made-up address, the same each time for the same place, so
 that a ban works without telling anyone's real address.
+
+## Who is a bot
+
+`Login` has `bot: true` for a program, and every `Player` has `bot`: 0 for a
+person, 1 for a program somebody runs, 2 for one that lives in the world. The
+world adds "(bot)" to the name, and clients do so themselves. A program that
+leaves `bot` out breaks the rules of the place; `dtbot` always says it.
+
+## Games
+
+At a chess table, card table or easel all goes through `Club { ask }` and
+`Club { piece, view }`; see [`club.rs`](../crates/proto/src/club.rs). A `view` is
+made for each person, so a client never has cards or words that it should hide.

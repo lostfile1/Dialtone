@@ -270,6 +270,35 @@ for y in (10, 13, 16):
         d.rectangle((x, y, x + 1, y + 1), fill=GRY)
 d.rectangle((8, 13, 9, 14), fill=PNK); d.rectangle((5, 16, 6, 17), fill=TEAL); d.line((1, 20, 14, 20), fill=GRY3)
 
+# chess table
+im, d = piece(1, 1)
+box(d, 2, 11, 4, 15, WOOD2); box(d, 11, 11, 13, 15, WOOD2)
+box(d, 0, 0, 15, 11, WOOD2, hi=WOOD); d.line((1, 11, 14, 11), fill=K)
+for y in range(4):
+    for x in range(6):
+        d.rectangle((2 + x * 2, 2 + y * 2, 3 + x * 2, 3 + y * 2), fill=WHT if (x + y) % 2 else (72, 82, 104))
+d.line((4, 1, 4, 4), fill=WHT); dots(im, WHT, (3, 4), (5, 4)); d.line((11, 4, 11, 7), fill=K); dots(im, K, (10, 7), (12, 7))
+# card table
+im, d = piece(1, 1)
+box(d, 2, 11, 4, 15, WOOD2); box(d, 11, 11, 13, 15, WOOD2)
+d.rounded_rectangle((0, 0, 15, 11), 3, fill=WOOD, outline=K); d.rounded_rectangle((2, 2, 13, 9), 2, fill=GRN, outline=GRN2)
+box(d, 3, 3, 6, 7, WHT, edge=GRY2); dots(im, RED, (4, 5), (5, 5)); box(d, 8, 4, 11, 8, WHT, edge=GRY2); dots(im, K, (9, 6), (10, 6))
+# sketching easel
+im, d = piece(1, 2)
+d.line((5, 18, 2, 31), fill=WOOD2); d.line((10, 18, 13, 31), fill=WOOD2); d.line((7, 18, 7, 29), fill=K); d.line((8, 0, 8, 3), fill=WOOD2)
+box(d, 0, 2, 15, 19, WHT); box(d, 0, 19, 15, 22, WOOD, hi=WOOD3)
+d.arc((3, 6, 11, 14), 180, 360, fill=PNK); d.arc((5, 8, 9, 14), 180, 360, fill=BLU); d.line((2, 15, 13, 15), fill=GRN); dots(im, YEL, (12, 5), (13, 5), (12, 6), (13, 6))
+dots(im, RED, (3, 19), (4, 19)); dots(im, BLU, (7, 19), (8, 19))
+# street lamp
+im, d = piece(1, 2)
+d.line((7, 9, 7, 29), fill=GRY2); d.line((8, 9, 8, 29), fill=K); box(d, 5, 27, 10, 31, GRY2, hi=GRY)
+d.polygon([(4, 3), (11, 3), (10, 9), (5, 9)], fill=YEL, outline=K); d.rectangle((6, 5, 9, 7), fill=CRM); d.line((5, 2, 10, 2), fill=K); d.line((7, 0, 8, 0), fill=K); d.line((6, 1, 9, 1), fill=K)
+# campfire
+im, d = piece(1, 1)
+d.ellipse((0, 9, 15, 15), fill=GRY2, outline=K); d.ellipse((2, 10, 13, 14), fill=(60, 40, 30))
+d.line((3, 13, 12, 10), fill=WOOD, width=2); d.line((3, 10, 12, 13), fill=WOOD2, width=2)
+d.polygon([(4, 11), (5, 6), (7, 8), (8, 1), (10, 6), (12, 5), (11, 11)], fill=ORG); d.polygon([(6, 11), (7, 7), (8, 5), (9, 8), (9, 11)], fill=YEL); dots(im, WHT, (8, 10), (7, 10))
+
 ROWS = (len(cells) + 7) // 8
 sheet = Image.new("RGBA", (8 * 48, ROWS * 64), (0, 0, 0, 0))
 for i, c in enumerate(cells):

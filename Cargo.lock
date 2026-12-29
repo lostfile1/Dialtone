@@ -215,6 +215,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "dtbot"
+version = "0.2.0"
+dependencies = [
+ "dtnet",
+ "proto",
+ "serde_json",
+]
+
+[[package]]
 name = "dtcal"
 version = "0.2.0"
 dependencies = [

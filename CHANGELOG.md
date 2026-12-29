@@ -2,14 +2,32 @@
 
 ## 0.2.0
 
-- **A dedicated server** as a download of its own: one program for any Linux,
-  without a desktop. `dialtone-world` makes worlds and looks after them.
-- **Friends can come without setting up a router.** Your world asks the router
-  to let them in, or is reached through a dedicated world that passes calls on
-  without being able to read them. See F7 > "How they get here".
-- **Versions can be mixed.** Old and new Dialtones get along from now on; what
-  one side doesn't know is left out.
-- Opening your world to others starts it if it isn't running.
+**Every world is on a dedicated server now.** The server is a download of its
+own: one program for any Linux, without a desktop. The desktop only visits.
+A My World made with 0.1 stays where it is, and `dialtone-world adopt` moves it
+to a server.
+
+New for those who run one:
+
+- Look after a world from a terminal (`dialtone-world console`) or a web page:
+  who is there, notices, mute, kick, ban, settings and backups.
+- A server at home can ask the router to let visitors in, or be reached through
+  another server that passes calls on without being able to read them.
+
+New in the worlds:
+
+- **Bots** to talk to: they greet, answer, give, swap and ask quiz questions.
+  `/bot help`. Programs can visit too, with examples for dice and Discord.
+- **Land** with woods, lakes and paths, up to 200 by 200 tiles, and a map (N).
+- **Day, night and weather**, with street lamps and campfires.
+- **Chess, cards and a drawing game.**
+- `/invite` copies the address of the world you are in.
+
+Also:
+
+- Old and new versions get along from now on; what one side doesn't know is left
+  out.
+- Dialtone tells you when a new version is out. Settings turns that off.
 - Dialtone is under the MIT licence.
 
 ## 0.1.0

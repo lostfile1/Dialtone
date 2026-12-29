@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 NAME="dialtone-$1-linux-$(uname -m)"
 rm -rf "dist/$NAME"
 mkdir -p "dist/$NAME/bin"
-for b in dialtoned dtwm dtpanel dtdesk dtapps dtworld dtfiles dtsettings dtmail dtfurn dtsync dtcal; do
+for b in dtwm dtpanel dtdesk dtapps dtworld dtfiles dtsettings dtmail dtfurn dtsync dtcal dtbot; do
     cp "target/release/$b" "dist/$NAME/bin/"
 done
 cp session/dialtone-session "dist/$NAME/bin/"

@@ -16,11 +16,8 @@ pub enum Overlay {
     Jukebox(usize),
     /// the first thing a newcomer sees
     Welcome,
-    /// our own world, and who can come
-    Mine(usize),
-    Backups(usize),
-    /// how people reach our own world
-    Ways(usize),
+    /// the whole of the room we are in
+    Map,
     /// a filing cabinet; the earlier versions of a file in it; who shares
     /// it; and choosing whom to add
     Cabinet(usize),
@@ -209,9 +206,6 @@ impl App {
                 foot: vec!["Enter: go to them   L: letter   X: remove   R: look again", if self.share { "S: friends CAN see where you are (from your next visit)" } else { "S: friends can NOT see where you are" }],
             },
             Overlay::Jukebox(sel) => self.jukebox_list(*sel),
-            Overlay::Mine(sel) => self.mine_list(*sel),
-            Overlay::Backups(sel) => self.backup_list(*sel),
-            Overlay::Ways(sel) => self.ways_list(*sel),
             Overlay::Cabinet(sel) => self.cabinet_list(*sel),
             Overlay::CabOld(path, sel) => self.cab_old_list(path, *sel),
             Overlay::CabPeople(sel) => self.cab_people_list(*sel),
@@ -223,7 +217,7 @@ impl App {
                 empty: "Worlds your bookmarks lead to will show up here.",
                 foot: vec!["Enter: go there   R: look again   Esc: close"],
             },
-            Overlay::None | Overlay::Wardrobe(_) | Overlay::Furnish | Overlay::Welcome => List { title: String::new(), rows: vec![], sel: 0, empty: "", foot: vec![] },
+            Overlay::None | Overlay::Wardrobe(_) | Overlay::Furnish | Overlay::Welcome | Overlay::Map => List { title: String::new(), rows: vec![], sel: 0, empty: "", foot: vec![] },
         }
     }
 
@@ -244,14 +238,7 @@ impl App {
     pub fn list_foot(&self, l: &List, w: i32) -> Vec<String> {
         let cols = ((w - 24) / self.ui.cw as i32).max(10) as usize;
         let mut out: Vec<String> = vec![];
-        let why = match (&self.overlay, l.foot.is_empty()) {
-            (Overlay::Mine(_), true) => match dtnet::own::reach() {
-                dtnet::own::Reach::No(w) => Some(w),
-                _ => None,
-            },
-            _ => None,
-        };
-        for line in l.foot.iter().copied().chain(why.as_deref()) {
+        for line in l.foot.iter().copied() {
             if !line.contains("   ") {
                 out.extend(dtui::wrap(line, cols));
                 continue;
@@ -275,6 +262,10 @@ impl App {
     fn person_rows(&self, id: u32) -> Vec<&'static str> {
         let mut v = PERSON.to_vec();
         if let Screen::World(s) = &self.screen {
+            // one that lives here has no key to write to
+            if s.players.get(&id).is_some_and(|p| p.bot == 2) {
+                return vec!["Talk to it", "Give or send something..."];
+            }
             v.push(if s.players.get(&id).is_some_and(|p| self.voice.ignores(&p.key)) { "Stop ignoring them" } else { "Ignore them" });
             v.push("Report them...");
             if s.staff {
@@ -303,8 +294,8 @@ impl App {
     fn set_sel(&mut self, i: usize) {
         match &mut self.overlay {
             Overlay::Bag => self.bag.sel = i,
-            Overlay::GiveTo(s) | Overlay::Person(_, s) | Overlay::Friends(s) | Overlay::Explore(s) | Overlay::Jukebox(s) | Overlay::Mine(s) | Overlay::Backups(s) | Overlay::Ways(s) | Overlay::Cabinet(s) | Overlay::CabOld(_, s) | Overlay::CabPeople(s) | Overlay::CabAdd(s) => *s = i,
-            Overlay::None | Overlay::Wardrobe(_) | Overlay::Furnish | Overlay::Welcome => {}
+            Overlay::GiveTo(s) | Overlay::Person(_, s) | Overlay::Friends(s) | Overlay::Explore(s) | Overlay::Jukebox(s) | Overlay::Cabinet(s) | Overlay::CabOld(_, s) | Overlay::CabPeople(s) | Overlay::CabAdd(s) => *s = i,
+            Overlay::None | Overlay::Wardrobe(_) | Overlay::Furnish | Overlay::Welcome | Overlay::Map => {}
         }
     }
 
@@ -341,8 +332,6 @@ impl App {
                     Overlay::GiveTo(_) => Overlay::Bag,
                     Overlay::CabOld(..) | Overlay::CabPeople(_) => Overlay::Cabinet(0),
                     Overlay::CabAdd(_) => Overlay::CabPeople(0),
-                    Overlay::Backups(_) => Overlay::Mine(4),
-                    Overlay::Ways(_) => Overlay::Mine(2),
                     _ => Overlay::None,
                 }
             }
@@ -446,7 +435,12 @@ impl App {
             Overlay::Person(id, sel) => {
                 self.overlay = Overlay::None;
                 let Screen::World(s) = &self.screen else { return };
-                let Some((key, name)) = s.players.get(&id).map(|p| (p.key.clone(), p.name.clone())) else { return };
+                let Some((key, name, bot)) = s.players.get(&id).map(|p| (p.key.clone(), p.name.clone(), p.bot)) else { return };
+                if bot == 2 {
+                    return if sel == 0 { self.open_chat(true) } else { self.open_bag() };
+                }
+                // what the world is told, it finds by the first part
+                let name = name.trim_end_matches(" (bot)").to_string();
                 match sel {
                     5 => self.ignore(&key, &name),
                     // these want a reason, and a moment's thought
@@ -477,16 +471,13 @@ impl App {
                 }
             }
             Overlay::Jukebox(sel) => self.jukebox_choose(sel),
-            Overlay::Mine(sel) => self.mine_choose(sel),
-            Overlay::Backups(sel) => self.backup_choose(sel),
-            Overlay::Ways(sel) => self.ways_choose(sel),
             Overlay::Cabinet(_) | Overlay::CabOld(..) | Overlay::CabPeople(_) | Overlay::CabAdd(_) => self.cabinet_choose(),
             Overlay::Explore(sel) => {
                 if let Some(f) = self.found.get(sel).cloned() {
                     self.go(&f.addr, Some(&f.key));
                 }
             }
-            Overlay::None | Overlay::Wardrobe(_) | Overlay::Furnish | Overlay::Welcome => {}
+            Overlay::None | Overlay::Wardrobe(_) | Overlay::Furnish | Overlay::Welcome | Overlay::Map => {}
         }
     }
 }

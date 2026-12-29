@@ -586,6 +586,17 @@ fn main() {
     // notices are nice to have; without a screen it works all the same
     let ui = dtui::Ui::new().ok();
     let mut reminders = Reminders::new();
+    // once a day at most, whether a newer Dialtone is out
+    let (news_tx, news) = channel();
+    std::thread::spawn(move || loop {
+        if dtui::setting("news").as_deref() != Some("off") {
+            if let Some(v) = dtnet::news::check().filter(|v| dtui::setting("told").as_deref() != Some(v)) {
+                dtui::set_setting("told", &v);
+                let _ = news_tx.send(v);
+            }
+        }
+        std::thread::sleep(Duration::from_secs(3600));
+    });
     let (tx, rx) = channel();
     let mut tending: HashMap<String, std::thread::JoinHandle<()>> = HashMap::new();
     loop {
@@ -604,6 +615,9 @@ fn main() {
         // the desktop we belong to has been closed
         if let Some(ui) = &ui {
             reminders.give(ui);
+            for v in news.try_iter() {
+                ui.notify(&format!("Dialtone {v} is out"), &format!("You have {}. Get it at {}", dtnet::news::HERE, dtnet::news::PAGE), dtui::Go::Nowhere);
+            }
             use x11rb::protocol::xproto::ConnectionExt;
             if ui.conn.get_input_focus().ok().and_then(|c| c.reply().ok()).is_none() {
                 return;

@@ -6,8 +6,8 @@ use dtsound::Fx;
 use proto::arcade::{self, Kind, Run, Tape};
 use proto::checkers::{self, End, Game};
 
-const W: i32 = 664;
-const H: i32 = 404;
+pub const W: i32 = 760;
+pub const H: i32 = 440;
 /// a square of the board
 const CELL: i32 = 46;
 const BX: i32 = 14;
@@ -20,7 +20,7 @@ const SIDE: i32 = 408;
 
 const TONES: [u32; 2] = [0x30e0d0, 0xf0589a];
 
-struct Board {
+pub struct Board {
     piece: u32,
     game: Game,
     seats: [Option<String>; 2],
@@ -30,7 +30,7 @@ struct Board {
     pick: Option<u8>,
 }
 
-struct Arcade {
+pub struct Arcade {
     run: Option<Run>,
     tape: Tape,
     /// we have put in a coin and wait for the game to start
@@ -48,17 +48,19 @@ struct Arcade {
     new: Option<u32>,
 }
 
-enum Play {
+pub enum Play {
     Table(Board),
     Arcade(Box<Arcade>),
+    /// chess, cards or sketching
+    Club(Box<club::Club>),
 }
 
 pub struct Games {
     pub win: Window,
-    buf: Pixmap,
-    open: Option<Play>,
+    pub buf: Pixmap,
+    pub open: Option<Play>,
     /// the table we asked to see; news of any other is out of date
-    want: Option<u32>,
+    pub want: Option<u32>,
     scores: Vec<arcade::Score>,
     pub dirty: bool,
     pub focus: bool,
@@ -68,7 +70,7 @@ pub struct Games {
 
 impl Games {
     pub fn new(ui: &Ui, keys: &dtui::Keymap) -> Res<Games> {
-        let mask = EventMask::EXPOSURE | EventMask::KEY_PRESS | EventMask::BUTTON_PRESS | EventMask::FOCUS_CHANGE;
+        let mask = EventMask::EXPOSURE | EventMask::KEY_PRESS | EventMask::BUTTON_PRESS | EventMask::BUTTON_RELEASE | EventMask::BUTTON1_MOTION | EventMask::FOCUS_CHANGE;
         let win = ui.window(0, 0, W as u16, H as u16, pal::FACE, mask, false)?;
         ui.setup_app(win, "Game");
         let buf = ui.conn.generate_id()?;
@@ -82,7 +84,7 @@ impl App {
     /// The checkers table or arcade cabinet at a tile, if there is one.
     pub fn game_at(&self, x: i32, y: i32) -> Option<(String, u32, i32, i32)> {
         let Screen::World(s) = &self.screen else { return None };
-        s.furniture.iter().find(|f| (f.kind == "checkers" && (f.x, f.y) == (x, y)) || (f.kind == "arcade" && f.x == x && (f.y == y || f.y - 1 == y))).map(|f| (f.kind.clone(), f.id, f.x, f.y))
+        s.furniture.iter().find(|f| (matches!(f.kind.as_str(), "checkers" | "chess" | "cards") && (f.x, f.y) == (x, y)) || (matches!(f.kind.as_str(), "arcade" | "easel") && f.x == x && (f.y == y || f.y - 1 == y))).map(|f| (f.kind.clone(), f.id, f.x, f.y))
     }
 
     /// One right beside where we stand.
@@ -100,13 +102,19 @@ impl App {
             self.send(C2S::Table { piece });
             return;
         }
+        if proto::club::KINDS.contains(&kind) {
+            self.close_game();
+            self.games.want = Some(piece);
+            self.send(C2S::Club { ask: proto::club::Ask::Look { piece } });
+            return;
+        }
         self.close_game();
         self.send(C2S::Scores);
         self.games.open = Some(Play::Arcade(Box::new(Arcade { run: None, tape: Tape::default(), waiting: false, last: Instant::now(), owed: Duration::ZERO, flip: false, over: None, rest: Instant::now(), sparks: vec![], new: None })));
         self.show_game("Crosstalk");
     }
 
-    fn show_game(&mut self, title: &str) {
+    pub fn show_game(&mut self, title: &str) {
         self.ui.set_title(self.games.win, title);
         let _ = self.ui.conn.map_window(self.games.win);
         self.activate(self.games.win);
@@ -165,8 +173,9 @@ impl App {
             S2C::TableGone => {
                 self.games.want = None;
                 self.close_game();
-                self.say(pal::SHADE, "The checkers table was taken away.".into());
+                self.say(pal::SHADE, "The game was taken away.".into());
             }
+            S2C::Club { piece, view } => self.club_msg(piece, view),
             S2C::Coin { seed } => {
                 if let Some(Play::Arcade(a)) = &mut self.games.open {
                     if a.waiting {
@@ -189,6 +198,9 @@ impl App {
         self.games.dirty = true;
         if k == Key::Escape {
             return self.close_game();
+        }
+        if matches!(self.games.open, Some(Play::Club(_))) {
+            return self.club_key(k);
         }
         let Some(Play::Arcade(a)) = &mut self.games.open else { return };
         let go = matches!(k, Key::Char(' ') | Key::Up | Key::Enter | Key::Char('w') | Key::Char('W'));
@@ -298,6 +310,9 @@ impl App {
 
     pub fn game_click(&mut self, x: i32, y: i32) {
         self.games.dirty = true;
+        if matches!(self.games.open, Some(Play::Club(_))) {
+            return self.club_click(x, y);
+        }
         match &mut self.games.open {
             Some(Play::Arcade(a)) => {
                 if a.run.is_none() && !a.waiting && Instant::now() >= a.rest {
@@ -333,7 +348,7 @@ impl App {
                     b.pick = None;
                 }
             }
-            None => {}
+            _ => {}
         }
     }
 
@@ -347,11 +362,12 @@ impl App {
         match p {
             Play::Table(b) => self.draw_table(b),
             Play::Arcade(a) => self.draw_arcade(a),
+            Play::Club(c) => self.draw_club(c),
         }
         let _ = self.ui.conn.copy_area(self.games.buf, self.games.win, self.ui.gc, 0, 0, 0, 0, W as u16, H as u16);
     }
 
-    fn disc(&self, x: i32, y: i32, d: i32, c: u32) {
+    pub fn disc(&self, x: i32, y: i32, d: i32, c: u32) {
         let b = self.games.buf;
         let _ = self.ui.conn.change_gc(self.ui.gc, &ChangeGCAux::new().foreground(c));
         let _ = self.ui.conn.poly_fill_arc(b, self.ui.gc, &[x11rb::protocol::xproto::Arc { x: x as i16, y: y as i16, width: d as u16, height: d as u16, angle1: 0, angle2: 360 * 64 }]);
