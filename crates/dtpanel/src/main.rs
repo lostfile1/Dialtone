@@ -2,7 +2,14 @@
 //! clock.
 //! The session lasts as long as the panel does; "Log Out" simply exits.
 
+mod apps;
+mod items;
 mod notices;
+mod side;
+mod sound;
+mod system;
+
+use notices::To;
 
 use dtlaunch::{Picture, Shortcut};
 use dtui::{pal, Res, Ui, PANEL_H};
@@ -23,13 +30,14 @@ const BEFORE: [(&str, &str); 9] = [
     ("Terminal", "!terminal"),
     ("", ""),
 ];
-const AFTER: [(&str, &str); 6] = [("Add a Shortcut...", "dtapps"), ("", ""), ("Look & Settings", "dtsettings"), ("Welcome Tour", "dtworld --tour"), ("", ""), ("Log Out", "!quit")];
+const AFTER: [(&str, &str); 7] = [("Add a Shortcut...", "dtapps"), ("", ""), ("Look & Settings", "dtsettings"), ("Welcome Tour", "dtworld --tour"), ("", ""), ("Log Out", "!quit"), ("Shut Down...", "!leave")];
 
 fn icon_of(command: &str) -> String {
     match command {
         "dtworld --tour" => "@book".into(),
         "!terminal" => "@terminal".into(),
         "!quit" => "@key".into(),
+        "!leave" => "@power".into(),
         _ => dtui::OURS.iter().find(|o| o.0 == command).map_or(String::new(), |o| format!("@{}", o.1)),
     }
 }
@@ -39,10 +47,11 @@ fn icon_of(command: &str) -> String {
 fn menu_items(sh: i32) -> Vec<Shortcut> {
     let own = |v: &[(&str, &str)]| v.iter().map(|(a, b)| Shortcut { name: a.to_string(), command: b.to_string(), icon: icon_of(b), ..Shortcut::default() }).collect::<Vec<_>>();
     let mut m = own(&BEFORE);
-    let ours = BEFORE.iter().chain(&AFTER).filter(|x| !x.0.is_empty()).count() as i32;
+    let after = if system::in_a_window() { &AFTER[..6] } else { &AFTER[..] };
+    let ours = BEFORE.iter().chain(after).filter(|x| !x.0.is_empty()).count() as i32;
     let room = ((sh - PANEL_H as i32 - 8 - 3 * 8) / ITEM_H - ours).max(0) as usize;
     m.extend(dtlaunch::load().into_iter().filter(|s| s.menu).take(room));
-    m.extend(own(&AFTER));
+    m.extend(own(after));
     m
 }
 
@@ -83,6 +92,9 @@ struct Panel {
     /// pictures read so far
     pics: HashMap<String, Picture>,
     notices: notices::Notices,
+    side: side::Side,
+    /// something has the whole of our screen
+    full: bool,
     a_notices: Atom,
     tasks: Vec<Task>,
     active: Window,
@@ -127,6 +139,7 @@ fn main() -> Res<()> {
     let mh = menu_h(&items);
     let menu = ui.window(on.x as i16, menu_y(&ui, mh) as i16, MENU_W as u16, mh as u16, pal::FACE, EventMask::EXPOSURE | EventMask::BUTTON_PRESS | EventMask::POINTER_MOTION | EventMask::KEY_PRESS, true)?;
     let keys = ui.keymap()?;
+    let again = dtui::began_again();
     let close = ui.atom(dtui::CLOSE_MENUS);
     ui.conn.change_window_attributes(ui.root, &ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE))?;
     ui.conn.map_window(win)?;
@@ -143,6 +156,8 @@ fn main() -> Res<()> {
         a_reload: ui.atom("_DT_RELOAD"),
         a_notices: ui.atom(dtui::NOTICE_PROPERTY),
         notices: notices::Notices::new(&ui)?,
+        side: side::Side::new(&ui, again, &keys)?,
+        full: ui.full_on(),
         pics: HashMap::new(),
         items,
         ui,
@@ -155,9 +170,10 @@ fn main() -> Res<()> {
         hidden: vec![],
         clock: String::new(),
     };
+    let a_full = p.ui.atom(dtui::FULL_ON);
     p.refresh();
     p.draw();
-    if !dtui::began_again() {
+    if !again {
         dtchime::play(dtchime::On::Login);
     }
     p.ui.flush();
@@ -172,6 +188,10 @@ fn main() -> Res<()> {
                 Event::Expose(e) if e.count == 0 => {
                     if e.window == p.menu {
                         p.draw_menu()
+                    } else if e.window == p.side.pop_win {
+                        p.draw_pop()
+                    } else if p.draw_level(e.window) {
+                        // done
                     } else if e.window == p.win {
                         dirty = true
                     } else {
@@ -187,8 +207,20 @@ fn main() -> Res<()> {
                 Event::PropertyNotify(e) if e.atom == close => {
                     p.set_menu(false);
                     p.show_list(false);
+                    p.close_pop();
                     dirty = true;
                 }
+                Event::PropertyNotify(e) if e.atom == a_full => {
+                    p.full = p.ui.full_on();
+                    if !p.full && !p.ui.saver_on() {
+                        let _ = p.ui.conn.configure_window(p.win, &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE));
+                    }
+                }
+                Event::ClientMessage(e) if e.window == p.win => dirty |= p.dock(&e),
+                Event::PropertyNotify(e) if e.window != p.ui.root => dirty |= p.look_docked(e.window, e.atom),
+                Event::DestroyNotify(e) => dirty |= p.undock(e.window),
+                Event::ReparentNotify(e) if e.parent != p.win => dirty |= p.undock(e.window),
+                Event::ConfigureNotify(e) => p.hold_size(&e),
                 Event::PropertyNotify(e) if e.atom == p.a_notices && e.state == Property::NEW_VALUE => {
                     p.collect_notices();
                     dirty = true;
@@ -197,7 +229,7 @@ fn main() -> Res<()> {
                     p.refresh();
                     dirty = true;
                 }
-                Event::VisibilityNotify(e) if e.window == p.win && e.state != Visibility::UNOBSCURED && !p.ui.saver_on() => {
+                Event::VisibilityNotify(e) if e.window == p.win && e.state != Visibility::UNOBSCURED && !p.full && !p.ui.saver_on() => {
                     let _ = p.ui.conn.configure_window(p.win, &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE));
                 }
                 Event::ButtonPress(e) => {
@@ -210,6 +242,12 @@ fn main() -> Res<()> {
                     let row = p.row_at(e.event_x as i32, e.event_y as i32);
                     p.point_at(row);
                 }
+                Event::MotionNotify(e) if e.event == p.side.pop_win => p.move_pop(e.event_x as i32, e.event_y as i32, u16::from(e.state) & 0x100 != 0),
+                Event::ButtonRelease(_) => p.let_go(),
+                Event::KeyPress(e) if p.special_key(e.detail) => dirty = true,
+                // a menu that is open can be in the picture
+                Event::KeyPress(e) if Some(e.detail) == p.side.print => dtui::spawn("dtshot"),
+                Event::KeyPress(e) if p.side.pop.is_some() => p.pop_key(keys.lookup(e.detail, e.state.into())),
                 Event::KeyPress(e) => {
                     match keys.lookup(e.detail, e.state.into()) {
                         dtui::Key::Escape if p.menu_open => p.set_menu(false),
@@ -237,6 +275,7 @@ fn main() -> Res<()> {
             }
         }
         p.tick_notices();
+        dirty |= p.tick_side() | p.hear_apps();
         let now = clock(p.ui.theme.clock24, p.ui.theme.date);
         if now != p.clock {
             p.clock = now;
@@ -261,6 +300,11 @@ impl Panel {
         let mh = menu_h(&self.items);
         let _ = self.ui.conn.configure_window(self.menu, &ConfigureWindowAux::new().x(on.x).y(menu_y(&self.ui, mh)).height(mh as u32));
         let _ = self.ui.conn.configure_window(self.win, &ConfigureWindowAux::new().x(on.x).y(panel_y(&self.ui)).width(on.w as u32));
+        // icons that have a window show our colour behind them
+        let _ = self.ui.conn.change_window_attributes(self.win, &ChangeWindowAttributesAux::new().background_pixel(self.ui.theme.show(pal::FACE)));
+        for w in &self.side.docked {
+            let _ = self.ui.conn.clear_area(true, *w, 0, 0, 0, 0);
+        }
         self.stack_toasts();
         self.redraw_toasts();
         self.draw_menu();
@@ -294,7 +338,7 @@ impl Panel {
         if self.ui.theme.date { DATE_W } else { CLOCK_W }
     }
     fn task_w(&self) -> i32 {
-        let room = self.ui.main().w - DIAL_W - self.clock_w() - BELL_W - 28;
+        let room = self.parts().last().map_or(0, |p| p.1) - DIAL_W - 18;
         (room / self.tasks.len().max(1) as i32).min(190)
     }
 
@@ -329,6 +373,7 @@ impl Panel {
             let fg = if self.hidden.contains(&t.win) { pal::SHADE } else { pal::BLACK };
             ui.text(self.win, x + dx, (h - ui.ch as i32) / 2, fg, face, &s);
         }
+        self.draw_parts();
         // a bell, and how many notices have not been looked at
         let bx = w - self.clock_w() - BELL_W - 8;
         let n = self.notices.unseen;
@@ -447,6 +492,8 @@ impl Panel {
         // the right button changes a shortcut of one's own
         if right && s.menu {
             dtui::spawn(&format!("dtapps --edit {}", dtlaunch::quote(&s.command)));
+        } else if s.command == "!leave" {
+            self.show_pop(side::Pop::Leave);
         } else if s.command == "!quit" {
             dtchime::play(dtchime::On::Logout);
             return false;
@@ -462,6 +509,10 @@ impl Panel {
         if self.click_notices(e.event, x, y) {
             return true;
         }
+        if e.event == self.side.pop_win {
+            self.click_pop(x, y, e.detail);
+            return true;
+        }
         if e.event == self.menu {
             if x < 0 || y < 0 || x >= MENU_W || y >= menu_h(&self.items) {
                 self.set_menu(false);
@@ -470,6 +521,9 @@ impl Panel {
             if let Some(i) = self.row_at(x, y) {
                 return self.pick(i, e.detail == 3);
             }
+            return true;
+        }
+        if self.press_part(&e) || matches!(e.detail, 4 | 5) {
             return true;
         }
         if x < DIAL_W + 8 {

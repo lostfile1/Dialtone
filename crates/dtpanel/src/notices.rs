@@ -2,7 +2,9 @@
 //! list of recent ones.
 
 use super::*;
+use crate::apps::{self, Note};
 use dtui::Go;
+use std::sync::mpsc::{Receiver, Sender};
 use std::time::Instant;
 
 const TOAST_W: i32 = 320;
@@ -10,20 +12,43 @@ const LIST_W: i32 = 400;
 const SHOWN_FOR: Duration = Duration::from_secs(7);
 const KEPT: usize = 50;
 
+/// What a click on a notice does.
+#[derive(Clone, PartialEq, Debug)]
+pub enum To {
+    Go(Go),
+    Folder(String),
+    /// of another program, which is told; and whether it minds a click
+    App(u32, bool),
+}
+
 pub struct Notice {
     title: String,
     text: String,
-    go: Go,
+    to: To,
     at: String,
 }
 
 struct Toast {
     win: Window,
-    until: Instant,
+    /// none for one that stays until it is seen
+    until: Option<Instant>,
     title: String,
     lines: Vec<String>,
-    go: Go,
+    to: To,
     h: i32,
+    icon: Option<Picture>,
+    buttons: Vec<(String, String)>,
+}
+impl Toast {
+    /// Where its buttons are: from the left, how wide.
+    fn places(&self, cw: i32) -> Vec<(i32, i32)> {
+        let mut x = 10;
+        self.buttons.iter().map(|b| {
+            let w = b.1.chars().count() as i32 * cw + 18;
+            x += w + 6;
+            (x - w - 6, w)
+        }).collect()
+    }
 }
 
 pub struct Notices {
@@ -35,12 +60,15 @@ pub struct Notices {
     popups: bool,
     sounds: bool,
     last_sound: Option<Instant>,
+    ask: Sender<apps::Ask>,
+    told: Receiver<apps::Told>,
 }
 
 impl Notices {
     pub fn new(ui: &Ui) -> Res<Notices> {
         let list = ui.window(0, 0, LIST_W as u16, 100, pal::FACE, EventMask::EXPOSURE | EventMask::BUTTON_PRESS | EventMask::KEY_PRESS, true)?;
-        let mut n = Notices { all: vec![], unseen: 0, toasts: vec![], list, list_open: false, popups: true, sounds: true, last_sound: None };
+        let (ask, told) = apps::start();
+        let mut n = Notices { ask, told, all: vec![], unseen: 0, toasts: vec![], list, list_open: false, popups: true, sounds: true, last_sound: None };
         n.settings();
         Ok(n)
     }
@@ -58,49 +86,130 @@ impl Panel {
             let mut f = line.splitn(3, '\t');
             let (Some(go), Some(title), Some(text)) = (f.next(), f.next(), f.next()) else { continue };
             let go = match go {
-                "mail" => Go::Mail,
-                "calendar" => Go::Calendar,
-                g => g.parse().map(Go::Window).unwrap_or(Go::Nowhere),
+                "mail" => To::Go(Go::Mail),
+                "calendar" => To::Go(Go::Calendar),
+                g => match g.strip_prefix("folder=") {
+                    Some(d) => To::Folder(d.into()),
+                    None => To::Go(g.parse().map(Go::Window).unwrap_or(Go::Nowhere)),
+                },
             };
             self.notice(title.into(), text.into(), go);
         }
     }
 
-    fn notice(&mut self, title: String, text: String, go: Go) {
-        let n = &mut self.notices;
-        n.all.insert(0, Notice { title: title.clone(), text: text.clone(), go, at: self.clock.clone() });
-        n.all.truncate(KEPT);
-        if n.list_open {
-            self.show_list(true);
-        } else {
-            n.unseen += 1;
+    pub fn notice(&mut self, title: String, text: String, to: To) {
+        self.tell(title, text, to, None);
+    }
+
+    /// See whether other programs have something to say.
+    pub fn hear_apps(&mut self) -> bool {
+        let mut any = false;
+        while let Ok(t) = self.notices.told.try_recv() {
+            any = true;
+            match t {
+                apps::Told::New(n) => {
+                    // it takes the place of what the same one said before
+                    self.drop_app(n.id);
+                    let to = To::App(n.id, n.acts.iter().any(|a| a.0 == "default"));
+                    self.tell(n.title.clone(), n.text.clone(), to, Some(n));
+                }
+                apps::Told::Close(id) => {
+                    self.drop_app(id);
+                    let _ = self.notices.ask.send(apps::Ask::Gone(id, 3));
+                }
+            }
+        }
+        any
+    }
+    fn drop_app(&mut self, id: u32) {
+        let is = |t: &To| matches!(t, To::App(i, _) if *i == id);
+        if let Some(i) = self.notices.toasts.iter().position(|t| is(&t.to)) {
+            self.end_toast(i);
+            self.stack_toasts();
         }
         let n = &mut self.notices;
-        if n.sounds && n.last_sound.is_none_or(|t| t.elapsed() > Duration::from_secs(2)) {
-            n.last_sound = Some(Instant::now());
-            dtchime::play(if go == Go::Mail { dtchime::On::Mail } else { dtchime::On::Notice });
+        if let Some(i) = n.all.iter().position(|x| is(&x.to)) {
+            n.all.remove(i);
+            // the newest are those that have not been looked at
+            if i < n.unseen {
+                n.unseen -= 1;
+            }
         }
-        // what it says is not for whoever passes a locked screen; it is in the
-        // list, though
-        if n.popups && !n.list_open && !self.ui.saver_on() {
-            self.toast(title, &text, go);
+    }
+    /// Tell the program that one is gone for good.
+    fn gone(&self, to: &To, why: u32) {
+        if let To::App(id, _) = to {
+            let _ = self.notices.ask.send(apps::Ask::Gone(*id, why));
         }
     }
 
-    fn toast(&mut self, title: String, text: &str, go: Go) {
+    fn tell(&mut self, title: String, text: String, to: To, note: Option<Note>) {
+        let passing = note.as_ref().is_some_and(|n| n.passing);
+        if !passing {
+            self.notices.all.insert(0, Notice { title: title.clone(), text: text.replace('\n', " "), to: to.clone(), at: self.clock.clone() });
+            while self.notices.all.len() > KEPT {
+                if let Some(n) = self.notices.all.pop() {
+                    self.gone(&n.to, 1);
+                }
+            }
+            if self.notices.list_open {
+                self.show_list(true);
+            } else {
+                self.notices.unseen += 1;
+            }
+        }
+        let quiet = note.as_ref().is_some_and(|n| n.quiet);
+        let urgent = note.as_ref().is_some_and(|n| n.urgent);
+        // a film or a game isn't disturbed, unless it is pressing
+        let busy = self.full && !urgent;
+        let n = &mut self.notices;
+        if n.sounds && !quiet && !busy && n.last_sound.is_none_or(|t| t.elapsed() > Duration::from_secs(2)) {
+            n.last_sound = Some(Instant::now());
+            dtchime::play(if to == To::Go(Go::Mail) { dtchime::On::Mail } else { dtchime::On::Notice });
+        }
+        // what it says is not for whoever passes a locked screen; it is in the
+        // list, though
+        if n.popups && !busy && !n.list_open && !self.ui.saver_on() {
+            self.toast(title, &text, to, note);
+        } else if passing {
+            self.gone(&to, 1);
+        }
+    }
+
+    fn toast(&mut self, title: String, text: &str, to: To, note: Option<Note>) {
         // more from the same source replaces what it said before
-        if let Some(i) = self.notices.toasts.iter().position(|t| t.title == title) {
+        if let Some(i) = self.notices.toasts.iter().position(|t| t.title == title && !matches!(t.to, To::App(..))) {
             self.end_toast(i);
         }
         while self.notices.toasts.len() >= 3 {
             self.end_toast(0);
         }
         let ch = self.ui.ch as i32;
-        let mut lines = dtui::wrap(text, ((TOAST_W - 28) / self.ui.cw as i32) as usize);
-        lines.truncate(3);
-        let h = ch + 14 + lines.len() as i32 * (ch + 1) + 10;
+        let note = note.unwrap_or_default();
+        let icon = match &note.image {
+            Some((w, h, px)) => Some(Picture::of_points(*w, *h, px)),
+            None => Some(note.icon.as_str()).filter(|i| !i.is_empty()).and_then(|i| Picture::named_in(i, "")),
+        };
+        let most = if note.urgent { 6 } else { 3 };
+        let mut lines = if text.is_empty() { vec![] } else { dtui::wrap(text, ((TOAST_W - 28 - if icon.is_some() { 40 } else { 0 }) / self.ui.cw as i32) as usize) };
+        if lines.len() > most {
+            lines.truncate(most);
+            lines[most - 1] += "..";
+        }
+        // as many buttons as there is room for
+        let mut buttons: Vec<(String, String)> = vec![];
+        let mut room = TOAST_W - 20;
+        for a in note.acts.into_iter().filter(|a| a.0 != "default" && !a.1.trim().is_empty()) {
+            room -= a.1.chars().count() as i32 * self.ui.cw as i32 + 24;
+            if room >= 0 {
+                buttons.push(a);
+            }
+        }
+        let body = (lines.len() as i32 * (ch + 1)).max(if icon.is_some() { 34 } else { 0 });
+        let h = ch + 14 + body + 10 + if buttons.is_empty() { 0 } else { ch + 14 };
+        let until = (!note.urgent).then(|| Instant::now() + note.ms.map_or(SHOWN_FOR, Duration::from_millis));
         let Ok(win) = self.ui.window(0, 0, TOAST_W as u16, h as u16, pal::PAPER, EventMask::EXPOSURE | EventMask::BUTTON_PRESS, true) else { return };
-        self.notices.toasts.push(Toast { win, until: Instant::now() + SHOWN_FOR, title, lines, go, h });
+        self.notices.toasts.push(Toast { win, until, title, lines, to, h, icon, buttons });
         self.stack_toasts();
         let _ = self.ui.conn.map_window(win);
     }
@@ -110,8 +219,15 @@ impl Panel {
         let _ = self.ui.conn.destroy_window(t.win);
     }
 
-    /// Newest lowest, older ones pushed up.
+    /// What is open stays in front of them.
     pub fn stack_toasts(&self) {
+        self.pile_toasts();
+        if self.side.pop.is_some() {
+            let _ = self.ui.conn.configure_window(self.side.pop_win, &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE));
+        }
+    }
+    /// Newest lowest, older ones pushed up.
+    fn pile_toasts(&self) {
         let on = self.ui.main();
         let x = on.right() - TOAST_W - 8;
         if self.ui.theme.top {
@@ -140,7 +256,12 @@ impl Panel {
     /// Take down pop-ups that have had their time.
     pub fn tick_notices(&mut self) {
         let n = self.notices.toasts.len();
-        while let Some(i) = self.notices.toasts.iter().position(|t| t.until <= Instant::now()) {
+        while let Some(i) = self.notices.toasts.iter().position(|t| t.until.is_some_and(|u| u <= Instant::now())) {
+            // it is in the list still, unless it was only passing
+            let to = self.notices.toasts[i].to.clone();
+            if !self.notices.all.iter().any(|n| n.to == to) {
+                self.gone(&to, 1);
+            }
             self.end_toast(i);
         }
         if self.notices.toasts.len() != n {
@@ -157,8 +278,15 @@ impl Panel {
             ui.fill(win, ui.theme.accent, 3, ch + 9, TOAST_W - 6, 2);
             let cols = ((TOAST_W - 24) / ui.cw as i32) as usize;
             ui.text(win, 10, 6, pal::WHITE, ui.theme.title, &dtui::Ui::cut(&t.title, cols));
+            let x = if t.icon.is_some() { 52 } else { 12 };
+            if let Some(p) = &t.icon {
+                p.draw(ui, win, 10, ch + 16, pal::PAPER, &Shortcut { name: t.title.clone(), ..Shortcut::default() });
+            }
+            for ((x, w), b) in t.places(ui.cw as i32).into_iter().zip(&t.buttons) {
+                ui.button(win, x, t.h - ch - 16, w, ch + 8, &b.1, false);
+            }
             for (i, l) in t.lines.iter().enumerate() {
-                ui.text(win, 12, ch + 16 + i as i32 * (ch + 1), pal::BLACK, pal::PAPER, l);
+                ui.text(win, x, ch + 16 + i as i32 * (ch + 1), pal::BLACK, pal::PAPER, l);
             }
         } else if win == self.notices.list {
             let (h, row) = self.list_size();
@@ -219,7 +347,20 @@ impl Panel {
         }
     }
 
-    fn follow(&mut self, go: Go) {
+    fn follow(&mut self, to: To) {
+        let go = match to {
+            To::Go(go) => go,
+            To::Folder(d) => return dtui::spawn(&format!("dtfiles {}", dtlaunch::quote(&d))),
+            To::App(id, minds) => {
+                if minds {
+                    let _ = self.notices.ask.send(apps::Ask::Act(id, "default".into()));
+                }
+                // looked at, so it need not be kept
+                self.drop_app(id);
+                let _ = self.notices.ask.send(apps::Ask::Gone(id, 2));
+                return;
+            }
+        };
         match go {
             Go::Nowhere => {}
             Go::Mail => {
@@ -237,11 +378,19 @@ impl Panel {
     /// Clicks on our windows. True if it was one of them.
     pub fn click_notices(&mut self, win: Window, x: i32, y: i32) -> bool {
         if let Some(i) = self.notices.toasts.iter().position(|t| t.win == win) {
-            let go = self.notices.toasts[i].go;
+            let t = &self.notices.toasts[i];
+            let to = t.to.clone();
+            let on = (y >= t.h - self.ui.ch as i32 - 16).then(|| t.places(self.ui.cw as i32).iter().position(|(bx, w)| (*bx..bx + w).contains(&x))).flatten();
+            if let (Some(k), To::App(id, _)) = (on, &to) {
+                let _ = self.notices.ask.send(apps::Ask::Act(*id, t.buttons[k].0.clone()));
+                return { self.follow(To::App(*id, false)); true };
+            }
             self.end_toast(i);
             self.stack_toasts();
-            self.notices.unseen = self.notices.unseen.saturating_sub(1);
-            self.follow(go);
+            if !matches!(to, To::App(..)) {
+                self.notices.unseen = self.notices.unseen.saturating_sub(1);
+            }
+            self.follow(to);
             return true;
         }
         if win != self.notices.list {
@@ -253,15 +402,17 @@ impl Panel {
             self.show_list(false);
         } else if y < ch + 16 {
             if x >= LIST_W - 84 {
-                self.notices.all.clear();
+                for n in std::mem::take(&mut self.notices.all) {
+                    self.gone(&n.to, 2);
+                }
                 self.show_list(false);
             }
         } else {
             let i = ((y - ch - 18).max(0) / row) as usize;
-            let go = self.notices.all.get(i).filter(|_| i < self.list_rows()).map(|n| n.go);
-            if let Some(go) = go {
+            let to = self.notices.all.get(i).filter(|_| i < self.list_rows()).map(|n| n.to.clone());
+            if let Some(to) = to {
                 self.show_list(false);
-                self.follow(go);
+                self.follow(to);
             }
         }
         true

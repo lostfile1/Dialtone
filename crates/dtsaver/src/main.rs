@@ -169,7 +169,7 @@ impl Saver {
         let Some(t) = c.query_tree(self.ui.root).ok().and_then(|r| r.reply().ok()) else { return false };
         t.children.iter().rev().take(12).any(|w| {
             let up = c.get_window_attributes(*w).ok().and_then(|r| r.reply().ok()).is_some_and(|a| a.map_state == MapState::VIEWABLE && a.class == WindowClass::INPUT_OUTPUT);
-            up && c.get_geometry(*w).ok().and_then(|r| r.reply().ok()).is_some_and(|g| g.x <= 0 && g.y <= 0 && g.width >= self.ui.sw && g.height >= self.ui.sh)
+            up && c.get_geometry(*w).ok().and_then(|r| r.reply().ok()).is_some_and(|g| self.ui.screens.iter().any(|s| g.x as i32 <= s.x && g.y as i32 <= s.y && g.x as i32 + g.width as i32 >= s.right() && g.y as i32 + g.height as i32 >= s.bottom()))
         })
     }
     fn begin(&mut self, which: &str, lock: bool) {

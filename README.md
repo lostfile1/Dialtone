@@ -67,6 +67,9 @@ settings and backups. See [running a server](server/README.md).
 
 **The seasons**, with furniture, themes, backgrounds, hats and screensavers for each.
 
+And what a desktop needs every day: Wi-Fi, sound, battery, tray icons, notices, screenshots,
+full screen, several monitors, a lock.
+
 Also: your real files as your inventory, sealed letters and private messages,
 talking out loud to those near you, daily backups, and tools to keep order.
 
@@ -96,11 +99,13 @@ talking out loud to those near you, daily backups, and tools to keep order.
 | `dtmail`     | Mail: sealed letters, collected from every world you visit |
 | `dialtone-window` | The whole desktop in a window, for testing |
 | `dtwm`       | Window manager |
-| `dtpanel`    | Panel: Dial menu, window buttons, notices, clock |
+| `dtpanel`    | Panel: Dial menu, window buttons, tray, network, sound, battery, notices, clock |
 | `dtdesk`     | Desktop icons |
 | `dtnote`, `dtpaint` | Notepad and Paint |
 | `dtwidgets`  | Sticky notes, weather, music, friends, and the pet |
 | `dtsaver`    | Screensavers and the lock |
+| `dtlink`     | Network window |
+| `dtshot`     | Pictures of the screen |
 | `dtapps`     | Picks applications to make shortcuts to, and their icons |
 | `dtfurn`     | Furniture Maker, a small pixel editor |
 | `dtsync`     | Keeps shared folders in step and gives reminders, in the background |
@@ -108,7 +113,7 @@ talking out loud to those near you, daily backups, and tools to keep order.
 | `dtbot`      | Lets a program of yours be in a world |
 | `dtfiles`    | File manager |
 | `dtsettings` | Themes, background, colours, cursor, windows, nickname, key backup |
-| `proto`, `dtnet`, `dtui`, `dtlaunch`, `dtwall`, `dtsound`, `dtchime` | Libraries: protocol and crypto, client networking and records, drawing, shortcuts and icons, backgrounds and cursors, sounds |
+| `proto`, `dtnet`, `dtui`, `dtlaunch`, `dtwall`, `dtsound`, `dtchime`, `dtbus` | Libraries: protocol and crypto, client networking and records, drawing, shortcuts and icons, backgrounds and cursors, sounds, D-Bus |
 
 Everything is Rust. The desktop draws with plain X11 requests (`x11rb`), so
 there is no toolkit to install.

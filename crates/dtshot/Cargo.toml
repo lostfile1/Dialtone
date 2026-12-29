@@ -1,0 +1,11 @@
+[package]
+name = "dtshot"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+dtui = { path = "../dtui" }
+x11rb.workspace = true
+png.workspace = true
+libc.workspace = true

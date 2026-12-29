@@ -559,6 +559,35 @@ folder in `Dialtone/Sounds` with files called `login`, `logout`, `notice`, `mail
 `close` and `join`, as `.wav`, `.ogg`, `.flac` or `.mp3`. Those you leave out stay
 silent.
 
+### Sound, network and battery
+
+They are beside the bell, as far as your computer has them.
+
+- **Sound:** click for how loud it is, the microphone, and what it plays through. The wheel
+  over it turns it up and down, the middle button mutes it. It works with PulseAudio,
+  PipeWire and ALSA; choosing what it plays through needs the program `pactl`.
+- **Network:** click for the Wi-Fi in reach. Two quick clicks join one. This is done by
+  NetworkManager; without it you only see whether there is a connection. Wi-Fi that wants
+  a name as well as a password, as in offices, has to be set up once with `nmtui`.
+- **Battery:** how full, how long it lasts, and how bright the screen is. You are told at
+  15% and at 5%.
+
+Tray icons of other programs come beside these. Click one, or use the right button for
+its menu.
+
+### Shutting down
+
+Dial > Shut Down has Sleep, Restart and Shut down. A button that is grey isn't possible on
+this computer, or not allowed to you. It needs systemd-logind or elogind. If you have a
+passphrase, the screen is locked before the computer sleeps, also when you close the lid.
+In a window for testing it isn't there, since it would shut down the real computer.
+
+### Pictures of the screen
+
+**Print Screen** takes all of it, **Alt+Print Screen** the window you are in, and
+**Shift+Print Screen** lets you draw round a part (Esc for nothing). They go to
+`Pictures/Screenshots`, and can be pasted right away. Click the notice to open the folder.
+
 ### Screens and sizes
 
 Dialtone needs 800 by 600 points at least.
@@ -624,15 +653,21 @@ turn up (if they share where they are). Nothing pops up for a chat you are
 already looking at. Click a notice to go there; click the bell for recent
 ones. Pop-ups and sounds can be turned off in Settings.
 
+Other programs leave theirs here too, with buttons if they have any. An urgent one stays
+until you click it. Nothing pops up over a film or a game in full screen unless it is
+urgent; it is in the list afterwards.
+
 ### Keys
 
 | Shortcut | Does |
 |----------|------|
 | Alt+Tab | next window |
-| Alt+F4 / F9 / F10 | close / minimise / maximise |
+| Alt+F4 / F9 / F10 / F11 | close / minimise / maximise / full screen |
 | Ctrl+Alt+T / W / F / M | terminal / world browser / files / mail |
 | Ctrl+Alt+A / D | add a shortcut / show the desktop |
 | Ctrl+Alt+L | lock the screen |
+| Print Screen | a picture of the screen; with Alt the window, with Shift a part |
+| Sound and brightness keys | as they say |
 
 ## Backup
 

@@ -4,6 +4,17 @@
 # The session ends when the panel exits (Dial > Log Out).
 DIR="$(cd "$(dirname "$0")" && pwd)"
 PATH="$DIR:$PATH"; export PATH
+XDG_CURRENT_DESKTOP="${XDG_CURRENT_DESKTOP:-Dialtone}"; export XDG_CURRENT_DESKTOP
+# notices and tray icons of other programs come over the session bus
+if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && [ ! -S "${XDG_RUNTIME_DIR:-/none}/bus" ] && [ -z "${DIALTONE_BUS:-}" ] &&
+    command -v dbus-run-session >/dev/null 2>&1; then
+    DIALTONE_BUS=1; export DIALTONE_BUS
+    exec dbus-run-session -- "$0" "$@"
+fi
+# and what the bus itself starts has to find this screen
+if [ -z "${DIALTONE_WINDOW:-}" ] && command -v dbus-update-activation-environment >/dev/null 2>&1; then
+    dbus-update-activation-environment --systemd DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP >/dev/null 2>&1
+fi
 dtwm &
 WM=$!
 sleep 0.3

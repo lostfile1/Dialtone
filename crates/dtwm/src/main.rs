@@ -5,7 +5,8 @@
 //! resize grip. It publishes the window list for the panel.
 //!
 //! Shortcuts: Alt+Tab next window, Alt+F4 close, Alt+F9 minimise,
-//! Alt+F10 maximise, Ctrl+Alt+T terminal, Ctrl+Alt+W world browser,
+//! Alt+F10 maximise, Alt+F11 full screen, Print pictures of the screen,
+//! Ctrl+Alt+T terminal, Ctrl+Alt+W world browser,
 //! Ctrl+Alt+F files, Ctrl+Alt+M mail,
 //! Ctrl+Alt+A add a shortcut, Ctrl+Alt+D show the desktop,
 //! Ctrl+Alt+L lock the screen.
@@ -30,6 +31,8 @@ struct Client {
     title: String,
     saved: Option<(i32, i32, i32, i32)>,
     hidden: bool,
+    /// all of a screen is its own, without a frame: where it was before
+    full: Option<(i32, i32, i32, i32)>,
 }
 
 enum Drag {
@@ -55,8 +58,20 @@ struct Wm {
     a_minimize: Atom,
     a_minimized: Atom,
     a_reload: Atom,
-    /// (keycode, needs ctrl, action)
-    keys: Vec<(u8, bool, Action)>,
+    a_state: Atom,
+    a_full: Atom,
+    a_maxv: Atom,
+    a_maxh: Atom,
+    a_away: Atom,
+    a_close: Atom,
+    a_over: Atom,
+    a_wm_state: Atom,
+    a_change: Atom,
+    a_motif: Atom,
+    a_extents: Atom,
+    a_room: Atom,
+    /// (keycode, which of Alt, Ctrl and Shift, action)
+    keys: Vec<(u8, u16, Action)>,
 }
 
 #[derive(Clone, Copy)]
@@ -66,6 +81,7 @@ enum Action {
     Close,
     Minimize,
     Maximize,
+    Full,
     Run(&'static str),
     Terminal,
 }
@@ -83,32 +99,48 @@ fn main() -> Res<()> {
     // keyboard shortcuts: grabbed on the root so they work everywhere
     let km = ui.keymap()?;
     let mut keys = vec![];
-    for (sym, ctrl, action) in [
-        (0xff09, false, Action::Next),
-        (0xffc1, false, Action::Close),
-        (0xffc6, false, Action::Minimize),
-        (0xffc7, false, Action::Maximize),
-        (0x74, true, Action::Terminal),
-        (0x77, true, Action::Run("dtworld")),
-        (0x66, true, Action::Run("dtfiles")),
-        (0x6d, true, Action::Run("dtmail")),
-        (0x61, true, Action::Run("dtapps")),
-        (0x64, true, Action::ShowDesktop),
-        (0x6c, true, Action::Run("dtsaver --lock")),
+    let (alt, both) = (ModMask::M1, ModMask::M1 | ModMask::CONTROL);
+    for (sym, with, action) in [
+        (0xff09, alt, Action::Next),
+        (0xffc1, alt, Action::Close),
+        (0xffc6, alt, Action::Minimize),
+        (0xffc7, alt, Action::Maximize),
+        (0xffc8, alt, Action::Full),
+        (0x74, both, Action::Terminal),
+        (0x77, both, Action::Run("dtworld")),
+        (0x66, both, Action::Run("dtfiles")),
+        (0x6d, both, Action::Run("dtmail")),
+        (0x61, both, Action::Run("dtapps")),
+        (0x64, both, Action::ShowDesktop),
+        (0x6c, both, Action::Run("dtsaver --lock")),
+        (0xff61, ModMask::from(0u16), Action::Run("dtshot")),
+        (0xff61, alt, Action::Run("dtshot --window")),
+        (0xff61, ModMask::SHIFT, Action::Run("dtshot --part")),
     ] {
         let Some(code) = km.keycode_for(sym) else { continue };
-        let base = if ctrl { ModMask::M1 | ModMask::CONTROL } else { ModMask::M1 };
         // also with Caps Lock / Num Lock on
         for extra in [ModMask::from(0u16), ModMask::LOCK, ModMask::M2, ModMask::LOCK | ModMask::M2] {
-            ui.conn.grab_key(true, ui.root, base | extra, code, GrabMode::ASYNC, GrabMode::ASYNC)?;
+            ui.conn.grab_key(true, ui.root, with | extra, code, GrabMode::ASYNC, GrabMode::ASYNC)?;
         }
-        keys.push((code, ctrl, action));
+        keys.push((code, u16::from(with), action));
     }
 
     let mut wm = Wm {
         a_minimize: ui.atom("_DT_MINIMIZE"),
         a_minimized: ui.atom("_DT_MINIMIZED"),
         a_reload: ui.atom("_DT_RELOAD"),
+        a_state: ui.atom("_NET_WM_STATE"),
+        a_full: ui.atom("_NET_WM_STATE_FULLSCREEN"),
+        a_maxv: ui.atom("_NET_WM_STATE_MAXIMIZED_VERT"),
+        a_maxh: ui.atom("_NET_WM_STATE_MAXIMIZED_HORZ"),
+        a_away: ui.atom("_NET_WM_STATE_HIDDEN"),
+        a_close: ui.atom("_NET_CLOSE_WINDOW"),
+        a_over: ui.atom(dtui::FULL_ON),
+        a_wm_state: ui.atom("WM_STATE"),
+        a_change: ui.atom("WM_CHANGE_STATE"),
+        a_motif: ui.atom("_MOTIF_WM_HINTS"),
+        a_extents: ui.atom("_NET_FRAME_EXTENTS"),
+        a_room: ui.atom("_NET_WORKAREA"),
         keys,
         a_delete: ui.atom("WM_DELETE_WINDOW"),
         a_protocols: ui.atom("WM_PROTOCOLS"),
@@ -124,6 +156,7 @@ fn main() -> Res<()> {
         quiet: false,
     };
     wm.ui.watch_screens();
+    wm.introduce()?;
     wm.adopt();
     wm.publish();
     wm.ui.flush();
@@ -151,6 +184,88 @@ impl Wm {
         let _ = self.ui.conn.change_property32(PropMode::REPLACE, self.ui.root, self.a_active, AtomEnum::WINDOW, &[self.active.unwrap_or(0)]);
         let hidden: Vec<u32> = self.clients.iter().filter(|c| c.hidden).map(|c| c.win).collect();
         let _ = self.ui.conn.change_property32(PropMode::REPLACE, self.ui.root, self.a_minimized, AtomEnum::WINDOW, &hidden);
+        // the panel stays below what has the whole main screen
+        let over = self.over_main() as u32;
+        let had = self.ui.conn.get_property(false, self.ui.root, self.a_over, AtomEnum::CARDINAL, 0, 1).ok().and_then(|c| c.reply().ok()).and_then(|r| r.value32().and_then(|mut v| v.next()));
+        if had != Some(over) {
+            let _ = self.ui.conn.change_property32(PropMode::REPLACE, self.ui.root, self.a_over, AtomEnum::CARDINAL, &[over]);
+        }
+    }
+
+    /// Is the window in use over all of the main screen?
+    fn over_main(&self) -> bool {
+        let m = self.ui.main();
+        self.active.and_then(|w| self.by_win(w)).is_some_and(|i| self.clients[i].full.is_some() && (self.clients[i].x, self.clients[i].y) == (m.x, m.y))
+    }
+
+    /// Say what we can do, in the way that programs look for it.
+    fn introduce(&self) -> Res<()> {
+        let (c, root) = (&self.ui.conn, self.ui.root);
+        let me = self.ui.window(-10, -10, 1, 1, 0, EventMask::NO_EVENT, true)?;
+        let check = self.ui.atom("_NET_SUPPORTING_WM_CHECK");
+        for w in [me, root] {
+            c.change_property32(PropMode::REPLACE, w, check, AtomEnum::WINDOW, &[me])?;
+        }
+        c.change_property8(PropMode::REPLACE, me, self.a_net_name, self.a_utf8, b"dtwm")?;
+        let can = [self.ui.atom("_NET_SUPPORTED"), check, self.a_net_name, self.a_client_list, self.a_active, self.a_close, self.a_state, self.a_full, self.a_maxv, self.a_maxh, self.a_away, self.a_extents, self.a_room];
+        c.change_property32(PropMode::REPLACE, root, can[0], AtomEnum::ATOM, &can[1..])?;
+        for (name, n) in [("_NET_NUMBER_OF_DESKTOPS", 1), ("_NET_CURRENT_DESKTOP", 0)] {
+            c.change_property32(PropMode::REPLACE, root, self.ui.atom(name), AtomEnum::CARDINAL, &[n])?;
+        }
+        self.say_room();
+        Ok(())
+    }
+    /// Where windows can be, in real points as others count.
+    fn say_room(&self) {
+        let (r, k) = (self.ui.free(self.ui.main()), self.ui.conn.size());
+        let _ = self.ui.conn.raw().change_property32(PropMode::REPLACE, self.ui.root, self.a_room, AtomEnum::CARDINAL, &[r.x, r.y, r.w, r.h].map(|v| (v * k) as u32));
+    }
+    /// What a window is now, for the program it is of.
+    fn say_state(&self, i: usize) {
+        let c = &self.clients[i];
+        let mut v = vec![];
+        if c.full.is_some() {
+            v.push(self.a_full);
+        }
+        if c.saved.is_some() {
+            v.extend([self.a_maxv, self.a_maxh]);
+        }
+        if c.hidden {
+            v.push(self.a_away);
+        }
+        let _ = self.ui.conn.change_property32(PropMode::REPLACE, c.win, self.a_state, AtomEnum::ATOM, &v);
+        let _ = self.ui.conn.change_property32(PropMode::REPLACE, c.win, self.a_wm_state, self.a_wm_state, &[if c.hidden { 3 } else { 1 }, 0]);
+        let k = self.ui.conn.size() as u32;
+        let e = if c.full.is_some() { [0; 4] } else { [B, B, B + T, B].map(|v| v as u32 * k) };
+        let _ = self.ui.conn.change_property32(PropMode::REPLACE, c.win, self.a_extents, AtomEnum::CARDINAL, &e);
+    }
+    fn prop(&self, win: Window, a: Atom) -> Vec<u32> {
+        self.ui.conn.get_property(false, win, a, AtomEnum::ANY, 0, 64).ok().and_then(|c| c.reply().ok()).and_then(|r| r.value32().map(|v| v.collect())).unwrap_or_default()
+    }
+
+    /// The whole screen for one window, or back to what it was.
+    fn set_full(&mut self, i: usize, on: bool) {
+        if on == self.clients[i].full.is_some() {
+            return;
+        }
+        let c = &self.clients[i];
+        let s = self.ui.screen_at(c.x + c.w / 2, c.y + c.h / 2);
+        let c = &mut self.clients[i];
+        match c.full.take() {
+            Some(at) => (c.x, c.y, c.w, c.h) = at,
+            None => {
+                c.full = Some((c.x, c.y, c.w, c.h));
+                (c.x, c.y, c.w, c.h) = (s.x, s.y, s.w, s.h);
+            }
+        }
+        self.drag = Drag::None;
+        self.say_state(i);
+        // the panel hears of it before it is covered, or it would come up again
+        if !self.clients[i].hidden {
+            self.focus(i);
+        }
+        self.apply(i);
+        self.draw(i);
     }
 
     fn title_of(&self, win: Window) -> String {
@@ -201,6 +316,7 @@ impl Wm {
                     dtwall::cursor::put_on(&self.ui);
                     if old.top != self.ui.theme.top {
                         self.panel_moved();
+                        self.say_room();
                     }
                     for i in 0..self.clients.len() {
                         self.draw(i);
@@ -208,8 +324,8 @@ impl Wm {
                 }
             }
             Event::KeyPress(e) => {
-                let ctrl = u16::from(e.state) & u16::from(ModMask::CONTROL) != 0;
-                if let Some(&(_, _, action)) = self.keys.iter().find(|k| k.0 == e.detail && k.1 == ctrl) {
+                let with = u16::from(e.state) & u16::from(ModMask::M1 | ModMask::CONTROL | ModMask::SHIFT);
+                if let Some(&(_, _, action)) = self.keys.iter().find(|k| k.0 == e.detail && k.1 == with) {
                     self.action(action);
                 }
             }
@@ -235,6 +351,27 @@ impl Wm {
                     self.focus(i);
                 }
             }
+            Event::ClientMessage(e) if e.type_ == self.a_close => {
+                if self.by_win(e.window).is_some() {
+                    self.close(e.window);
+                }
+            }
+            Event::ClientMessage(e) if e.type_ == self.a_change && e.data.as_data32()[0] == 3 => {
+                if let Some(i) = self.by_win(e.window) {
+                    self.minimize(i);
+                }
+            }
+            Event::ClientMessage(e) if e.type_ == self.a_state => {
+                let d = e.data.as_data32();
+                let Some(i) = self.by_win(e.window) else { return };
+                let want = |is: bool| match d[0] { 0 => false, 1 => true, _ => !is };
+                if d[1..3].contains(&self.a_full) {
+                    self.set_full(i, want(self.clients[i].full.is_some()));
+                }
+                if (d[1..3].contains(&self.a_maxv) || d[1..3].contains(&self.a_maxh)) && want(self.clients[i].saved.is_some()) != self.clients[i].saved.is_some() {
+                    self.toggle_max(i);
+                }
+            }
             _ => {}
         }
     }
@@ -257,6 +394,12 @@ impl Wm {
         // on the screen it asks for, or else where the mouse is
         let own = gx <= 0 && gy <= 0;
         let on = if own { self.ui.screen_in_use() } else { self.ui.screen_at(gx + w / 2, gy + h / 2) };
+        // some ask for the whole screen from the start; older ones do it by
+        // being as large as it, with a wish for no frame
+        let bare = self.prop(win, self.a_motif).get(..3).is_some_and(|m| m[0] & 2 != 0 && m[2] == 0);
+        let wish = self.prop(win, self.a_state);
+        let full = wish.contains(&self.a_full) || bare && w >= on.w && h >= on.h;
+        let max = wish.contains(&self.a_maxv) && wish.contains(&self.a_maxh);
         let room = self.ui.free(on);
         let (top, sh, sw) = (room.y, room.h, room.w);
         // no larger than the screen has room for
@@ -294,10 +437,17 @@ impl Wm {
         let _ = c.map_window(win);
         let _ = c.map_window(frame);
         let title = self.title_of(win);
-        self.clients.push(Client { win, frame, x, y, w, h, title, saved: None, hidden: false });
+        self.clients.push(Client { win, frame, x, y, w, h, title, saved: None, hidden: false, full: None });
         let i = self.clients.len() - 1;
+        self.say_state(i);
         self.notify(i);
         self.focus(i);
+        if max {
+            self.toggle_max(i);
+        }
+        if full {
+            self.set_full(i, true);
+        }
         if !self.quiet {
             dtchime::play(dtchime::On::Open);
         }
@@ -309,6 +459,8 @@ impl Wm {
         if reparent {
             let _ = self.ui.conn.reparent_window(c.win, self.ui.root, c.x as i16, c.y as i16);
             let _ = self.ui.conn.change_save_set(SetMode::DELETE, c.win);
+            let _ = self.ui.conn.delete_property(c.win, self.a_state);
+            let _ = self.ui.conn.change_property32(PropMode::REPLACE, c.win, self.a_wm_state, self.a_wm_state, &[0, 0]);
         }
         let _ = self.ui.conn.destroy_window(c.frame);
         if self.active == Some(c.win) {
@@ -328,8 +480,12 @@ impl Wm {
         if self.clients[i].hidden {
             self.clients[i].hidden = false;
             let _ = self.ui.conn.map_window(self.clients[i].frame);
+            self.say_state(i);
         }
         self.active = Some(win);
+        if self.over_main() {
+            self.publish(); // so that the panel knows before it is covered
+        }
         let _ = self.ui.conn.configure_window(self.clients[i].frame, &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE));
         let _ = self.ui.conn.set_input_focus(InputFocus::POINTER_ROOT, win, x11rb::CURRENT_TIME);
         if let Some(j) = old.and_then(|o| self.by_win(o)) {
@@ -344,6 +500,12 @@ impl Wm {
     fn apply(&self, i: usize) {
         let c = &self.clients[i];
         let conn = &self.ui.conn;
+        if c.full.is_some() {
+            let all = ConfigureWindowAux::new().width(c.w as u32).height(c.h as u32);
+            let _ = conn.configure_window(c.frame, &all.x(c.x).y(c.y));
+            let _ = conn.configure_window(c.win, &all.x(0).y(0));
+            return self.notify(i);
+        }
         let _ = conn.configure_window(c.frame, &ConfigureWindowAux::new().x(c.x).y(c.y).width((c.w + 2 * B) as u32).height((c.h + T + 2 * B) as u32));
         let _ = conn.configure_window(c.win, &ConfigureWindowAux::new().x(B).y(B + T).width(c.w as u32).height(c.h as u32));
         self.notify(i);
@@ -351,14 +513,15 @@ impl Wm {
 
     fn notify(&self, i: usize) {
         let c = &self.clients[i];
+        let (dx, dy) = if c.full.is_some() { (0, 0) } else { (B, B + T) };
         let ev = ConfigureNotifyEvent {
             response_type: CONFIGURE_NOTIFY_EVENT,
             sequence: 0,
             event: c.win,
             window: c.win,
             above_sibling: x11rb::NONE,
-            x: (c.x + B) as i16,
-            y: (c.y + B + T) as i16,
+            x: (c.x + dx) as i16,
+            y: (c.y + dy) as i16,
             width: c.w as u16,
             height: c.h as u16,
             border_width: 0,
@@ -371,6 +534,9 @@ impl Wm {
         let m = e.value_mask;
         if let Some(i) = self.by_win(e.window) {
             let c = &mut self.clients[i];
+            if c.full.is_some() {
+                return self.apply(i);
+            }
             if m.contains(ConfigWindow::WIDTH) {
                 c.w = (e.width as i32).max(40);
             }
@@ -430,9 +596,12 @@ impl Wm {
                     let c = &mut self.clients[i];
                     c.x = rx - dx;
                     c.y = (ry - dy).clamp(room.y, room.bottom() - T);
-                    c.saved = None;
+                    let was = c.saved.take().is_some();
                     let _ = self.ui.conn.configure_window(frame, &ConfigureWindowAux::new().x(c.x).y(c.y));
                     self.notify(i);
+                    if was {
+                        self.say_state(i);
+                    }
                 }
             }
             Drag::Resize { frame, sx, sy, w, h } => {
@@ -440,9 +609,12 @@ impl Wm {
                     let c = &mut self.clients[i];
                     c.w = (w + rx - sx).max(120);
                     c.h = (h + ry - sy).max(60);
-                    c.saved = None;
+                    let was = c.saved.take().is_some();
                     self.apply(i);
                     self.draw(i);
+                    if was {
+                        self.say_state(i);
+                    }
                 }
             }
             Drag::None => {}
@@ -451,6 +623,7 @@ impl Wm {
 
     fn minimize(&mut self, i: usize) {
         self.clients[i].hidden = true;
+        self.say_state(i);
         let _ = self.ui.conn.unmap_window(self.clients[i].frame);
         if self.active == Some(self.clients[i].win) {
             self.active = None;
@@ -491,6 +664,7 @@ impl Wm {
             (Action::Close, Some(i)) => self.close(self.clients[i].win),
             (Action::Minimize, Some(i)) => self.minimize(i),
             (Action::Maximize, Some(i)) => self.toggle_max(i),
+            (Action::Full, Some(i)) => self.set_full(i, self.clients[i].full.is_none()),
             _ => {}
         }
     }
@@ -505,6 +679,9 @@ impl Wm {
                 continue;
             }
             let c = &mut self.clients[i];
+            if c.full.is_some() {
+                continue;
+            }
             c.y = (c.y + by).clamp(top, top + room - T);
             if let Some(s) = &mut c.saved {
                 s.1 = (s.1 + by).max(top);
@@ -516,8 +693,16 @@ impl Wm {
     /// Screens came, went or changed: every window has to be on one, and
     /// those that filled theirs fill it again.
     fn screens_moved(&mut self) {
+        self.say_room();
         for i in 0..self.clients.len() {
             let c = &self.clients[i];
+            if c.full.is_some() {
+                let s = self.ui.screen_at(c.x + c.w / 2, c.y + c.h / 2);
+                let c = &mut self.clients[i];
+                (c.x, c.y, c.w, c.h) = (s.x, s.y, s.w, s.h);
+                self.apply(i);
+                continue;
+            }
             let room = self.ui.free(self.ui.screen_at(c.x + c.w / 2, c.y + T));
             let c = &mut self.clients[i];
             let was = (c.x, c.y, c.w, c.h);
@@ -571,6 +756,9 @@ impl Wm {
 
     fn toggle_max(&mut self, i: usize) {
         let c = &self.clients[i];
+        if c.full.is_some() {
+            return;
+        }
         let room = self.ui.free(self.ui.screen_at(c.x + c.w / 2, c.y + c.h / 2));
         let c = &mut self.clients[i];
         if let Some((x, y, w, h)) = c.saved.take() {
@@ -579,6 +767,7 @@ impl Wm {
             c.saved = Some((c.x, c.y, c.w, c.h));
             (c.x, c.y, c.w, c.h) = (room.x, room.y, room.w - 2 * B, room.h - T - 2 * B);
         }
+        self.say_state(i);
         self.apply(i);
         self.draw(i);
     }
@@ -601,6 +790,9 @@ impl Wm {
 
     fn draw(&self, i: usize) {
         let c = &self.clients[i];
+        if c.full.is_some() {
+            return;
+        }
         let ui = &self.ui;
         let f = c.frame;
         let (fw, fh) = (c.w + 2 * B, c.h + T + 2 * B);

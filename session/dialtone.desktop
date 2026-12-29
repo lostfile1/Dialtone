@@ -3,3 +3,4 @@ Name=Dialtone
 Comment=Dialtone desktop and 2D worlds
 Exec=/usr/local/bin/dialtone-session
 Type=Application
+DesktopNames=Dialtone

@@ -57,6 +57,10 @@ fn themes(d: &Path) -> Vec<PathBuf> {
 
 /// Every file that could be the icon of that name, the best first.
 fn find(name: &str) -> Vec<PathBuf> {
+    find_in(name, None)
+}
+/// The same, first in a folder that a program has for its own.
+fn find_in(name: &str, own: Option<&Path>) -> Vec<PathBuf> {
     if name.starts_with('/') {
         return vec![name.into()];
     }
@@ -66,13 +70,19 @@ fn find(name: &str) -> Vec<PathBuf> {
     // some give the name of a file where a plain name should be
     let bare = KINDS.iter().find_map(|k| name.strip_suffix(k)?.strip_suffix('.')).unwrap_or(name);
     let mut out = vec![];
-    let mut dirs: Vec<PathBuf> = vec![dtui::home().join(".icons")];
+    if let Some(d) = own {
+        out.extend(KINDS.iter().map(|x| d.join(format!("{bare}.{x}"))).filter(|p| p.is_file()));
+        if !out.is_empty() {
+            return out;
+        }
+    }
+    let mut dirs: Vec<PathBuf> = own.map(Path::to_path_buf).into_iter().chain([dtui::home().join(".icons")]).collect();
     dirs.extend(crate::data_dirs().into_iter().map(|d| d.join("icons")));
     // the size we draw at first, then larger ones, then small
     let sizes = ["32x32", "48x48", "64x64", "scalable", "128x128", "256x256", "512x512", "32", "48", "64", "24x24", "22x22", "16x16"];
     for t in dirs.iter().flat_map(|d| themes(d)) {
         for s in sizes {
-            for k in ["apps", "legacy", "categories", "devices", "places", "mimetypes"] {
+            for k in ["apps", "legacy", "categories", "devices", "places", "mimetypes", "status", "actions", "panel"] {
                 // most put the size first; some the kind
                 let two = [t.join(s).join(k), t.join(k).join(s)];
                 for d in two.iter().filter(|d| d.is_dir()) {
@@ -237,6 +247,17 @@ impl Picture {
     }
     pub fn named(icon: &str) -> Picture {
         Picture(find(icon).iter().find_map(|p| read(p).ok()))
+    }
+    pub fn none() -> Picture {
+        Picture(None)
+    }
+    pub fn of_points(w: usize, h: usize, px: &[u32]) -> Picture {
+        Picture((px.len() == w * h && w > 0).then(|| shrink(w, h, px, 32)))
+    }
+    /// By name, first in a folder of the program's own. None if there is none.
+    pub fn named_in(icon: &str, dir: &str) -> Option<Picture> {
+        let own = Some(Path::new(dir)).filter(|d| d.is_absolute());
+        find_in(icon, own).iter().find_map(|p| read(p).ok()).map(|p| Picture(Some(p)))
     }
     /// The icon that a window of any program has set for itself.
     pub fn of_window(ui: &Ui, win: Window) -> Option<Picture> {

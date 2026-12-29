@@ -29,6 +29,8 @@ pub const PANEL_H: u16 = 30;
 pub const PANEL_SELECTION: &str = "_DT_PANEL";
 /// Held while the screensaver or the lock is up.
 pub const SAVER_ON: &str = "_DT_SAVER_ON";
+/// 1 on the root window while something has the whole main screen.
+pub const FULL_ON: &str = "_DT_FULL";
 pub const NOTICE_PROPERTY: &str = "_DT_NOTICES";
 
 /// Where clicking a notice takes you.
@@ -360,18 +362,25 @@ impl Ui {
     /// on the root window, which the panel takes away as it reads it; with
     /// no panel running nothing is left behind.
     pub fn notify(&self, title: &str, text: &str, go: Go) {
-        let owner = self.conn.get_selection_owner(self.atom(PANEL_SELECTION)).ok().and_then(|c| c.reply().ok()).map_or(0, |r| r.owner);
-        if owner == 0 {
-            return;
-        }
-        let clean = |s: &str, n: usize| s.chars().map(|c| if c.is_control() { ' ' } else { c }).take(n).collect::<String>();
         let go = match go {
             Go::Nowhere => "-".to_string(),
             Go::Mail => "mail".to_string(),
             Go::Calendar => "calendar".to_string(),
             Go::Window(w) => w.to_string(),
         };
-        let line = format!("{go}\t{}\t{}\n", clean(title, 60), clean(text, 300));
+        self.leave_notice(title, text, &go)
+    }
+    /// A click on this one opens a folder.
+    pub fn notify_folder(&self, title: &str, text: &str, dir: &std::path::Path) {
+        self.leave_notice(title, text, &format!("folder={}", dir.display()))
+    }
+    fn leave_notice(&self, title: &str, text: &str, go: &str) {
+        let owner = self.conn.get_selection_owner(self.atom(PANEL_SELECTION)).ok().and_then(|c| c.reply().ok()).map_or(0, |r| r.owner);
+        if owner == 0 {
+            return;
+        }
+        let clean = |s: &str, n: usize| s.chars().map(|c| if c.is_control() { ' ' } else { c }).take(n).collect::<String>();
+        let line = format!("{}\t{}\t{}\n", clean(go, 2000), clean(title, 60), clean(text, 300));
         let _ = self.conn.change_property8(PropMode::APPEND, self.root, self.atom(NOTICE_PROPERTY), self.atom("UTF8_STRING"), line.as_bytes());
     }
 
@@ -387,6 +396,11 @@ impl Ui {
     /// Is the screensaver or the lock up?
     pub fn saver_on(&self) -> bool {
         self.conn.get_selection_owner(self.atom(SAVER_ON)).ok().and_then(|c| c.reply().ok()).is_some_and(|r| r.owner != 0)
+    }
+
+    /// Has some window the whole of the main screen?
+    pub fn full_on(&self) -> bool {
+        self.conn.get_property(false, self.root, self.atom(FULL_ON), AtomEnum::CARDINAL, 0, 1).ok().and_then(|c| c.reply().ok()).and_then(|r| r.value32().and_then(|mut v| v.next())) == Some(1)
     }
 
     pub fn flush(&self) {

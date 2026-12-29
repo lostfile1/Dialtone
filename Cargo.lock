@@ -202,7 +202,7 @@ dependencies = [
 
 [[package]]
 name = "dialtoned"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "dtnet",
  "libc",
@@ -225,7 +225,7 @@ dependencies = [
 
 [[package]]
 name = "dtapps"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "dtlaunch",
  "dtui",
@@ -234,7 +234,7 @@ dependencies = [
 
 [[package]]
 name = "dtbot"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "dtnet",
  "proto",
@@ -242,8 +242,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "dtbus"
+version = "0.9.0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "dtcal"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "dtdates",
  "dtnet",
@@ -254,14 +261,14 @@ dependencies = [
 
 [[package]]
 name = "dtchime"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "dtui",
 ]
 
 [[package]]
 name = "dtdates"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "dtnet",
  "dtui",
@@ -273,7 +280,7 @@ dependencies = [
 
 [[package]]
 name = "dtdesk"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "dtlaunch",
  "dtui",
@@ -283,7 +290,7 @@ dependencies = [
 
 [[package]]
 name = "dtfiles"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "dtlaunch",
  "dtui",
@@ -293,7 +300,7 @@ dependencies = [
 
 [[package]]
 name = "dtfurn"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "dtnet",
  "dtui",
@@ -303,7 +310,7 @@ dependencies = [
 
 [[package]]
 name = "dtlaunch"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "dtui",
  "dtwall",
@@ -315,8 +322,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "dtlink"
+version = "0.9.0"
+dependencies = [
+ "dtbus",
+ "dtui",
+ "x11rb",
+]
+
+[[package]]
 name = "dtmail"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "dtnet",
  "dtui",
@@ -326,7 +342,7 @@ dependencies = [
 
 [[package]]
 name = "dtnet"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "png 0.17.16",
  "proto",
@@ -336,7 +352,7 @@ dependencies = [
 
 [[package]]
 name = "dtnote"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "dtui",
  "x11rb",
@@ -344,7 +360,7 @@ dependencies = [
 
 [[package]]
 name = "dtpaint"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "dtui",
  "dtwall",
@@ -354,10 +370,13 @@ dependencies = [
 
 [[package]]
 name = "dtpanel"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
+ "dtbus",
  "dtchime",
  "dtlaunch",
+ "dtlink",
+ "dtsaver",
  "dtui",
  "libc",
  "x11rb",
@@ -365,7 +384,7 @@ dependencies = [
 
 [[package]]
 name = "dtsaver"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "dtui",
  "getrandom",
@@ -376,7 +395,7 @@ dependencies = [
 
 [[package]]
 name = "dtsettings"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "dtchime",
  "dtnet",
@@ -387,8 +406,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "dtshot"
+version = "0.9.0"
+dependencies = [
+ "dtui",
+ "libc",
+ "png 0.17.16",
+ "x11rb",
+]
+
+[[package]]
 name = "dtsound"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "libc",
  "symphonia",
@@ -396,7 +425,7 @@ dependencies = [
 
 [[package]]
 name = "dtsync"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "dtdates",
  "dtnet",
@@ -410,14 +439,14 @@ dependencies = [
 
 [[package]]
 name = "dtui"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "x11rb",
 ]
 
 [[package]]
 name = "dtwall"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "dtui",
  "jpeg-decoder",
@@ -427,7 +456,7 @@ dependencies = [
 
 [[package]]
 name = "dtwidgets"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "dtnet",
  "dtsound",
@@ -439,7 +468,7 @@ dependencies = [
 
 [[package]]
 name = "dtwm"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "dtchime",
  "dtui",
@@ -449,7 +478,7 @@ dependencies = [
 
 [[package]]
 name = "dtworld"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "dtchime",
  "dtdates",
@@ -904,7 +933,7 @@ dependencies = [
 
 [[package]]
 name = "proto"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "chacha20poly1305",
  "ed25519-dalek",

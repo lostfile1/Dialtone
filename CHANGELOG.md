@@ -1,5 +1,23 @@
 # What's new
 
+## 0.9.0
+
+**What a desktop needs every day**
+
+- **Shut down, restart and sleep**: Dial > Shut Down. If you have a passphrase, the screen
+  is locked before the computer sleeps.
+- **Sound**: how loud, the microphone and where it plays, from the panel. The keys for it
+  work, and so does the wheel over the icon.
+- **Network**: see what you are connected to, and join, leave or forget Wi-Fi. Needs
+  NetworkManager.
+- **Battery and brightness**, with a warning when it runs low and the keys for brightness.
+- **Notices from other programs**, with their pictures and buttons.
+- **Tray icons** and their menus, of the new kind and the old.
+- **Full screen** for films, games and browsers. The panel, the screensaver and pop-ups
+  stay away meanwhile. Alt+F11 does it to any window.
+- **Pictures of the screen**: Print Screen for all of it, with Alt for a window, with Shift
+  for a part. They are in Pictures/Screenshots and can be pasted.
+
 ## 0.8.0
 
 **The whole desktop in a window**
