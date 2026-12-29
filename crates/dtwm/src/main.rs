@@ -10,7 +10,7 @@
 //! Ctrl+Alt+A add a shortcut, Ctrl+Alt+D show the desktop,
 //! Ctrl+Alt+L lock the screen.
 
-use dtui::{pal, Bars, Res, Theme, Ui, PANEL_H};
+use dtui::{Area, pal, Bars, Res, Theme, Ui, PANEL_H};
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::*;
 use x11rb::protocol::Event;
@@ -44,6 +44,8 @@ struct Wm {
     active: Option<Window>,
     drag: Drag,
     cascade: i32,
+    /// no sounds for windows that were open already
+    quiet: bool,
     a_delete: Atom,
     a_protocols: Atom,
     a_net_name: Atom,
@@ -119,7 +121,10 @@ fn main() -> Res<()> {
         active: None,
         drag: Drag::None,
         cascade: 0,
+        quiet: false,
     };
+    wm.ui.watch_screens();
+    wm.adopt();
     wm.publish();
     wm.ui.flush();
     loop {
@@ -158,6 +163,12 @@ impl Wm {
     }
 
     fn handle(&mut self, ev: Event) {
+        if self.ui.screens_changed(&ev) {
+            if self.ui.other_size() {
+                dtui::begin_again(&[]);
+            }
+            return self.screens_moved();
+        }
         match ev {
             Event::MapRequest(e) => self.manage(e.window),
             Event::ConfigureRequest(e) => self.configure_request(e),
@@ -180,6 +191,9 @@ impl Wm {
             }
             Event::PropertyNotify(e) if e.window == self.ui.root => {
                 if e.atom == self.a_reload {
+                    if self.ui.other_size() {
+                        dtui::begin_again(&[]);
+                    }
                     let old = self.ui.theme;
                     self.ui.theme = Theme::load();
                     // the desktop itself is looked after by dtdesk
@@ -238,15 +252,19 @@ impl Wm {
         }
         let Some(g) = c.get_geometry(win).ok().and_then(|r| r.reply().ok()) else { return };
         let (mut w, mut h) = (g.width as i32, g.height as i32);
-        let (top, sh) = self.ui.theme.room(self.ui.sh as i32);
-        let sw = self.ui.sw as i32;
+        let (gx, gy) = (g.x as i32, g.y as i32);
+        // on the screen it asks for, or else where the mouse is
+        let own = gx <= 0 && gy <= 0;
+        let on = if own { self.ui.screen_in_use() } else { self.ui.screen_at(gx + w / 2, gy + h / 2) };
+        let room = self.ui.free(on);
+        let (top, sh, sw) = (room.y, room.h, room.w);
         // no larger than the screen has room for
         if w > sw - 2 * B || h > sh - T - 2 * B {
             (w, h) = (w.min(sw - 2 * B).max(80), h.min(sh - T - 2 * B).max(60));
             let _ = c.configure_window(win, &ConfigureWindowAux::new().width(w as u32).height(h as u32));
         }
-        let (mut x, mut y) = (g.x as i32, g.y as i32);
-        if x <= 0 && y <= 0 {
+        let (mut x, mut y) = (gx, gy);
+        if own {
             // centre big windows, cascade the rest
             let off = 24 * (self.cascade % 8);
             self.cascade += 1;
@@ -255,6 +273,7 @@ impl Wm {
             if w > sw * 2 / 3 {
                 x = ((sw - w - 2 * B) / 2).max(0);
             }
+            x += room.x;
         }
         y = y.max(top);
         let Ok(frame) = self.ui.window(
@@ -278,7 +297,9 @@ impl Wm {
         let i = self.clients.len() - 1;
         self.notify(i);
         self.focus(i);
-        dtchime::play(dtchime::On::Open);
+        if !self.quiet {
+            dtchime::play(dtchime::On::Open);
+        }
     }
 
     fn unmanage(&mut self, i: usize, reparent: bool) {
@@ -404,10 +425,10 @@ impl Wm {
         match self.drag {
             Drag::Move { frame, dx, dy } => {
                 if let Some(i) = self.by_frame(frame) {
-                    let (top, room) = self.ui.theme.room(self.ui.sh as i32);
+                    let room = self.ui.free(self.ui.screen_at(rx, ry));
                     let c = &mut self.clients[i];
                     c.x = rx - dx;
-                    c.y = (ry - dy).clamp(top, top + room - T);
+                    c.y = (ry - dy).clamp(room.y, room.bottom() - T);
                     c.saved = None;
                     let _ = self.ui.conn.configure_window(frame, &ConfigureWindowAux::new().x(c.x).y(c.y));
                     self.notify(i);
@@ -475,9 +496,13 @@ impl Wm {
 
     /// The panel went to the other edge: windows make way.
     fn panel_moved(&mut self) {
-        let (top, room) = self.ui.theme.room(self.ui.sh as i32);
-        let by = if top > 0 { PANEL_H as i32 } else { -(PANEL_H as i32) };
+        let main = self.ui.main();
+        let Area { y: top, h: room, .. } = self.ui.free(main);
+        let by = if self.ui.theme.top { PANEL_H as i32 } else { -(PANEL_H as i32) };
         for i in 0..self.clients.len() {
+            if self.ui.screen_at(self.clients[i].x + self.clients[i].w / 2, self.clients[i].y + T) != main {
+                continue;
+            }
             let c = &mut self.clients[i];
             c.y = (c.y + by).clamp(top, top + room - T);
             if let Some(s) = &mut c.saved {
@@ -485,6 +510,51 @@ impl Wm {
             }
             self.apply(i);
         }
+    }
+
+    /// Screens came, went or changed: every window has to be on one, and
+    /// those that filled theirs fill it again.
+    fn screens_moved(&mut self) {
+        for i in 0..self.clients.len() {
+            let c = &self.clients[i];
+            let room = self.ui.free(self.ui.screen_at(c.x + c.w / 2, c.y + T));
+            let c = &mut self.clients[i];
+            let was = (c.x, c.y, c.w, c.h);
+            if c.saved.is_some() {
+                (c.x, c.y, c.w, c.h) = (room.x, room.y, room.w - 2 * B, room.h - T - 2 * B);
+            } else {
+                (c.w, c.h) = (c.w.min(room.w - 2 * B).max(80), c.h.min(room.h - T - 2 * B).max(60));
+                (c.x, c.y) = room.hold(c.x, c.y, c.w + 2 * B, c.h + T + 2 * B);
+            }
+            if was != (c.x, c.y, c.w, c.h) {
+                self.apply(i);
+                self.draw(i);
+            }
+        }
+    }
+
+    /// Take over windows that were there before us, in the order they lie.
+    fn adopt(&mut self) {
+        let hidden: Vec<u32> = self.ui.conn.get_property(false, self.ui.root, self.a_minimized, AtomEnum::WINDOW, 0, 1024).ok().and_then(|c| c.reply().ok()).and_then(|r| r.value32().map(|v| v.collect())).unwrap_or_default();
+        let Some(t) = self.ui.conn.query_tree(self.ui.root).ok().and_then(|r| r.reply().ok()) else { return };
+        self.quiet = true;
+        for w in t.children {
+            let seen = self.ui.conn.get_window_attributes(w).ok().and_then(|r| r.reply().ok()).is_some_and(|a| !a.override_redirect && a.class == WindowClass::INPUT_OUTPUT && a.map_state != MapState::UNMAPPED);
+            if !seen {
+                continue;
+            }
+            // where it was is where its frame would leave it again
+            if let Some(g) = self.ui.conn.get_geometry(w).ok().and_then(|r| r.reply().ok()).filter(|g| g.x > 0 || g.y > 0) {
+                let _ = self.ui.conn.configure_window(w, &ConfigureWindowAux::new().x((g.x as i32 - B).max(1)).y((g.y as i32 - B - T).max(1)));
+            }
+            self.manage(w);
+        }
+        for i in 0..self.clients.len() {
+            if hidden.contains(&self.clients[i].win) {
+                self.minimize(i);
+            }
+        }
+        self.quiet = false;
     }
 
     /// Where the close, maximise and minimise buttons begin.
@@ -499,14 +569,14 @@ impl Wm {
     }
 
     fn toggle_max(&mut self, i: usize) {
-        let (top, sh) = self.ui.theme.room(self.ui.sh as i32);
-        let sw = self.ui.sw as i32;
+        let c = &self.clients[i];
+        let room = self.ui.free(self.ui.screen_at(c.x + c.w / 2, c.y + c.h / 2));
         let c = &mut self.clients[i];
         if let Some((x, y, w, h)) = c.saved.take() {
             (c.x, c.y, c.w, c.h) = (x, y, w, h);
         } else {
             c.saved = Some((c.x, c.y, c.w, c.h));
-            (c.x, c.y, c.w, c.h) = (0, top, sw - 2 * B, sh - T - 2 * B);
+            (c.x, c.y, c.w, c.h) = (room.x, room.y, room.w - 2 * B, room.h - T - 2 * B);
         }
         self.apply(i);
         self.draw(i);

@@ -174,7 +174,7 @@ impl App {
             let k = format!("file {} {fit:?} {}", p.display(), self.ui.theme.desk);
             if !self.thumbs.contains_key(&k) {
                 self.thumbs.retain(|k, _| !k.starts_with("file "));
-                let (sw, sh) = (self.ui.sw as usize, self.ui.sh as usize);
+                let (sw, sh) = (self.ui.main().w as usize, self.ui.main().h as usize);
                 let px = match Wall::Picture(p, fit).draw(sw, sh, &self.ui.theme) {
                     Ok(px) => dtwall::place(&dtwall::Image { w: sw, h: sh, px }, 160, 100, Fit::Whole, self.ui.theme.show(pal::DARK)),
                     Err(e) => {
@@ -453,9 +453,19 @@ impl App {
         self.row(M, y + 20, 130, &["24 hour", "12 hour"], !t.clock24 as usize);
         self.words(M + 320, y, "The day beside it");
         self.row(M + 320, y + 20, 130, &["Not shown", "Shown"], t.date as usize);
-        self.faint(M, y + 64, "These need the Dialtone desktop. In another one, its own windows and panel stay as they are.", 2);
+        self.words(M, y + 70, "Size of everything");
+        self.row(M, y + 90, 130, &["Automatic", "Normal", "Double", "Triple"], size());
+        self.faint(M, y + 128, "Size is for screens with very small points. Programs that are open change when you open them again. These need the Dialtone desktop. In another one, its own windows and panel stay as they are.", 3);
     }
     pub fn click_windows(&mut self, x: i32, y: i32) {
+        if let Some(i) = self.hit(x, y, M, TOP + 22 + 5 * 38 + 14 + 160, 130, 4) {
+            dtui::set_setting("size", ["auto", "1", "2", "3"][i]);
+            self.ui.announce_settings();
+            if self.ui.other_size() {
+                dtui::begin_again(&["--windows"]);
+            }
+            return;
+        }
         let i = (y - TOP - 22).div_euclid(38);
         if (0..5).contains(&i) {
             dtui::set_setting("bars", BARS[i as usize].0);
@@ -469,6 +479,11 @@ impl App {
             }
         }
     }
+}
+
+/// Which of the buttons for the size is in.
+fn size() -> usize {
+    dtui::setting("size").and_then(|s| s.parse().ok()).filter(|k| (1..=3).contains(k)).unwrap_or(0)
 }
 
 struct Cursor2;

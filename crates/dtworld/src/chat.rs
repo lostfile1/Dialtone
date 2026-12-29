@@ -45,12 +45,12 @@ impl App {
                 if let Some(r) = self.ui.conn.translate_coordinates(self.win, self.ui.root, 0, 0).ok().and_then(|c| c.reply().ok()) {
                     self.pos = (r.dst_x as i32, r.dst_y as i32);
                 }
-                let (top, room) = self.ui.theme.room(self.ui.sh as i32);
-                let (sw, sh) = (self.ui.sw as i32, top + room);
+                let on = self.ui.free(self.ui.screen_at(self.pos.0 + self.w / 2, self.pos.1 + self.h / 2));
+                let (sw, sh) = (on.right(), on.bottom());
                 let x = self.pos.0 + self.w + 8;
                 let room = sw - x - 12;
-                let (x, w) = if room >= 280 { (x, room.min(460)) } else { ((sw - 352).max(1), 340) };
-                let y = (self.pos.1 - 28).clamp(1, (sh - 200).max(1));
+                let (x, w) = if room >= 280 { (x, room.min(460)) } else { ((sw - 352).max(on.x + 1), 340) };
+                let y = (self.pos.1 - 28).clamp(on.y + 1, (sh - 200).max(on.y + 1));
                 let h = self.h.min(sh - y - 36).max(160);
                 let _ = self.ui.conn.configure_window(self.chat.win, &ConfigureWindowAux::new().x(x).y(y).width(w as u32).height(h as u32));
             }

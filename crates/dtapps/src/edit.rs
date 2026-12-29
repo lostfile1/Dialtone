@@ -65,7 +65,7 @@ impl Edit {
             self.note = "It needs a name and something to run.".into();
             return false;
         }
-        s.at = self.desktop.then(|| s.at.unwrap_or_else(|| dtlaunch::free_spot(&dtlaunch::load(), ui.sw as i32, ui.sh as i32)));
+        s.at = self.desktop.then(|| s.at.unwrap_or_else(|| dtlaunch::free_spot(&dtlaunch::load(), ui.main().w, ui.main().h)));
         s.menu = self.menu;
         let was = self.was.clone().unwrap_or_else(|| s.command.clone());
         match dtlaunch::change(&was, s) {

@@ -4,7 +4,6 @@
 use std::error::Error;
 use x11rb::connection::{Connection, RequestConnection as _};
 use x11rb::protocol::xproto::*;
-use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
 
 pub use x11rb;
@@ -12,11 +11,15 @@ pub use x11rb;
 mod choose;
 mod icons;
 mod pets;
+mod scale;
+mod screens;
 mod text;
 mod theme;
 pub use choose::*;
 pub use icons::*;
 pub use pets::*;
+pub use scale::Conn;
+pub use screens::*;
 pub use text::{row_of, rows, Clip, Text};
 pub use theme::*;
 
@@ -86,7 +89,9 @@ pub fn wrap(text: &str, cols: usize) -> Vec<String> {
 
 /// Start a program in the background, detached from us.
 pub fn spawn(cmd: &str) {
-    let _ = std::process::Command::new("sh").arg("-c").arg(format!("({cmd}\n) >/dev/null 2>&1 &")).status();
+    let mut c = std::process::Command::new("sh");
+    tell_others(&mut c);
+    let _ = c.arg("-c").arg(format!("({cmd}\n) >/dev/null 2>&1 &")).status();
 }
 
 /// Let menu entries and shortcuts find the other Dialtone programs that
@@ -99,12 +104,15 @@ pub fn add_own_dir_to_path() {
 }
 
 pub struct Ui {
-    pub conn: RustConnection,
+    pub conn: Conn,
     pub root: Window,
     pub depth: u8,
     pub visual: Visualid,
+    /// all of the desktop, over every screen
     pub sw: u16,
     pub sh: u16,
+    /// the screens it is on, the main one first
+    pub screens: Vec<Area>,
     pub gc: Gcontext,
     /// character cell width / height and baseline offset of the font
     pub cw: i16,
@@ -119,7 +127,8 @@ pub type Res<T> = Result<T, Box<dyn Error>>;
 
 impl Ui {
     pub fn new() -> Res<Ui> {
-        let (conn, n) = x11rb::connect(None)?;
+        let (conn, n) = Conn::open(size_for)?;
+        keep_size(conn.size());
         let s = &conn.setup().roots[n];
         let (root, depth, visual, sw, sh) = (s.root, s.root_depth, s.root_visual, s.width_in_pixels, s.height_in_pixels);
         let font = conn.generate_id()?;
@@ -150,20 +159,24 @@ impl Ui {
         });
         let gc = conn.generate_id()?;
         conn.create_gc(gc, root, &CreateGCAux::new().font(font).graphics_exposures(0))?;
-        Ok(Ui {
+        conn.set_font(font, q.max_bounds.character_width.max(1) as i32, (q.font_ascent + q.font_descent) as i32, q.font_ascent as i32);
+        let mut ui = Ui {
             conn,
             root,
             depth,
             visual,
             sw,
             sh,
+            screens: vec![],
             gc,
             cw: q.max_bounds.character_width.max(1),
             ch: q.font_ascent + q.font_descent,
             ascent: q.font_ascent,
             theme: Theme::load(),
             glyphs,
-        })
+        };
+        ui.look_at_screens();
+        Ok(ui)
     }
 
     pub fn atom(&self, name: &str) -> Atom {
@@ -279,6 +292,20 @@ impl Ui {
         for (i, part) in px.chunks(w * rows).enumerate() {
             let data: Vec<u8> = part.iter().flat_map(|p| p.to_le_bytes()).collect();
             let _ = self.conn.put_image(ImageFormat::Z_PIXMAP, d, self.gc, w as u16, (part.len() / w) as u16, x as i16, (y + (i * rows) as i32) as i16, 0, self.depth, &data);
+        }
+    }
+
+    /// The same for a picture that has a point for each real one, however
+    /// large everything else is. `w` is its real width.
+    pub fn sharp_picture(&self, d: Drawable, x: i32, y: i32, w: usize, px: &[u32]) {
+        if w == 0 || !self.plain_pixels() {
+            return;
+        }
+        let (c, k) = (self.conn.raw(), self.conn.size());
+        let rows = (c.maximum_request_bytes().saturating_sub(64) / (w * 4)).clamp(1, 256);
+        for (i, part) in px.chunks(w * rows).enumerate() {
+            let data: Vec<u8> = part.iter().flat_map(|p| p.to_le_bytes()).collect();
+            let _ = c.put_image(ImageFormat::Z_PIXMAP, d, self.gc, w as u16, (part.len() / w) as u16, (x * k) as i16, (y * k + (i * rows) as i32) as i16, 0, self.depth, &data);
         }
     }
 

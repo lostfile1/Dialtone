@@ -61,12 +61,25 @@ fn main() -> Res<()> {
         ui.conn.change_window_attributes(ui.root, &ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE))?;
     }
     let mut d = Desk { ui, all: vec![], icons: vec![], pics: HashMap::new(), sel: None, drag: None, last: (0, usize::MAX), menu: None, wall: None, behind: 0, points: vec![] };
+    d.ui.watch_screens();
     d.hang();
     d.reload();
     loop {
         d.ui.flush();
-        match d.ui.conn.wait_for_event()? {
+        let ev = d.ui.conn.wait_for_event()?;
+        if d.ui.screens_changed(&ev) {
+            if d.ui.other_size() {
+                dtui::begin_again(&[]);
+            }
+            d.wall = None;
+            d.hang();
+            d.reload();
+        }
+        match ev {
             Event::PropertyNotify(e) if e.atom == reload => {
+                if d.ui.other_size() {
+                    dtui::begin_again(&[]);
+                }
                 d.ui.theme = Theme::load();
                 d.hang();
                 d.reload();
@@ -123,7 +136,24 @@ impl Desk {
         }
         self.wall = now;
         let (w, h) = (self.ui.sw as usize, self.ui.sh as usize);
-        let px = if self.ui.plain_pixels() { wall.draw(w, h, &t) } else { Ok(vec![]) };
+        // each screen has all of it
+        let k = self.ui.conn.size();
+        let sharp = k > 1 && matches!(wall, Wall::Picture(..));
+        let px: Result<Vec<u32>, String> = if self.ui.plain_pixels() {
+            let mut all = vec![t.desk; w * h];
+            self.ui.screens.iter().try_for_each(|a| {
+                let part = wall.draw(a.w as usize, a.h as usize, &t)?;
+                for (row, line) in part.chunks_exact(a.w as usize).enumerate() {
+                    let at = (a.y as usize + row) * w + a.x as usize;
+                    if let Some(to) = all.get_mut(at..at + line.len()).filter(|_| a.x as usize + line.len() <= w) {
+                        to.copy_from_slice(line);
+                    }
+                }
+                Ok(())
+            }).map(|_| all)
+        } else {
+            Ok(vec![])
+        };
         let c = &self.ui.conn;
         let old = self.behind;
         self.behind = 0;
@@ -133,6 +163,14 @@ impl Desk {
                 let Ok(pix) = c.generate_id() else { return };
                 let _ = c.create_pixmap(self.ui.depth, pix, self.ui.root, w as u16, h as u16);
                 self.ui.picture(pix, 0, 0, w, &px);
+                if sharp {
+                    // a photograph as fine as the screen can show it
+                    for a in &self.ui.screens {
+                        if let Ok(px) = wall.draw((a.w * k) as usize, (a.h * k) as usize, &t) {
+                            self.ui.sharp_picture(pix, a.x, a.y, (a.w * k) as usize, &px);
+                        }
+                    }
+                }
                 let _ = c.change_window_attributes(self.ui.root, &ChangeWindowAttributesAux::new().background_pixmap(pix));
                 self.behind = pix;
                 self.points = px;
@@ -177,8 +215,8 @@ impl Desk {
 
     /// Where an icon is on the screen; reachable, if the screen got smaller.
     fn on_screen(&self, at: (i32, i32)) -> (i32, i32) {
-        let (top, room) = self.ui.theme.room(self.ui.sh as i32);
-        (at.0.clamp(0, (self.ui.sw as i32 - ICON_W).max(0)), top + at.1.clamp(0, (room - ICON_H).max(0)))
+        let a = self.ui.free(self.ui.main());
+        a.hold(a.x + at.0, a.y + at.1, ICON_W, ICON_H)
     }
 
     fn draw(&self, k: usize) {
@@ -227,8 +265,7 @@ impl Desk {
             None => vec!["Add a shortcut...".into(), "New sticky note".into(), "Widgets and pets...".into(), "Line up icons".into(), "Change background...".into(), "Look & Settings".into()],
         };
         let h = items.len() as i32 * self.row_h() + 8;
-        let x = x.min(self.ui.sw as i32 - MENU_W).max(0);
-        let y = y.min(self.ui.sh as i32 - h).max(0);
+        let (x, y) = self.ui.screen_at(x, y).hold(x, y, MENU_W, h);
         let mask = EventMask::EXPOSURE | EventMask::BUTTON_PRESS | EventMask::POINTER_MOTION | EventMask::KEY_PRESS;
         let Ok(win) = self.ui.window(x as i16, y as i16, MENU_W as u16, h as u16, pal::FACE, mask, true) else { return };
         let c = &self.ui.conn;
@@ -285,7 +322,7 @@ impl Desk {
             (None, 3) => {
                 let mut placed: Vec<Shortcut> = vec![];
                 for s in self.all.iter_mut().filter(|s| s.at.is_some()) {
-                    s.at = Some(dtlaunch::free_spot(&placed, self.ui.sw as i32, self.ui.sh as i32));
+                    s.at = Some(dtlaunch::free_spot(&placed, self.ui.main().w, self.ui.main().h));
                     placed.push(s.clone());
                 }
                 self.keep();
@@ -351,9 +388,9 @@ impl Desk {
         if !moved && (x - ox).abs() + (y - oy).abs() < 6 {
             return;
         }
-        let top = self.ui.theme.room(self.ui.sh as i32).0;
-        let at = self.on_screen((x, y - top));
-        self.all[i].at = Some((at.0, at.1 - top));
+        let a = self.ui.free(self.ui.main());
+        let at = self.on_screen((x - a.x, y - a.y));
+        self.all[i].at = Some((at.0 - a.x, at.1 - a.y));
         self.drag = Some((k, dx, dy, true));
         let _ = self.ui.conn.configure_window(self.icons[k].win, &ConfigureWindowAux::new().x(at.0).y(at.1));
         self.draw(k);

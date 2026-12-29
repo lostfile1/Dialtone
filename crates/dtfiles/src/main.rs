@@ -147,7 +147,7 @@ impl Files {
     fn to_desktop(&mut self) {
         let Some(e) = self.entries.get(self.sel) else { return };
         let mut s = dtlaunch::for_path(&self.dir.join(&e.name));
-        s.at = Some(dtlaunch::free_spot(&dtlaunch::load(), self.ui.sw as i32, self.ui.sh as i32));
+        s.at = Some(dtlaunch::free_spot(&dtlaunch::load(), self.ui.main().w, self.ui.main().h));
         self.note = match dtlaunch::add(s) {
             Ok(()) => format!("{} is on the desktop.", e.name),
             Err(err) => format!("Could not save: {err}"),

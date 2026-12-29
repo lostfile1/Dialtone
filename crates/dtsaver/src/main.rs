@@ -117,6 +117,7 @@ fn main() -> Res<()> {
     if !once {
         ui.conn.set_selection_owner(win, here, x11rb::CURRENT_TIME)?;
     }
+    ui.watch_screens();
     ui.conn.screensaver_query_version(1, 1)?;
     let mut s = Saver { ui, win, buf, on: None, locked: false, scene: Scene::Blank, rng: Rng(seed), typed: String::new(), said: "", asked: None, wrong: 0, mouse: None, had: 0 };
     if once {
@@ -133,6 +134,9 @@ fn main() -> Res<()> {
         if s.on.is_none() {
             if once {
                 return Ok(());
+            }
+            if s.ui.other_size() {
+                dtui::begin_again(&[]);
             }
             let (which, wait) = (saver(), minutes() * 60_000);
             let idle = s.ui.conn.screensaver_query_info(s.ui.root)?.reply()?.ms_since_user_input as u64;
@@ -170,11 +174,7 @@ impl Saver {
     }
     fn begin(&mut self, which: &str, lock: bool) {
         self.ui.theme = Theme::load();
-        let c = &self.ui.conn;
-        // the screen may have changed its size
-        if let Some(g) = c.get_geometry(self.ui.root).ok().and_then(|r| r.reply().ok()) {
-            (self.ui.sw, self.ui.sh) = (g.width, g.height);
-        }
+        self.ui.look_at_screens();
         let c = &self.ui.conn;
         self.had = c.get_input_focus().ok().and_then(|r| r.reply().ok()).map_or(0, |f| f.focus);
         let _ = c.configure_window(self.win, &ConfigureWindowAux::new().width(self.ui.sw as u32).height(self.ui.sh as u32).stack_mode(StackMode::ABOVE));
@@ -231,6 +231,13 @@ impl Saver {
     }
 
     fn event(&mut self, ev: Event, keys: &Keymap, here: Atom) {
+        // a screen that comes or grows while we are up has to be covered too
+        if self.ui.screens_changed(&ev) && self.on.is_some() {
+            let (c, u) = (&self.ui.conn, &self.ui);
+            let _ = c.configure_window(self.win, &ConfigureWindowAux::new().x(0).y(0).width(u.sw as u32).height(u.sh as u32).stack_mode(StackMode::ABOVE));
+            let _ = c.free_pixmap(self.buf);
+            let _ = c.create_pixmap(u.depth, self.buf, self.win, u.sw, u.sh);
+        }
         match ev {
             Event::ClientMessage(e) if e.type_ == here => {
                 if has_lock() {
@@ -525,7 +532,7 @@ impl Saver {
                     }
                 }
             }
-            Scene::Clock => self.clock(ms, w, h),
+            Scene::Clock => self.clock(ms),
             Scene::World => stars = !self.world(w, h),
         }
         if stars {
@@ -534,7 +541,7 @@ impl Saver {
         }
         self.scene = scene;
         if self.locked && self.asked.is_some_and(|a| a.elapsed() < Duration::from_secs(20)) {
-            self.door(w, h);
+            self.door();
         } else if self.locked {
             self.typed.clear();
             self.asked = None;
@@ -563,7 +570,7 @@ impl Saver {
         self.ui.picture(self.buf, 0, 0, w as usize, &px);
         true
     }
-    fn clock(&self, ms: u64, w: i32, h: i32) {
+    fn clock(&self, ms: u64) {
         const DIGITS: [[u8; 7]; 11] = [
             [14, 17, 19, 21, 25, 17, 14], [4, 12, 4, 4, 4, 4, 14], [14, 17, 1, 2, 4, 8, 31], [31, 2, 4, 2, 1, 17, 14], [2, 6, 10, 18, 31, 2, 2], [31, 16, 30, 1, 1, 17, 14],
             [6, 8, 16, 30, 17, 17, 14], [31, 1, 2, 4, 8, 8, 8], [14, 17, 17, 14, 17, 17, 14], [14, 17, 17, 15, 1, 2, 12], [0, 4, 4, 0, 4, 4, 0],
@@ -576,11 +583,12 @@ impl Saver {
         };
         let hour = if self.ui.theme.clock24 { tm.tm_hour } else { (tm.tm_hour + 11) % 12 + 1 };
         let ds = [hour / 10, hour % 10, 10, tm.tm_min / 10, tm.tm_min % 10];
-        let z = (w / 60).max(4);
+        let z = (self.ui.main().w / 60).max(4);
         let (cw, ch) = (z * 29, z * 7);
         // from one edge to the other and back, so that nothing burns in
         let sway = |span: i32, secs: u64| { let p = (ms % (secs * 2000)) as f32 / (secs * 1000) as f32; ((if p < 1.0 { p } else { 2.0 - p }) * span.max(1) as f32) as i32 };
-        let (x0, y0) = (sway(w - cw, 41), sway(h - ch, 29));
+        let on = self.ui.main();
+        let (x0, y0) = (on.x + sway(on.w - cw, 41), on.y + sway(on.h - ch, 29));
         let c = dtui::readable(self.ui.theme.title2, 0);
         for (i, d) in ds.iter().enumerate() {
             if i == 0 && *d == 0 && !self.ui.theme.clock24 || *d == 10 && ms / 500 % 2 == 1 {
@@ -596,10 +604,11 @@ impl Saver {
         }
     }
     /// Where the passphrase goes.
-    fn door(&self, w: i32, h: i32) {
+    fn door(&self) {
         let (ui, b) = (&self.ui, self.buf);
         let (bw, bh) = (360, 132);
-        let (x, y) = ((w - bw) / 2, (h - bh) / 2);
+        let on = self.ui.main();
+        let (x, y) = (on.x + (on.w - bw) / 2, on.y + (on.h - bh) / 2);
         ui.bevel(b, x, y, bw, bh, true, pal::FACE);
         ui.fill(b, ui.theme.title, x + 3, y + 3, bw - 6, 22);
         ui.text(b, x + 12, y + 7, pal::WHITE, ui.theme.title, "Locked");

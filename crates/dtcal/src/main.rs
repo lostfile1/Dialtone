@@ -103,7 +103,7 @@ fn main() -> Res<()> {
         ui.conn.sync()?;
         return Ok(());
     }
-    let (w, h) = (900.min(ui.sw as i32 - 24), 590.min(ui.sh as i32 - 80));
+    let (w, h) = (900.min(ui.main().w - 24), 590.min(ui.main().h - 80));
     let mask = EventMask::EXPOSURE | EventMask::KEY_PRESS | EventMask::BUTTON_PRESS | EventMask::STRUCTURE_NOTIFY | EventMask::PROPERTY_CHANGE;
     let win = ui.window(0, 0, w as u16, h as u16, pal::FACE, mask, false)?;
     let del = ui.setup_app(win, "Calendar");

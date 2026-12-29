@@ -226,7 +226,8 @@ impl Theme {
     }
     /// A terminal in these colours, or whichever there is.
     pub fn terminal(&self) -> String {
-        format!("xterm -bg '#{:06x}' -fg '#{:06x}' -cr '#{:06x}' || x-terminal-emulator", self.paper, readable(self.ink, self.paper), readable(self.hot, self.paper))
+        let large = match crate::size_now() { 1 => String::new(), k => format!(" -fa Monospace -fs {}", 9 * k) };
+        format!("xterm{large} -bg '#{:06x}' -fg '#{:06x}' -cr '#{:06x}' || x-terminal-emulator", self.paper, readable(self.ink, self.paper), readable(self.hot, self.paper))
     }
     /// Where windows can be: the first row below the panel, and how many.
     pub fn room(&self, sh: i32) -> (i32, i32) {

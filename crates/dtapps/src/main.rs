@@ -139,7 +139,7 @@ impl Apps {
             return;
         }
         if what == 0 {
-            s.at = Some(dtlaunch::free_spot(&dtlaunch::load(), self.ui.sw as i32, self.ui.sh as i32));
+            s.at = Some(dtlaunch::free_spot(&dtlaunch::load(), self.ui.main().w, self.ui.main().h));
         } else {
             s.menu = true;
         }

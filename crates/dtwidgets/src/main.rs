@@ -138,6 +138,7 @@ fn main() -> Res<()> {
     let own = ui.window(-10, -10, 1, 1, 0, EventMask::NO_EVENT, true)?;
     ui.conn.set_selection_owner(own, here, x11rb::CURRENT_TIME)?;
     ui.watch_settings();
+    ui.watch_screens();
     let keys = ui.keymap()?;
     let (tx, rx) = channel();
     let spots = std::fs::read_to_string(places_file()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
@@ -155,7 +156,16 @@ fn main() -> Res<()> {
     }
     loop {
         while let Some(ev) = a.ui.conn.poll_for_event()? {
+            if a.ui.screens_changed(&ev) {
+                if a.ui.other_size() {
+                    dtui::begin_again(&[]);
+                }
+                a.screens_moved();
+            }
             if a.ui.settings_changed(&ev) {
+                if a.ui.other_size() {
+                    dtui::begin_again(&[]);
+                }
                 a.settings();
             }
             match ev {
@@ -324,26 +334,26 @@ impl App {
         self.dirty = true;
     }
     fn add(&mut self, kind: Kind, name: String, w: i32, h: i32) {
-        let (sw, sh) = (self.ui.sw as i32, self.ui.sh as i32);
-        let (top, room) = self.ui.theme.room(sh);
+        let on = self.ui.free(self.ui.main());
+        let (top, room) = (on.y, on.h);
         let key = if kind == Kind::Note { format!("note:{name}") } else { name.clone() };
         let spot = self.spots.get(&key).copied().unwrap_or_else(|| {
             // down the right side, then the next column
-            let (mut x, mut y) = (sw - w - 14, top + 14);
+            let (mut x, mut y) = (on.right() - w - 14, top + 14);
             while let Some(o) = self.all.iter().find(|o| x < o.x + o.w && o.x < x + w && y < o.y + o.h && o.y < y + h) {
                 y = o.y + o.h + 10;
                 if y + h > top + room {
                     (x, y) = (o.x - w - 12, top + 14);
                 }
-                if x < 0 {
-                    (x, y) = (sw / 2, top + 40);
+                if x < on.x {
+                    (x, y) = (on.x + on.w / 2, top + 40);
                     break;
                 }
             }
             Spot { x, y, paper: (self.all.iter().filter(|o| o.kind == Kind::Note).count() % PAPERS.len()) as u8 }
         });
         // reachable, if the screen got smaller
-        let (x, y) = (spot.x.clamp(0, (sw - w).max(0)), spot.y.clamp(top, top + (room - h).max(0)));
+        let (x, y) = self.ui.free(self.ui.screen_at(spot.x + w / 2, spot.y + h / 2)).hold(spot.x, spot.y, w, h);
         let mask = EventMask::EXPOSURE | EventMask::BUTTON_PRESS | EventMask::BUTTON_RELEASE | EventMask::BUTTON1_MOTION | EventMask::KEY_PRESS | EventMask::FOCUS_CHANGE;
         let Ok(win) = self.ui.window(x as i16, y as i16, w as u16, h as u16, pal::FACE, mask, true) else { return };
         let c = &self.ui.conn;
@@ -574,12 +584,26 @@ impl App {
     }
     fn motion(&mut self, rx: i32, ry: i32) {
         let Some((i, dx, dy, _)) = self.drag else { return };
-        let (top, room) = self.ui.theme.room(self.ui.sh as i32);
-        let sw = self.ui.sw as i32;
+        let on = self.ui.free(self.ui.screen_at(rx, ry));
         let Some(w) = self.all.get_mut(i) else { return };
-        (w.x, w.y) = ((rx - dx).clamp(0, (sw - w.w).max(0)), (ry - dy).clamp(top, top + (room - w.h).max(0)));
+        (w.x, w.y) = on.hold(rx - dx, ry - dy, w.w, w.h);
         let _ = self.ui.conn.configure_window(w.win, &ConfigureWindowAux::new().x(w.x).y(w.y));
         self.drag = Some((i, dx, dy, true));
+    }
+    /// Screens came, went or changed: everything has to be on one.
+    fn screens_moved(&mut self) {
+        for i in 0..self.all.len() {
+            let w = &self.all[i];
+            let spot = self.spots.get(&w.name).map_or((w.x, w.y), |s| (s.x, s.y));
+            let at = self.ui.free(self.ui.screen_at(spot.0 + w.w / 2, spot.1 + w.h / 2)).hold(spot.0, spot.1, w.w, w.h);
+            (self.all[i].x, self.all[i].y) = at;
+            let _ = self.ui.conn.configure_window(self.all[i].win, &ConfigureWindowAux::new().x(at.0).y(at.1));
+        }
+        let on = self.ui.main();
+        if let Some(p) = &mut self.pet {
+            p.x = p.x.clamp(on.x as f32, (on.right() - 16 * Z) as f32);
+            (p.to, p.up) = (p.x, false);
+        }
     }
     fn let_go(&mut self) {
         if let Some((.., true)) = self.drag.take() {
@@ -816,7 +840,7 @@ impl App {
     // ---- the pet ----
     fn new_pet(&self, kind: usize, coat: usize) -> Option<Pet> {
         let (w, h) = (16 * Z, 18 * Z);
-        let x = self.ui.sw as f32 * 0.7;
+        let x = self.ui.main().x as f32 + self.ui.main().w as f32 * 0.7;
         let win = self.ui.window(x as i16, 0, w as u16, h as u16, 0, EventMask::BUTTON_PRESS | EventMask::EXPOSURE, true).ok()?;
         Some(Pet { win, kind, coat, x, to: x, right: false, doing: 1, until: Instant::now() + Duration::from_secs(3), happy: None, shown: (99, 99, 99, false, false), up: false })
     }
@@ -828,8 +852,7 @@ impl App {
         }
         let away = self.ui.conn.get_property(false, self.ui.root, self.ui.atom("_DIALTONE_VIEW"), AtomEnum::CARDINAL, 0, 3).ok().and_then(|r| r.reply().ok()).is_some_and(|r| r.value_len == 3);
         let (a, b, c) = (self.chance(1000), self.chance(1000), self.chance(1000));
-        let (sw, sh) = (self.ui.sw as i32, self.ui.sh as i32);
-        let (top, room) = self.ui.theme.room(sh);
+        let on = self.ui.free(self.ui.main());
         let p = self.pet.as_mut().unwrap();
         let conn = &self.ui.conn;
         if away {
@@ -839,7 +862,7 @@ impl App {
             }
             return;
         }
-        let y = top + room - 18 * Z;
+        let y = on.bottom() - 18 * Z;
         if !p.up {
             let _ = conn.configure_window(p.win, &ConfigureWindowAux::new().x(p.x as i32).y(y).stack_mode(StackMode::BELOW));
             let _ = conn.map_window(p.win);
@@ -860,7 +883,7 @@ impl App {
                 (p.doing, p.until) = (2, now + Duration::from_secs(20 + c as u64 / 10));
             } else {
                 p.doing = 0;
-                p.to = (c as f32 / 1000.0) * (sw - 16 * Z) as f32;
+                p.to = on.x as f32 + (c as f32 / 1000.0) * (on.w - 16 * Z) as f32;
             }
         }
         let step = match p.doing { 0 if !happy => ((p.x / 14.0) as usize) % 2, 2 => 2, _ => 0 };

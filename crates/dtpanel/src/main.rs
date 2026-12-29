@@ -51,7 +51,11 @@ fn menu_h(m: &[Shortcut]) -> i32 {
 }
 /// The menu opens away from the edge that the panel is at.
 fn menu_y(ui: &Ui, mh: i32) -> i32 {
-    if ui.theme.top { PANEL_H as i32 } else { ui.sh as i32 - PANEL_H as i32 - mh }
+    let m = ui.main();
+    if ui.theme.top { m.y + PANEL_H as i32 } else { m.bottom() - PANEL_H as i32 - mh }
+}
+fn panel_y(ui: &Ui) -> i32 {
+    if ui.theme.top { ui.main().y } else { ui.main().bottom() - PANEL_H as i32 }
 }
 const DIAL_W: i32 = 78;
 const CLOCK_W: i32 = 70;
@@ -115,12 +119,13 @@ fn clock(h24: bool, date: bool) -> String {
 fn main() -> Res<()> {
     dtui::add_own_dir_to_path();
     let ui = Ui::new()?;
-    let (sw, sh) = (ui.sw, ui.sh);
+    let on = ui.main();
+    ui.watch_screens();
     let mask = EventMask::EXPOSURE | EventMask::BUTTON_PRESS | EventMask::VISIBILITY_CHANGE;
-    let win = ui.window(0, if ui.theme.top { 0 } else { (sh - PANEL_H) as i16 }, sw, PANEL_H, pal::FACE, mask, true)?;
-    let items = menu_items(sh as i32);
+    let win = ui.window(on.x as i16, panel_y(&ui) as i16, on.w as u16, PANEL_H, pal::FACE, mask, true)?;
+    let items = menu_items(on.h);
     let mh = menu_h(&items);
-    let menu = ui.window(0, menu_y(&ui, mh) as i16, MENU_W as u16, mh as u16, pal::FACE, EventMask::EXPOSURE | EventMask::BUTTON_PRESS | EventMask::POINTER_MOTION | EventMask::KEY_PRESS, true)?;
+    let menu = ui.window(on.x as i16, menu_y(&ui, mh) as i16, MENU_W as u16, mh as u16, pal::FACE, EventMask::EXPOSURE | EventMask::BUTTON_PRESS | EventMask::POINTER_MOTION | EventMask::KEY_PRESS, true)?;
     let keys = ui.keymap()?;
     let close = ui.atom(dtui::CLOSE_MENUS);
     ui.conn.change_window_attributes(ui.root, &ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE))?;
@@ -152,11 +157,17 @@ fn main() -> Res<()> {
     };
     p.refresh();
     p.draw();
-    dtchime::play(dtchime::On::Login);
+    if !dtui::began_again() {
+        dtchime::play(dtchime::On::Login);
+    }
     p.ui.flush();
     loop {
         let mut dirty = false;
         while let Some(ev) = p.ui.conn.poll_for_event()? {
+            if p.ui.screens_changed(&ev) {
+                p.settle();
+                dirty = true;
+            }
             match ev {
                 Event::Expose(e) if e.count == 0 => {
                     if e.window == p.menu {
@@ -170,13 +181,7 @@ fn main() -> Res<()> {
                 Event::PropertyNotify(e) if e.atom == p.a_reload => {
                     p.ui.theme = dtui::Theme::load();
                     p.notices.settings();
-                    p.items = menu_items(p.ui.sh as i32);
-                    let mh = menu_h(&p.items);
-                    let _ = p.ui.conn.configure_window(p.menu, &ConfigureWindowAux::new().y(menu_y(&p.ui, mh)).height(mh as u32));
-                    let _ = p.ui.conn.configure_window(p.win, &ConfigureWindowAux::new().y(if p.ui.theme.top { 0 } else { p.ui.sh as i32 - PANEL_H as i32 }));
-                    p.stack_toasts();
-                    p.redraw_toasts();
-                    p.draw_menu();
+                    p.settle();
                     dirty = true;
                 }
                 Event::PropertyNotify(e) if e.atom == close => {
@@ -246,6 +251,21 @@ fn main() -> Res<()> {
 }
 
 impl Panel {
+    /// The settings or the screens changed: go where we belong.
+    fn settle(&mut self) {
+        if self.ui.other_size() {
+            dtui::begin_again(&[]);
+        }
+        let on = self.ui.main();
+        self.items = menu_items(on.h);
+        let mh = menu_h(&self.items);
+        let _ = self.ui.conn.configure_window(self.menu, &ConfigureWindowAux::new().x(on.x).y(menu_y(&self.ui, mh)).height(mh as u32));
+        let _ = self.ui.conn.configure_window(self.win, &ConfigureWindowAux::new().x(on.x).y(panel_y(&self.ui)).width(on.w as u32));
+        self.stack_toasts();
+        self.redraw_toasts();
+        self.draw_menu();
+    }
+
     fn prop32(&self, win: Window, atom: Atom) -> Vec<u32> {
         self.ui.conn.get_property(false, win, atom, AtomEnum::WINDOW, 0, 1024).ok().and_then(|c| c.reply().ok()).and_then(|r| r.value32().map(|v| v.collect())).unwrap_or_default()
     }
@@ -274,13 +294,13 @@ impl Panel {
         if self.ui.theme.date { DATE_W } else { CLOCK_W }
     }
     fn task_w(&self) -> i32 {
-        let room = self.ui.sw as i32 - DIAL_W - self.clock_w() - BELL_W - 28;
+        let room = self.ui.main().w - DIAL_W - self.clock_w() - BELL_W - 28;
         (room / self.tasks.len().max(1) as i32).min(190)
     }
 
     fn draw(&self) {
         let ui = &self.ui;
-        let (w, h) = (ui.sw as i32, PANEL_H as i32);
+        let (w, h) = (ui.main().w, PANEL_H as i32);
         ui.bevel(self.win, 0, 0, w, h, true, pal::FACE);
         // Dial button with a little keypad icon
         ui.bevel(self.win, 4, 3, DIAL_W, h - 6, !self.menu_open, pal::FACE);
@@ -457,7 +477,7 @@ impl Panel {
             return true;
         }
         self.set_menu(false);
-        let bx = self.ui.sw as i32 - self.clock_w() - BELL_W - 8;
+        let bx = self.ui.main().w - self.clock_w() - BELL_W - 8;
         if x >= bx {
             if x < bx + BELL_W || self.notices.list_open {
                 self.show_list(!self.notices.list_open);

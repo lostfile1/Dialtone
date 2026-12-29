@@ -112,20 +112,21 @@ impl Panel {
 
     /// Newest lowest, older ones pushed up.
     pub fn stack_toasts(&self) {
-        let x = self.ui.sw as i32 - TOAST_W - 8;
+        let on = self.ui.main();
+        let x = on.right() - TOAST_W - 8;
         if self.ui.theme.top {
             // the other way up: newest first, below the panel
-            let mut y = PANEL_H as i32 + 8;
+            let mut y = on.y + PANEL_H as i32 + 8;
             for t in self.notices.toasts.iter().rev() {
                 let _ = self.ui.conn.configure_window(t.win, &ConfigureWindowAux::new().x(x).y(y).stack_mode(StackMode::ABOVE));
                 y += t.h + 6;
             }
             return;
         }
-        let mut y = self.ui.sh as i32 - PANEL_H as i32 - 8;
+        let mut y = on.bottom() - PANEL_H as i32 - 8;
         for t in self.notices.toasts.iter().rev() {
             y -= t.h;
-            let _ = self.ui.conn.configure_window(t.win, &ConfigureWindowAux::new().x(self.ui.sw as i32 - TOAST_W - 8).y(y).stack_mode(StackMode::ABOVE));
+            let _ = self.ui.conn.configure_window(t.win, &ConfigureWindowAux::new().x(x).y(y).stack_mode(StackMode::ABOVE));
             y -= 6;
         }
     }
@@ -181,7 +182,7 @@ impl Panel {
 
     fn list_rows(&self) -> usize {
         let row = self.ui.ch as i32 * 2 + 10;
-        self.notices.all.len().min(10).min(((self.ui.sh as i32 - PANEL_H as i32 - 60) / row).max(1) as usize)
+        self.notices.all.len().min(10).min(((self.ui.main().h - PANEL_H as i32 - 60) / row).max(1) as usize)
     }
     fn list_size(&self) -> (i32, i32) {
         let row = self.ui.ch as i32 * 2 + 10;
@@ -202,8 +203,8 @@ impl Panel {
             self.end_toast(0);
         }
         let (h, _) = self.list_size();
-        let c = &self.ui.conn;
-        let _ = c.configure_window(list, &ConfigureWindowAux::new().x((self.ui.sw as i32 - LIST_W - 4).max(0)).y(if self.ui.theme.top { PANEL_H as i32 } else { self.ui.sh as i32 - PANEL_H as i32 - h }).height(h as u32).stack_mode(StackMode::ABOVE));
+        let (c, on) = (&self.ui.conn, self.ui.main());
+        let _ = c.configure_window(list, &ConfigureWindowAux::new().x((on.right() - LIST_W - 4).max(on.x)).y(if self.ui.theme.top { on.y + PANEL_H as i32 } else { on.bottom() - PANEL_H as i32 - h }).height(h as u32).stack_mode(StackMode::ABOVE));
         let _ = c.map_window(list);
         self.hold_mouse(list);
         self.ui.hold_keys(list, true);
