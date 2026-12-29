@@ -138,8 +138,7 @@ impl Files {
         if e.dir {
             self.open_dir(path);
         } else {
-            let quoted = path.display().to_string().replace('\'', "'\\''");
-            dtui::spawn(&format!("xdg-open '{quoted}'"));
+            dtui::spawn(&dtlaunch::opener(&path));
             self.note = format!("Opening {}", e.name);
         }
     }

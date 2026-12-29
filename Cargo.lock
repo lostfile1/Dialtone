@@ -253,6 +253,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "dtchime"
+version = "0.4.1"
+dependencies = [
+ "dtui",
+]
+
+[[package]]
 name = "dtdates"
 version = "0.4.1"
 dependencies = [
@@ -349,6 +356,7 @@ dependencies = [
 name = "dtpanel"
 version = "0.4.1"
 dependencies = [
+ "dtchime",
  "dtlaunch",
  "dtui",
  "libc",
@@ -356,10 +364,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "dtsaver"
+version = "0.4.1"
+dependencies = [
+ "dtui",
+ "getrandom",
+ "libc",
+ "scrypt",
+ "x11rb",
+]
+
+[[package]]
 name = "dtsettings"
 version = "0.4.1"
 dependencies = [
+ "dtchime",
  "dtnet",
+ "dtsaver",
  "dtui",
  "dtwall",
  "x11rb",
@@ -405,9 +426,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "dtwidgets"
+version = "0.4.1"
+dependencies = [
+ "dtnet",
+ "dtsound",
+ "dtui",
+ "serde",
+ "serde_json",
+ "x11rb",
+]
+
+[[package]]
 name = "dtwm"
 version = "0.4.1"
 dependencies = [
+ "dtchime",
  "dtui",
  "dtwall",
  "x11rb",
@@ -417,10 +451,13 @@ dependencies = [
 name = "dtworld"
 version = "0.4.1"
 dependencies = [
+ "dtchime",
  "dtdates",
+ "dtlaunch",
  "dtnet",
  "dtsound",
  "dtui",
+ "dtwall",
  "proto",
  "serde_json",
  "x11rb",

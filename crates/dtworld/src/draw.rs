@@ -1,6 +1,7 @@
 //! Everything the world browser draws.
 
 use super::*;
+use x11rb::wrapper::ConnectionExt as _;
 
 const SKIN: [u32; 6] = [0xf6d3b0, 0xe8b98a, 0xc68e5e, 0x9a6740, 0x6e4628, 0x4a2e1a];
 const DYE: [u32; 8] = [0x2a2420, 0x6b4526, 0xd8b040, 0xb8402c, 0xe0408a, 0x4b2a8c, 0x18a0a0, 0xe8e8e8];
@@ -38,6 +39,18 @@ impl App {
             _ => self.draw_list(),
         }
         let _ = self.ui.conn.copy_area(self.buf, self.win, self.ui.gc, 0, 0, 0, 0, self.w.max(1) as u16, self.h.max(1) as u16);
+    }
+    /// Say where the screensaver can see the world we are in, if we are.
+    pub fn show_view(&mut self) {
+        let now = if matches!(self.screen, Screen::World(_)) { Some([self.buf, self.w.max(1) as u32, self.map_h().max(1) as u32]) } else { None };
+        if self.view != now {
+            self.view = now;
+            let (c, a) = (&self.ui.conn, self.ui.atom("_DIALTONE_VIEW"));
+            let _ = match now {
+                Some(v) => c.change_property32(PropMode::REPLACE, self.ui.root, a, AtomEnum::CARDINAL, &v),
+                None => c.delete_property(self.ui.root, a),
+            };
+        }
     }
 
     fn draw_menu(&self) {

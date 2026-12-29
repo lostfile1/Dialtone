@@ -7,7 +7,8 @@
 //! Shortcuts: Alt+Tab next window, Alt+F4 close, Alt+F9 minimise,
 //! Alt+F10 maximise, Ctrl+Alt+T terminal, Ctrl+Alt+W world browser,
 //! Ctrl+Alt+F files, Ctrl+Alt+M mail,
-//! Ctrl+Alt+A add a shortcut, Ctrl+Alt+D show the desktop.
+//! Ctrl+Alt+A add a shortcut, Ctrl+Alt+D show the desktop,
+//! Ctrl+Alt+L lock the screen.
 
 use dtui::{pal, Bars, Res, Theme, Ui, PANEL_H};
 use x11rb::connection::Connection;
@@ -91,6 +92,7 @@ fn main() -> Res<()> {
         (0x6d, true, Action::Run("dtmail")),
         (0x61, true, Action::Run("dtapps")),
         (0x64, true, Action::ShowDesktop),
+        (0x6c, true, Action::Run("dtsaver --lock")),
     ] {
         let Some(code) = km.keycode_for(sym) else { continue };
         let base = if ctrl { ModMask::M1 | ModMask::CONTROL } else { ModMask::M1 };
@@ -271,10 +273,12 @@ impl Wm {
         let i = self.clients.len() - 1;
         self.notify(i);
         self.focus(i);
+        dtchime::play(dtchime::On::Open);
     }
 
     fn unmanage(&mut self, i: usize, reparent: bool) {
         let c = self.clients.remove(i);
+        dtchime::play(dtchime::On::Close);
         if reparent {
             let _ = self.ui.conn.reparent_window(c.win, self.ui.root, c.x as i16, c.y as i16);
             let _ = self.ui.conn.change_save_set(SetMode::DELETE, c.win);

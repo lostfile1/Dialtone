@@ -6,13 +6,13 @@ use dtwall::cursor::{self, Which};
 use dtwall::{Fit, Wall, FITS};
 
 /// tiles: six across
-const TW: i32 = 102;
+const TW: i32 = 118;
 const TH: i32 = 88;
 const STEP_X: i32 = TW + 5;
 const STEP_Y: i32 = TH + 6;
 const PIC: (i32, i32) = (TW - 8, TH - 24);
 /// pointers: five across
-const CW: i32 = 124;
+const CW: i32 = 143;
 const CH: i32 = 70;
 const OWN_Y: i32 = TOP + 20 + 3 * STEP_Y + 34;
 const WALL_Y: i32 = TOP + 20 + 3 * STEP_Y + 12;

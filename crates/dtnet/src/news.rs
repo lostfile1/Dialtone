@@ -74,7 +74,7 @@ pub fn check() -> Option<String> {
 }
 
 /// With whichever program for it is there.
-fn fetch(url: &str) -> Option<String> {
+pub fn fetch(url: &str) -> Option<String> {
     let agent = format!("Dialtone/{HERE}");
     let ways: [(&str, Vec<&str>); 2] = [("curl", vec!["-fsSL", "--max-time", "15", "--max-filesize", "1000000", "-A", &agent, url]), ("wget", vec!["-qO-", "--timeout=15", "--tries=1", "-U", &agent, url])];
     ways.iter().find_map(|(p, a)| {

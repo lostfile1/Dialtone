@@ -1,6 +1,6 @@
 #!/bin/sh
-# Dialtone desktop session: window manager, desktop icons,
-# world browser, shared folders, panel.
+# Dialtone desktop session: window manager, desktop icons, widgets,
+# world browser, shared folders, screensaver, panel.
 # The session ends when the panel exits (Dial > Log Out).
 DIR="$(cd "$(dirname "$0")" && pwd)"
 PATH="$DIR:$PATH"; export PATH
@@ -13,5 +13,9 @@ dtworld &
 WORLD=$!
 dtsync &
 SYNC=$!
+dtwidgets &
+WIDGETS=$!
+dtsaver &
+SAVER=$!
 dtpanel
-kill $SYNC $WORLD $DESK $WM 2>/dev/null
+kill $SAVER $WIDGETS $SYNC $WORLD $DESK $WM 2>/dev/null

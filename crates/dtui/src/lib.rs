@@ -11,15 +11,19 @@ pub use x11rb;
 
 mod choose;
 mod icons;
+mod pets;
 mod text;
 mod theme;
 pub use choose::*;
 pub use icons::*;
+pub use pets::*;
 pub use text::{row_of, rows, Clip, Text};
 pub use theme::*;
 
 pub const PANEL_H: u16 = 30;
 pub const PANEL_SELECTION: &str = "_DT_PANEL";
+/// Held while the screensaver or the lock is up.
+pub const SAVER_ON: &str = "_DT_SAVER_ON";
 pub const NOTICE_PROPERTY: &str = "_DT_NOTICES";
 
 /// Where clicking a notice takes you.
@@ -324,6 +328,11 @@ impl Ui {
         // wait until it has arrived: whoever says it may be about to finish,
         // and what a program left behind unread is thrown away
         let _ = self.conn.sync();
+    }
+
+    /// Is the screensaver or the lock up?
+    pub fn saver_on(&self) -> bool {
+        self.conn.get_selection_owner(self.atom(SAVER_ON)).ok().and_then(|c| c.reply().ok()).is_some_and(|r| r.owner != 0)
     }
 
     pub fn flush(&self) {

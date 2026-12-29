@@ -17,7 +17,7 @@ chacha20poly1305 = "0.10"
 sha2 = "0.10"
 png = "0.17"
 scrypt = { version = "0.11", default-features = false }
-x11rb = { version = "0.13", features = ["render"] }
+x11rb = { version = "0.13", features = ["render", "screensaver", "shape"] }
 libc = "0.2"
 jiff = { version = "0.2", features = ["tzdb-bundle-always"] }
 

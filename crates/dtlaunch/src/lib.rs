@@ -113,6 +113,18 @@ pub fn quote(s: &str) -> String {
     }
 }
 
+/// What opens a file: Notepad for text, Paint for a picture if there is
+/// nothing else, and whatever the computer has for the rest.
+pub fn opener(p: &Path) -> String {
+    let q = quote(&p.display().to_string());
+    let ext = p.extension().unwrap_or_default().to_string_lossy().to_lowercase();
+    match ext.as_str() {
+        "txt" | "md" | "theme" | "log" | "ini" | "conf" => format!("dtnote {q}"),
+        "png" | "jpg" | "jpeg" => format!("xdg-open {q} || dtpaint {q}"),
+        _ => format!("xdg-open {q}"),
+    }
+}
+
 /// A shortcut that opens a file or folder.
 pub fn for_path(p: &Path) -> Shortcut {
     let q = quote(&p.display().to_string());
@@ -134,7 +146,7 @@ pub fn for_path(p: &Path) -> Shortcut {
             "pdf" | "epub" => "@book",
             _ => "@file",
         };
-        (format!("xdg-open {q}"), icon)
+        (opener(p), icon)
     };
     Shortcut { name, command, icon: icon.into(), at: None, menu: false }
 }

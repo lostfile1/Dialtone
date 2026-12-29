@@ -3,7 +3,6 @@
 
 use super::*;
 use dtui::Go;
-use std::path::PathBuf;
 use std::time::Instant;
 
 const TOAST_W: i32 = 320;
@@ -51,54 +50,6 @@ impl Notices {
     }
 }
 
-/// The sounds are made here, from the two tones of a telephone line:
-/// 350 and 440 Hz for a message, a rising pair for mail.
-fn wave(notes: &[(f32, f32, f32)]) -> Vec<u8> {
-    const RATE: f32 = 22050.0;
-    let mut pcm: Vec<i16> = vec![];
-    for (a, b, secs) in notes {
-        let n = (secs * RATE) as usize;
-        for i in 0..n {
-            let t = i as f32 / RATE;
-            // ease in and out so it doesn't click
-            let edge = (i.min(n - i) as f32 / (0.012 * RATE)).min(1.0);
-            let tone = |f: f32| (t * f * std::f32::consts::TAU).sin();
-            pcm.push(((tone(*a) + tone(*b)) * 0.16 * edge * i16::MAX as f32) as i16);
-        }
-        pcm.extend(std::iter::repeat_n(0, (0.05 * RATE) as usize));
-    }
-    let bytes = pcm.len() as u32 * 2;
-    let mut w = Vec::with_capacity(44 + bytes as usize);
-    w.extend(b"RIFF");
-    w.extend((36 + bytes).to_le_bytes());
-    w.extend(b"WAVEfmt ");
-    w.extend(16u32.to_le_bytes());
-    w.extend(1u16.to_le_bytes());
-    w.extend(1u16.to_le_bytes());
-    w.extend((RATE as u32).to_le_bytes());
-    w.extend((RATE as u32 * 2).to_le_bytes());
-    w.extend(2u16.to_le_bytes());
-    w.extend(16u16.to_le_bytes());
-    w.extend(b"data");
-    w.extend(bytes.to_le_bytes());
-    w.extend(pcm.iter().flat_map(|s| s.to_le_bytes()));
-    w
-}
-
-fn chime(mail: bool) {
-    let dir = PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".cache/dialtone/sounds");
-    let file = dir.join(if mail { "mail.wav" } else { "message.wav" });
-    if !file.exists() {
-        let w = if mail { wave(&[(350.0, 440.0, 0.12), (440.0, 554.0, 0.12), (554.0, 659.0, 0.2)]) } else { wave(&[(350.0, 440.0, 0.11), (350.0, 440.0, 0.16)]) };
-        if std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&file, w)).is_err() {
-            return;
-        }
-    }
-    // whichever player this computer has
-    let q = format!("'{}'", file.display().to_string().replace('\'', "'\\''"));
-    dtui::spawn(&format!("paplay {q} || pw-play {q} || aplay -q {q}"));
-}
-
 impl Panel {
     /// Read and clear what programs have left for us.
     pub fn collect_notices(&mut self) {
@@ -127,9 +78,11 @@ impl Panel {
         let n = &mut self.notices;
         if n.sounds && n.last_sound.is_none_or(|t| t.elapsed() > Duration::from_secs(2)) {
             n.last_sound = Some(Instant::now());
-            chime(go == Go::Mail);
+            dtchime::play(if go == Go::Mail { dtchime::On::Mail } else { dtchime::On::Notice });
         }
-        if n.popups && !n.list_open {
+        // what it says is not for whoever passes a locked screen; it is in the
+        // list, though
+        if n.popups && !n.list_open && !self.ui.saver_on() {
             self.toast(title, &text, go);
         }
     }

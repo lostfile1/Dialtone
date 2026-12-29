@@ -146,6 +146,7 @@ fn main() -> Res<()> {
     };
     p.refresh();
     p.draw();
+    dtchime::play(dtchime::On::Login);
     p.ui.flush();
     loop {
         let mut dirty = false;
@@ -180,7 +181,7 @@ fn main() -> Res<()> {
                     p.refresh();
                     dirty = true;
                 }
-                Event::VisibilityNotify(e) if e.window == p.win && e.state != Visibility::UNOBSCURED => {
+                Event::VisibilityNotify(e) if e.window == p.win && e.state != Visibility::UNOBSCURED && !p.ui.saver_on() => {
                     let _ = p.ui.conn.configure_window(p.win, &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE));
                 }
                 Event::ButtonPress(e) => {
@@ -366,6 +367,7 @@ impl Panel {
                         break;
                     }
                     if cmd == "!quit" {
+                        dtchime::play(dtchime::On::Logout);
                         return false;
                     }
                     dtui::spawn(&if cmd == "!terminal" { self.ui.theme.terminal() } else { cmd });

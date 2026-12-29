@@ -118,6 +118,8 @@ enum News {
 }
 
 struct App {
+    /// the picture and size of our world, as last told to the saver
+    view: Option<[u32; 3]>,
     voice: voice::Voice,
     sky: sky::Sky,
     homes: homes::Homes,
@@ -348,6 +350,7 @@ fn main() -> Res<()> {
     let furnish = furnish::Furnish::new(&ui, win)?;
     let (news_tx, news_rx) = channel();
     let mut app = App {
+        view: None,
         voice: voice::Voice::new(&keys), sky: sky::Sky::new(&ui, win)?, homes: Default::default(), boards: Default::default(), newer: None, bye: None, leaving: None, tour: tour::Tour::default(), cab: cabinet::Cab::default(), addr: String::new(),
         games: games::Games::new(&ui, &keys)?, sound: music::Sound::new(), a_reload: ui.atom("_DT_RELOAD"), chat, desk, furnish, log: vec![], alerts: vec![], heard: (0, Instant::now()), pos: (44, 58),
         ui, win, buf, w, h, ident, me, nick: dtnet::nick(), screen: Screen::Menu, bookmarks: dtnet::bookmarks(), friends: dtnet::friends(), whereabouts: vec![],
@@ -506,6 +509,7 @@ fn main() -> Res<()> {
             last = Instant::now();
             app.prepare_furniture();
             app.draw();
+            app.show_view();
             dirty = false;
         }
         app.ui.flush();
@@ -525,6 +529,9 @@ impl App {
         self.go_to(addr, expect, None);
     }
     fn go_to(&mut self, addr: &str, expect: Option<&str>, place: Option<&str>) {
+        if matches!(self.screen, Screen::Menu) {
+            dtchime::play(dtchime::On::Join);
+        }
         self.nick = dtnet::nick();
         let me = Me { nick: self.nick.clone(), look: self.look, sprite: self.sprite.clone(), visible_to: if self.share { self.friends.iter().map(|f| f.key.clone()).collect() } else { vec![] }, bot: false };
         let met = connect(addr, expect, &self.ident, &me);
@@ -781,7 +788,10 @@ impl App {
             match n {
                 News::Found(f) => self.found.push(f),
                 News::ExploreDone => self.exploring = false,
-                News::PeekDone => self.peeking = false,
+                News::PeekDone => {
+                    self.peeking = false;
+                    self.write_about();
+                }
                 News::Newer(v) => self.newer = Some(v),
                 News::Starters => self.offer_starters(),
                 News::Peek(addr, p) => {
@@ -798,6 +808,18 @@ impl App {
             }
         }
         any
+    }
+
+    /// Leave a note of which friends are where, for the widget.
+    fn write_about(&self) {
+        let one = |s: &str| s.replace(['\t', '\n'], " ");
+        let t: String = self.whereabouts.iter().filter_map(|(k, a)| {
+            let f = self.friends.iter().find(|f| f.key == *k)?;
+            let w = self.bookmarks.iter().find(|b| b.0 == *a).map_or(a.as_str(), |b| b.1.as_str());
+            Some(format!("{}\t{}\n", one(f.name.split('#').next().unwrap_or("")), one(w)))
+        }).collect();
+        let dir = dtnet::home().join(".cache/dialtone");
+        let _ = std::fs::create_dir_all(&dir).and_then(|_| dtnet::write_file(&dir.join("about"), &t));
     }
 
     fn mail_note(&mut self, from: &[String]) {

@@ -19,15 +19,14 @@ pub struct General {
     said: String,
 }
 
-const SWITCHES: [(&str, &str, &str); 6] = [
+const SWITCHES: [(&str, &str, &str); 5] = [
     ("popups", "Pop-ups", "Small notices beside the panel"),
-    ("sounds", "Sounds", "A chime with a notice"),
     ("news", "Updates", "Say when a new version is out"),
     ("fx", "Effects", "Footsteps, doors and rain in worlds"),
     ("music", "Music", "The jukebox"),
     ("voices", "Voices", "People talking out loud"),
 ];
-const NICK_Y: i32 = TOP + 22 + 6 * 32 + 30;
+const NICK_Y: i32 = TOP + 22 + 5 * 32 + 30;
 const KEY_Y: i32 = NICK_Y + 78;
 
 fn on(k: &str) -> bool {
@@ -70,7 +69,7 @@ impl App {
     }
     pub fn click_general(&mut self, x: i32, y: i32) {
         let i = (y - TOP - 22).div_euclid(32);
-        if (M..M + 140).contains(&x) && (0..6).contains(&i) {
+        if (M..M + 140).contains(&x) && (0..5).contains(&i) {
             let k = SWITCHES[i as usize].0;
             dtui::set_setting(k, match (k, on(k)) { ("music", true) => "0", ("music", false) => "6", (_, true) => "off", _ => "on" });
             return self.done();

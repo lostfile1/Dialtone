@@ -198,7 +198,7 @@ impl Desk {
         self.close_menu();
         let items: Vec<String> = match about {
             Some(i) => vec!["Open".into(), "Change name or icon...".into(), if self.all[i].menu { "Take out of Dial menu" } else { "Also put in Dial menu" }.into(), "Remove from desktop".into()],
-            None => vec!["Add a shortcut...".into(), "Line up icons".into(), "Change background...".into(), "Look & Settings".into()],
+            None => vec!["Add a shortcut...".into(), "New sticky note".into(), "Widgets and pets...".into(), "Line up icons".into(), "Change background...".into(), "Look & Settings".into()],
         };
         let h = items.len() as i32 * self.row_h() + 8;
         let x = x.min(self.ui.sw as i32 - MENU_W).max(0);
@@ -252,7 +252,9 @@ impl Desk {
                 self.keep();
             }
             (None, 0) => dtui::spawn("dtapps"),
-            (None, 1) => {
+            (None, 1) => dtui::spawn("dtwidgets --note"),
+            (None, 2) => dtui::spawn("dtsettings --extras"),
+            (None, 3) => {
                 let mut placed: Vec<Shortcut> = vec![];
                 for s in self.all.iter_mut().filter(|s| s.at.is_some()) {
                     s.at = Some(dtlaunch::free_spot(&placed, self.ui.sw as i32, self.ui.sh as i32));
@@ -260,7 +262,7 @@ impl Desk {
                 }
                 self.keep();
             }
-            (None, 2) => dtui::spawn("dtsettings --background"),
+            (None, 4) => dtui::spawn("dtsettings --background"),
             (None, _) => dtui::spawn("dtsettings"),
         }
     }

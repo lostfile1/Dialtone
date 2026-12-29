@@ -6,7 +6,7 @@ set -eu
 cd "$(dirname "$0")"
 PREFIX="${PREFIX:-/usr/local}"
 ROOT="${DESTDIR:-}"
-BINS="dtwm dtpanel dtdesk dtapps dtworld dtfiles dtsettings dtmail dtfurn dtsync dtcal dtbot dialtone-session"
+BINS="dtwm dtpanel dtdesk dtapps dtworld dtfiles dtsettings dtmail dtfurn dtnote dtpaint dtwidgets dtsaver dtsync dtcal dtbot dialtone-session"
 SESSION="$ROOT/usr/share/xsessions/dialtone.desktop"
 
 if [ "${1:-}" = "--uninstall" ]; then

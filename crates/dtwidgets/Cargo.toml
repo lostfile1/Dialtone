@@ -1,0 +1,13 @@
+[package]
+name = "dtwidgets"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+dtui = { path = "../dtui" }
+dtnet = { path = "../dtnet" }
+dtsound = { path = "../dtsound" }
+x11rb.workspace = true
+serde.workspace = true
+serde_json.workspace = true

@@ -3,9 +3,11 @@
 //! or restoring who you are.
 //! Changes are written to ~/.config/dialtone/ and take effect at once.
 //!
-//! dtsettings [--themes | --background | --colours | --cursor | --windows | --general]
+//! dtsettings [--themes | --background | --colours | --cursor | --windows |
+//!             --sounds | --screen | --extras | --general]
 
 mod colours;
+mod extras;
 mod general;
 mod look;
 
@@ -18,7 +20,7 @@ use x11rb::connection::Connection;
 use x11rb::protocol::xproto::*;
 use x11rb::protocol::Event;
 
-pub const W: i32 = 672;
+pub const W: i32 = 768;
 pub const H: i32 = 540;
 const TAB_H: i32 = 34;
 /// where the pages begin, and their margin
@@ -34,9 +36,12 @@ pub enum Page {
     Colours,
     Cursor,
     Windows,
+    Sounds,
+    Screen,
+    Extras,
     General,
 }
-const PAGES: [(Page, &str, &str); 6] = [(Page::Themes, "Themes", "--themes"), (Page::Background, "Background", "--background"), (Page::Colours, "Colours", "--colours"), (Page::Cursor, "Cursor", "--cursor"), (Page::Windows, "Windows", "--windows"), (Page::General, "General", "--general")];
+const PAGES: [(Page, &str, &str); 9] = [(Page::Themes, "Themes", "--themes"), (Page::Background, "Background", "--background"), (Page::Colours, "Colours", "--colours"), (Page::Cursor, "Cursor", "--cursor"), (Page::Windows, "Windows", "--windows"), (Page::Sounds, "Sounds", "--sounds"), (Page::Screen, "Screen", "--screen"), (Page::Extras, "Extras", "--extras"), (Page::General, "General", "--general")];
 
 pub struct App {
     pub ui: Ui,
@@ -54,6 +59,7 @@ pub struct App {
     pub choose: Option<Choose>,
     pub colours: colours::Colours,
     pub general: general::General,
+    pub extras: extras::Extras,
     /// pointers that were read
     pub pointers: RefCell<Vec<(Which, Option<Cursor>)>>,
     /// something on the page moves, and since when
@@ -74,6 +80,7 @@ fn main() -> Res<()> {
             }
         }
     }
+    dtui::add_own_dir_to_path();
     let ui = Ui::new()?;
     let mask = EventMask::EXPOSURE | EventMask::KEY_PRESS | EventMask::BUTTON_PRESS | EventMask::BUTTON_RELEASE | EventMask::BUTTON1_MOTION;
     let win = ui.window(0, 0, W as u16, H as u16, pal::FACE, mask, false)?;
@@ -83,7 +90,7 @@ fn main() -> Res<()> {
     ui.conn.map_window(win)?;
     ui.watch_settings();
     let keys = ui.keymap()?;
-    let mut a = App { ui, win, buf, page, theme: String::new(), own: vec![], top: 0, said: String::new(), thumbs: HashMap::new(), choose: None, colours: Default::default(), general: general::General::new(), pointers: Default::default(), moving: Cell::new(false), began: std::time::Instant::now(), held: None };
+    let mut a = App { ui, win, buf, page, theme: String::new(), own: vec![], top: 0, said: String::new(), thumbs: HashMap::new(), choose: None, colours: Default::default(), general: general::General::new(), extras: Default::default(), pointers: Default::default(), moving: Cell::new(false), began: std::time::Instant::now(), held: None };
     a.read();
     loop {
         a.moving.set(false);
@@ -179,17 +186,19 @@ impl App {
 
     // ---- the window ----
 
-    fn tab_w(&self) -> i32 {
-        (W - 12) / PAGES.len() as i32
+    /// Where a tab is, and how wide; each has the same room beside its name.
+    fn tab(&self, i: usize) -> (i32, i32) {
+        let all: i32 = PAGES.iter().map(|p| self.ui.text_w(p.1)).sum();
+        let pad = (W - 12 - all) / PAGES.len() as i32;
+        (6 + PAGES[..i].iter().map(|p| self.ui.text_w(p.1) + pad).sum::<i32>(), self.ui.text_w(PAGES[i].1) + pad)
     }
     fn draw(&mut self) {
         self.make_thumbs();
         let (ui, b) = (&self.ui, self.buf);
         ui.fill(b, pal::FACE, 0, 0, W, H);
-        let tw = self.tab_w();
         ui.bevel(b, 6, TAB_H, W - 12, H - TAB_H - 6, true, pal::FACE);
         for (i, (p, n, _)) in PAGES.iter().enumerate() {
-            let (x, on) = (6 + i as i32 * tw, *p == self.page);
+            let ((x, tw), on) = (self.tab(i), *p == self.page);
             let y = if on { 4 } else { 8 };
             ui.bevel(b, x, y, tw - 2, TAB_H - y + 2, true, pal::FACE);
             if on {
@@ -208,6 +217,9 @@ impl App {
             Page::Colours => self.draw_colours(),
             Page::Cursor => self.draw_cursors(),
             Page::Windows => self.draw_windows(),
+            Page::Sounds => self.draw_sounds(),
+            Page::Screen => self.draw_screen(),
+            Page::Extras => self.draw_extras(),
             Page::General => self.draw_general(),
         }
         if !self.said.is_empty() && self.page != Page::General {
@@ -222,9 +234,8 @@ impl App {
     }
     fn click(&mut self, x: i32, y: i32, time: u32) {
         if y < TAB_H {
-            let i = (x - 6).div_euclid(self.tab_w());
-            if (0..PAGES.len() as i32).contains(&i) {
-                self.turn_to(i as usize);
+            if let Some(i) = (0..PAGES.len()).find(|i| { let (a, w) = self.tab(*i); (a..a + w).contains(&x) }) {
+                self.turn_to(i);
             }
             return;
         }
@@ -239,6 +250,9 @@ impl App {
             Page::Colours => self.click_colours(x, y),
             Page::Cursor => self.click_cursors(x, y),
             Page::Windows => self.click_windows(x, y),
+            Page::Sounds => self.click_sounds(x, y),
+            Page::Screen => self.click_screen(x, y),
+            Page::Extras => self.click_extras(x, y),
             Page::General => self.click_general(x, y),
         }
     }
@@ -260,6 +274,7 @@ impl App {
         match self.page {
             Page::General => self.key_general(k),
             Page::Colours => self.key_colours(k),
+            Page::Screen => self.key_screen(k),
             Page::Themes => self.key_themes(k),
             _ => {}
         }
