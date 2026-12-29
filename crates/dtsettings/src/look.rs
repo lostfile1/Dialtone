@@ -455,7 +455,7 @@ impl App {
         self.row(M + 320, y + 20, 130, &["Not shown", "Shown"], t.date as usize);
         self.words(M, y + 70, "Size of everything");
         self.row(M, y + 90, 130, &["Automatic", "Normal", "Double", "Triple"], size());
-        self.faint(M, y + 128, "Size is for screens with very small points. Programs that are open change when you open them again. These need the Dialtone desktop. In another one, its own windows and panel stay as they are.", 3);
+        self.faint(M, y + 128, "Size is for screens with very small points. Programs that are open change when they are opened again. The rest needs the Dialtone desktop.", 2);
     }
     pub fn click_windows(&mut self, x: i32, y: i32) {
         if let Some(i) = self.hit(x, y, M, TOP + 22 + 5 * 38 + 14 + 160, 130, 4) {

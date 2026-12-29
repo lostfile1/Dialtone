@@ -559,6 +559,20 @@ folder in `Dialtone/Sounds` with files called `login`, `logout`, `notice`, `mail
 `close` and `join`, as `.wav`, `.ogg`, `.flac` or `.mp3`. Those you leave out stay
 silent.
 
+### Screens and sizes
+
+Dialtone needs 800 by 600 points at least.
+
+**Size of everything**, in Look & Settings > Windows, makes it all two or three times as large, for
+screens with very small points. Automatic goes by how close together they are. The
+desktop changes at once; a program that is open keeps its size until you open it again.
+Programs made with GTK or Qt are started at the same size, unless you have set
+`GDK_SCALE` or `QT_SCALE_FACTOR` yourself. Others keep their own.
+
+With several screens, the main one has the panel, the icons and the widgets. Your system
+decides which that is; `xrandr --output NAME --primary` changes it. The size is the same on
+all of them.
+
 ### Shortcuts to your other programs
 
 Right-click the desktop, or Dial > Add a Shortcut (Ctrl+Alt+A). It lists

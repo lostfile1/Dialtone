@@ -143,10 +143,12 @@ impl Desk {
             let mut all = vec![t.desk; w * h];
             self.ui.screens.iter().try_for_each(|a| {
                 let part = wall.draw(a.w as usize, a.h as usize, &t)?;
+                // as much of it as the desktop has room for
+                let n = (w as i32 - a.x).clamp(0, a.w) as usize;
                 for (row, line) in part.chunks_exact(a.w as usize).enumerate() {
                     let at = (a.y as usize + row) * w + a.x as usize;
-                    if let Some(to) = all.get_mut(at..at + line.len()).filter(|_| a.x as usize + line.len() <= w) {
-                        to.copy_from_slice(line);
+                    if let Some(to) = all.get_mut(at..at + n) {
+                        to.copy_from_slice(&line[..n]);
                     }
                 }
                 Ok(())

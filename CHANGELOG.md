@@ -1,5 +1,19 @@
 # What's new
 
+## 0.7.0
+
+**For every screen**
+
+- **Size of everything**: Normal, Double or Triple, in Look & Settings > Windows. Automatic
+  chooses for you, so a 4K screen is no longer full of tiny letters. Points stay square and
+  sharp. Other programs that understand such a setting are started at the same size.
+- **Changing the resolution** while you are logged in: the panel, background, icons and
+  windows follow at once.
+- **More than one screen**: the panel, icons and widgets are on the main one, and each has the
+  whole background. Windows open where the mouse is and fill the screen they are on.
+  Unplug one, and its windows come over to the other.
+- The lock covers a screen that is plugged in while it is up.
+
 ## 0.6.0
 
 **The seasons**
