@@ -112,6 +112,7 @@ fn main() -> Res<()> {
     ui.conn.create_pixmap(ui.depth, buf, win, w as u16, h as u16)?;
     ui.conn.map_window(win)?;
     let keys = ui.keymap()?;
+    ui.watch_settings();
     let today = Zoned::now().date();
     let mut a = App {
         ui, win, buf, w, h, cals: vec![], books: HashMap::new(), hidden: set_of("hidden"), quiet: set_of("quiet"), today, sel: today, mark: 0, sunday: sunday_first(), items: vec![], form: None, into: "me".into(), status: String::new(), last_click: None,
@@ -125,6 +126,7 @@ fn main() -> Res<()> {
     loop {
         while let Some(ev) = a.ui.conn.poll_for_event()? {
             dirty = true;
+            a.ui.settings_changed(&ev);
             match ev {
                 XEvent::KeyPress(e) => {
                     let st = u16::from(e.state);
@@ -466,7 +468,7 @@ impl App {
             let d = from.saturating_add((i as i64).days());
             let (x, y) = (gx + i % 7 * dw, gy + i / 7 * dh);
             let (inside, on) = (d.month() == self.sel.month(), d == self.sel);
-            let face = if on { pal::WHITE } else if inside { pal::PAPER } else { pal::FACE };
+            let face = if on { pal::FIELD } else if inside { pal::PAPER } else { pal::FACE };
             ui.bevel(b, x, y, dw - 1, dh - 1, !inside && !on, face);
             if on {
                 for (fx, fy, fw, fh) in [(x, y, dw - 1, 2), (x, y + dh - 3, dw - 1, 2), (x, y, 2, dh - 1), (x + dw - 3, y, 2, dh - 1)] {

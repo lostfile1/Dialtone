@@ -9,7 +9,7 @@
 //! Ctrl+Alt+F files, Ctrl+Alt+M mail,
 //! Ctrl+Alt+A add a shortcut, Ctrl+Alt+D show the desktop.
 
-use dtui::{pal, Res, Theme, Ui, PANEL_H};
+use dtui::{pal, Bars, Res, Theme, Ui, PANEL_H};
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::*;
 use x11rb::protocol::Event;
@@ -64,9 +64,8 @@ enum Action {
     Minimize,
     Maximize,
     Run(&'static str),
+    Terminal,
 }
-
-pub const TERMINAL: &str = "xterm -bg '#fbf8ee' -fg black || x-terminal-emulator";
 
 fn main() -> Res<()> {
     let ui = Ui::new()?;
@@ -75,12 +74,7 @@ fn main() -> Res<()> {
     if ui.conn.change_window_attributes(ui.root, &ChangeWindowAttributesAux::new().event_mask(mask).background_pixel(ui.theme.desk))?.check().is_err() {
         return Err("another window manager is already running".into());
     }
-    // classic arrow pointer
-    let cf = ui.conn.generate_id()?;
-    ui.conn.open_font(cf, b"cursor")?;
-    let cur = ui.conn.generate_id()?;
-    ui.conn.create_glyph_cursor(cur, cf, cf, 68, 69, 0, 0, 0, 0xffff, 0xffff, 0xffff)?;
-    ui.conn.change_window_attributes(ui.root, &ChangeWindowAttributesAux::new().cursor(cur))?;
+    dtwall::cursor::put_on(&ui);
     ui.conn.clear_area(false, ui.root, 0, 0, 0, 0)?;
 
     // keyboard shortcuts: grabbed on the root so they work everywhere
@@ -91,7 +85,7 @@ fn main() -> Res<()> {
         (0xffc1, false, Action::Close),
         (0xffc6, false, Action::Minimize),
         (0xffc7, false, Action::Maximize),
-        (0x74, true, Action::Run(TERMINAL)),
+        (0x74, true, Action::Terminal),
         (0x77, true, Action::Run("dtworld")),
         (0x66, true, Action::Run("dtfiles")),
         (0x6d, true, Action::Run("dtmail")),
@@ -184,9 +178,13 @@ impl Wm {
             }
             Event::PropertyNotify(e) if e.window == self.ui.root => {
                 if e.atom == self.a_reload {
+                    let old = self.ui.theme;
                     self.ui.theme = Theme::load();
-                    let _ = self.ui.conn.change_window_attributes(self.ui.root, &ChangeWindowAttributesAux::new().background_pixel(self.ui.theme.desk));
-                    let _ = self.ui.conn.clear_area(false, self.ui.root, 0, 0, 0, 0);
+                    // the desktop itself is looked after by dtdesk
+                    dtwall::cursor::put_on(&self.ui);
+                    if old.top != self.ui.theme.top {
+                        self.panel_moved();
+                    }
                     for i in 0..self.clients.len() {
                         self.draw(i);
                     }
@@ -238,18 +236,20 @@ impl Wm {
         }
         let Some(g) = c.get_geometry(win).ok().and_then(|r| r.reply().ok()) else { return };
         let (w, h) = (g.width as i32, g.height as i32);
-        let (sw, sh) = (self.ui.sw as i32, self.ui.sh as i32 - PANEL_H as i32);
+        let (top, sh) = self.ui.theme.room(self.ui.sh as i32);
+        let sw = self.ui.sw as i32;
         let (mut x, mut y) = (g.x as i32, g.y as i32);
         if x <= 0 && y <= 0 {
             // centre big windows, cascade the rest
             let off = 24 * (self.cascade % 8);
             self.cascade += 1;
             x = ((sw - w - 2 * B) / 2).max(0).min(40 + off);
-            y = ((sh - h - T - 2 * B) / 2).max(0).min(30 + off);
+            y = top + ((sh - h - T - 2 * B) / 2).max(0).min(30 + off);
             if w > sw * 2 / 3 {
                 x = ((sw - w - 2 * B) / 2).max(0);
             }
         }
+        y = y.max(top);
         let Ok(frame) = self.ui.window(
             x as i16,
             y as i16,
@@ -377,9 +377,7 @@ impl Wm {
         let (fw, fh) = (c.w + 2 * B, c.h + T + 2 * B);
         let (frame, win) = (c.frame, c.win);
         let by = B + (T - 2 - BTN) / 2;
-        let close_x = fw - B - BTN - 2;
-        let max_x = close_x - BTN - 2;
-        let min_x = max_x - BTN - 2;
+        let [close_x, max_x, min_x] = self.buttons(fw);
         if fy >= by && fy < by + BTN && fx >= min_x && fx < min_x + BTN {
             self.minimize(i);
         } else if fy >= by && fy < by + BTN && fx >= close_x && fx < close_x + BTN {
@@ -397,10 +395,10 @@ impl Wm {
         match self.drag {
             Drag::Move { frame, dx, dy } => {
                 if let Some(i) = self.by_frame(frame) {
-                    let max_y = self.ui.sh as i32 - PANEL_H as i32 - T;
+                    let (top, room) = self.ui.theme.room(self.ui.sh as i32);
                     let c = &mut self.clients[i];
                     c.x = rx - dx;
-                    c.y = (ry - dy).clamp(0, max_y);
+                    c.y = (ry - dy).clamp(top, top + room - T);
                     c.saved = None;
                     let _ = self.ui.conn.configure_window(frame, &ConfigureWindowAux::new().x(c.x).y(c.y));
                     self.notify(i);
@@ -439,6 +437,7 @@ impl Wm {
         let cur = self.active.and_then(|w| self.by_win(w));
         match (a, cur) {
             (Action::Run(cmd), _) => dtui::spawn(cmd),
+            (Action::Terminal, _) => dtui::spawn(&self.ui.theme.terminal()),
             (Action::ShowDesktop, _) => {
                 // tuck everything away, or if it all is already, bring back
                 let all_hidden = self.clients.iter().all(|c| c.hidden);
@@ -465,14 +464,40 @@ impl Wm {
         }
     }
 
+    /// The panel went to the other edge: windows make way.
+    fn panel_moved(&mut self) {
+        let (top, room) = self.ui.theme.room(self.ui.sh as i32);
+        let by = if top > 0 { PANEL_H as i32 } else { -(PANEL_H as i32) };
+        for i in 0..self.clients.len() {
+            let c = &mut self.clients[i];
+            c.y = (c.y + by).clamp(top, top + room - T);
+            if let Some(s) = &mut c.saved {
+                s.1 = (s.1 + by).max(top);
+            }
+            self.apply(i);
+        }
+    }
+
+    /// Where the close, maximise and minimise buttons begin.
+    fn buttons(&self, fw: i32) -> [i32; 3] {
+        let step = BTN + 2;
+        if self.ui.theme.left {
+            [B + 3, B + 3 + 2 * step, B + 3 + step]
+        } else {
+            let c = fw - B - BTN - 2;
+            [c, c - step, c - 2 * step]
+        }
+    }
+
     fn toggle_max(&mut self, i: usize) {
-        let (sw, sh) = (self.ui.sw as i32, self.ui.sh as i32 - PANEL_H as i32);
+        let (top, sh) = self.ui.theme.room(self.ui.sh as i32);
+        let sw = self.ui.sw as i32;
         let c = &mut self.clients[i];
         if let Some((x, y, w, h)) = c.saved.take() {
             (c.x, c.y, c.w, c.h) = (x, y, w, h);
         } else {
             c.saved = Some((c.x, c.y, c.w, c.h));
-            (c.x, c.y, c.w, c.h) = (0, 0, sw - 2 * B, sh - T - 2 * B);
+            (c.x, c.y, c.w, c.h) = (0, top, sw - 2 * B, sh - T - 2 * B);
         }
         self.apply(i);
         self.draw(i);
@@ -505,27 +530,58 @@ impl Wm {
         let (tx, ty, tw, th) = (B, B, fw - 2 * B, T - 2);
         let (main, second) = if on { (ui.theme.title, ui.theme.title2) } else { (pal::TITLE_OFF, pal::SHADE) };
         ui.fill(f, main, tx, ty, tw, th);
-        // the stripes give way to a long title
-        let room = tw - 3 * BTN - 12;
+        // the title has the room that the buttons leave
+        let own = 3 * (BTN + 2) + 6;
+        let (t0, room) = if ui.theme.left { (tx + own, tw - own) } else { (tx, tw - own) };
+        let end = if ui.theme.left { tx + tw } else { t0 + room };
+        // what comes after it gives way to a long one
         let want = 14 + ui.text_w(&c.title);
-        let stripes_w = (tw / 3).min(160).min(room - want).max(24);
-        let sx0 = tx + room - stripes_w;
-        let mut k = 0;
-        while k * 6 < stripes_w {
-            ui.fill(f, second, sx0 + k * 6, ty, 1 + k / 4, th);
-            k += 1;
+        let deco = (tw / 3).min(160).min(room - want).max(if ui.theme.bars == Bars::Plain { 0 } else { 24 });
+        let sx0 = end - deco;
+        match ui.theme.bars {
+            Bars::Plain => {}
+            Bars::Stripes => {
+                for k in 0..deco / 6 + 1 {
+                    ui.fill(f, second, sx0 + k * 6, ty, (1 + k / 4).min(end - sx0 - k * 6), th);
+                }
+                ui.fill(f, second, end, ty, tx + tw - end, th);
+            }
+            Bars::Fade => {
+                // over all that the words don't need
+                let (from, n) = (t0 + want.min(room - 24), 24);
+                let (a, z) = (ui.theme.show(main), ui.theme.show(second));
+                let w = tx + tw - from;
+                for k in 0..n {
+                    ui.fill(f, dtui::mix(a, z, (k + 1) as f32 / n as f32), from + w * k / n, ty, w / n + 1, th);
+                }
+            }
+            Bars::Lines => {
+                let from = t0 + want.min(room - 24);
+                for y in (ty + 4..ty + th - 5).step_by(3) {
+                    ui.fill(f, second, from, y, end - from - 4, 1);
+                }
+            }
+            Bars::Dots => {
+                for k in 0..deco / 4 {
+                    for q in 0..th / 4 {
+                        // closer together towards the end
+                        if (k * 7 + q * 5) % 9 < 1 + k * 9 / (deco / 4).max(1) {
+                            ui.fill(f, second, sx0 + k * 4, ty + 2 + q * 4, 2, 2);
+                        }
+                    }
+                }
+            }
         }
-        ui.fill(f, second, sx0 + stripes_w, ty, tx + tw - sx0 - stripes_w, th);
         if on {
             ui.fill(f, ui.theme.accent, tx, ty + th - 2, tw, 2);
         }
-        let max_chars = ((sx0 - tx - 12) / ui.cw as i32).max(0) as usize;
+        let last = match ui.theme.bars { Bars::Stripes | Bars::Dots | Bars::Plain => sx0, _ => end - 24 };
+        let max_chars = ((last - t0 - 12) / ui.cw as i32).max(0) as usize;
         let title: String = c.title.chars().take(max_chars).collect();
-        ui.text(f, tx + 6, ty + (th - ui.ch as i32) / 2, pal::WHITE, main, &title);
+        ui.text(f, t0 + 6, ty + (th - ui.ch as i32) / 2, pal::WHITE, main, &title);
         // buttons
         let by = B + (T - 2 - BTN) / 2;
-        let close_x = fw - B - BTN - 2;
-        let max_x = close_x - BTN - 2;
+        let [close_x, max_x, min_x] = self.buttons(fw);
         ui.bevel(f, close_x, by, BTN, BTN, true, pal::FACE);
         for d in 0..8 {
             ui.fill(f, pal::BLACK, close_x + 5 + d, by + 5 + d, 2, 1);
@@ -536,7 +592,6 @@ impl Wm {
         ui.fill(f, pal::BLACK, max_x + 4, by + 4, 1, 10);
         ui.fill(f, pal::BLACK, max_x + 13, by + 4, 1, 10);
         ui.fill(f, pal::BLACK, max_x + 4, by + 13, 10, 1);
-        let min_x = max_x - BTN - 2;
         ui.bevel(f, min_x, by, BTN, BTN, true, pal::FACE);
         ui.fill(f, pal::BLACK, min_x + 4, by + 12, 10, 2);
         // resize grip

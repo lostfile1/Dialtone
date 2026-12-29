@@ -694,10 +694,10 @@ impl App {
             let y = EY + 306;
             ui.text(d, EX, y + 6, pal::BLACK, pal::FACE, label);
             let fx = EX + ui.text_w(label) + 10;
-            ui.bevel(d, fx, y, EX + 484 - fx, 28, false, pal::WHITE);
+            ui.bevel(d, fx, y, EX + 484 - fx, 28, false, pal::FIELD);
             let room = ((EX + 470 - fx) / ui.cw as i32) as usize;
             let n = c.input.chars().count();
-            ui.text(d, fx + 7, y + 6, pal::BLACK, pal::WHITE, &format!("{}_", c.input.chars().skip((n + 1).saturating_sub(room)).collect::<String>()));
+            ui.text(d, fx + 7, y + 6, pal::BLACK, pal::FIELD, &format!("{}_", c.input.chars().skip((n + 1).saturating_sub(room)).collect::<String>()));
             ui.text(d, EX, y + 36, pal::SHADE, pal::FACE, "Type, then Enter. Sooner is worth more.");
         }
     }

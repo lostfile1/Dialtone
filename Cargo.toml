@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 license = "MIT"
 
@@ -17,7 +17,7 @@ chacha20poly1305 = "0.10"
 sha2 = "0.10"
 png = "0.17"
 scrypt = { version = "0.11", default-features = false }
-x11rb = "0.13"
+x11rb = { version = "0.13", features = ["render"] }
 libc = "0.2"
 jiff = { version = "0.2", features = ["tzdb-bundle-always"] }
 

@@ -2,28 +2,19 @@
 //! font, and a small palette. Everything is drawn with plain X11 requests.
 
 use std::error::Error;
-use x11rb::connection::Connection;
+use x11rb::connection::{Connection, RequestConnection as _};
 use x11rb::protocol::xproto::*;
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
 
 pub use x11rb;
 
-pub mod pal {
-    pub const DESK: u32 = 0x1f7a7a;
-    pub const FACE: u32 = 0xc3c0b8;
-    pub const LIGHT: u32 = 0xffffff;
-    pub const SHADE: u32 = 0x85827a;
-    pub const DARK: u32 = 0x1c1a18;
-    pub const TITLE: u32 = 0x4b2a8c;
-    pub const TITLE2: u32 = 0x18a0a0;
-    pub const TITLE_OFF: u32 = 0x7d7a74;
-    pub const ACCENT: u32 = 0xf2c230;
-    pub const HOT: u32 = 0xe0408a;
-    pub const WHITE: u32 = 0xffffff;
-    pub const BLACK: u32 = 0x000000;
-    pub const PAPER: u32 = 0xfbf8ee;
-}
+mod choose;
+mod icons;
+mod theme;
+pub use choose::*;
+pub use icons::*;
+pub use theme::*;
 
 pub const PANEL_H: u16 = 30;
 pub const PANEL_SELECTION: &str = "_DT_PANEL";
@@ -37,24 +28,6 @@ pub enum Go {
     Calendar,
     Window(Window),
 }
-
-/// The colours a person can change in Settings.
-#[derive(Clone, Copy)]
-pub struct Theme {
-    pub desk: u32,
-    pub title: u32,
-    pub title2: u32,
-    pub accent: u32,
-    pub clock24: bool,
-}
-
-pub const THEMES: [(&str, &str, [u32; 4]); 5] = [
-    ("teal", "Teal & Violet", [0x1f7a7a, 0x4b2a8c, 0x18a0a0, 0xf2c230]),
-    ("sunset", "Sunset", [0x7a3b5c, 0xb8402c, 0xf09a2a, 0xffe08a]),
-    ("slate", "Slate", [0x3a4658, 0x1d2f6f, 0x8a94a8, 0xe0408a]),
-    ("mint", "Mint", [0x4f9a80, 0x1f5f4f, 0x9ad8b0, 0xff8a5c]),
-    ("midnight", "Midnight", [0x141428, 0x6a1fb0, 0xe0408a, 0x30e0d0]),
-];
 
 pub fn config_dir() -> std::path::PathBuf {
     if let Ok(x) = std::env::var("XDG_CONFIG_HOME") {
@@ -76,14 +49,6 @@ pub fn set_setting(key: &str, value: &str) {
     lines.push(format!("{key}={value}"));
     let _ = std::fs::create_dir_all(config_dir());
     let _ = std::fs::write(path, lines.join("\n") + "\n");
-}
-
-impl Theme {
-    pub fn load() -> Theme {
-        let id = setting("theme").unwrap_or_default();
-        let c = THEMES.iter().find(|t| t.0 == id).unwrap_or(&THEMES[0]).2;
-        Theme { desk: c[0], title: c[1], title2: c[2], accent: c[3], clock24: setting("clock").as_deref() != Some("12") }
-    }
 }
 
 /// Break text into lines of at most `cols` characters, at spaces if it can.
@@ -199,7 +164,7 @@ impl Ui {
 
     pub fn window(&self, x: i16, y: i16, w: u16, h: u16, bg: u32, mask: EventMask, override_redirect: bool) -> Res<Window> {
         let win = self.conn.generate_id()?;
-        let aux = CreateWindowAux::new().background_pixel(bg).event_mask(mask).override_redirect(override_redirect as u32);
+        let aux = CreateWindowAux::new().background_pixel(self.theme.show(bg)).event_mask(mask).override_redirect(override_redirect as u32);
         self.conn.create_window(self.depth, win, self.root, x, y, w.max(1), h.max(1), 0, WindowClass::INPUT_OUTPUT, self.visual, &aux)?;
         Ok(win)
     }
@@ -208,6 +173,9 @@ impl Ui {
     pub fn setup_app(&self, win: Window, title: &str) -> Atom {
         let del = self.atom("WM_DELETE_WINDOW");
         self.set_title(win, title);
+        let me = std::env::args().next().unwrap_or_default();
+        let me = me.rsplit('/').next().unwrap_or_default();
+        self.set_icon(win, OURS.iter().find(|o| o.0 == me).map_or("computer", |o| o.1));
         let _ = self.conn.change_property32(PropMode::REPLACE, win, self.atom("WM_PROTOCOLS"), AtomEnum::ATOM, &[del]);
         del
     }
@@ -222,7 +190,7 @@ impl Ui {
         if w <= 0 || h <= 0 {
             return;
         }
-        let _ = self.conn.change_gc(self.gc, &ChangeGCAux::new().foreground(color));
+        let _ = self.conn.change_gc(self.gc, &ChangeGCAux::new().foreground(self.theme.show(color)));
         let _ = self.conn.poly_fill_rectangle(d, self.gc, &[Rectangle { x: x as i16, y: y as i16, width: w as u16, height: h as u16 }]);
     }
 
@@ -242,6 +210,7 @@ impl Ui {
 
     /// Draw text with its top-left corner at (x, y), on a solid background.
     pub fn text(&self, d: Drawable, x: i32, y: i32, fg: u32, bg: u32, s: &str) {
+        let (fg, bg) = self.theme.words(fg, bg);
         if let Some(g) = &self.glyphs {
             let chars: Vec<Char2b> = s.chars().take(250).map(|c| if g.get(c as usize) == Some(&true) { c as u16 } else { b'?' as u16 }).map(|c| Char2b { byte1: (c >> 8) as u8, byte2: c as u8 }).collect();
             if !chars.is_empty() {
@@ -256,6 +225,53 @@ impl Ui {
         }
         let _ = self.conn.change_gc(self.gc, &ChangeGCAux::new().foreground(fg).background(bg));
         let _ = self.conn.image_text8(d, self.gc, x as i16, (y + self.ascent as i32) as i16, &bytes);
+    }
+
+    /// Words over a picture: white with a dark edge, and nothing behind.
+    pub fn label(&self, d: Drawable, x: i32, y: i32, s: &str) {
+        // a font may miss some; see text()
+        let chars: Vec<u16> = s.chars().take(120).map(|c| match &self.glyphs { Some(g) if g.get(c as usize) == Some(&true) => c as u16, None if (' '..='~').contains(&c) => c as u16, _ => b'?' as u16 }).collect();
+        if chars.is_empty() {
+            return;
+        }
+        let mut item = vec![chars.len() as u8, 0];
+        for c in &chars {
+            if self.glyphs.is_some() {
+                item.extend(c.to_be_bytes());
+            } else {
+                item.push(*c as u8);
+            }
+        }
+        for (dx, dy, col) in [(-1, 0, 0), (1, 0, 0), (0, -1, 0), (0, 1, 0), (1, 1, 0), (0, 0, 0xffffff)] {
+            let _ = self.conn.change_gc(self.gc, &ChangeGCAux::new().foreground(col));
+            let (px, py) = ((x + dx) as i16, (y + dy + self.ascent as i32) as i16);
+            let _ = if self.glyphs.is_some() { self.conn.poly_text16(d, self.gc, px, py, &item) } else { self.conn.poly_text8(d, self.gc, px, py, &item) };
+        }
+    }
+
+    /// Hear of it when the settings change.
+    pub fn watch_settings(&self) {
+        let _ = self.conn.change_window_attributes(self.root, &ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE));
+    }
+    /// Take them in, if this event says they have. True if so.
+    pub fn settings_changed(&mut self, e: &x11rb::protocol::Event) -> bool {
+        let new = matches!(e, x11rb::protocol::Event::PropertyNotify(p) if p.window == self.root && p.atom == self.atom("_DT_RELOAD"));
+        if new {
+            self.theme = Theme::load();
+        }
+        new
+    }
+
+    /// Send a picture, a colour for each point, in as many pieces as it takes.
+    pub fn picture(&self, d: Drawable, x: i32, y: i32, w: usize, px: &[u32]) {
+        if w == 0 || !self.plain_pixels() {
+            return;
+        }
+        let rows = (self.conn.maximum_request_bytes().saturating_sub(64) / (w * 4)).clamp(1, 256);
+        for (i, part) in px.chunks(w * rows).enumerate() {
+            let data: Vec<u8> = part.iter().flat_map(|p| p.to_le_bytes()).collect();
+            let _ = self.conn.put_image(ImageFormat::Z_PIXMAP, d, self.gc, w as u16, (part.len() / w) as u16, x as i16, (y + (i * rows) as i32) as i16, 0, self.depth, &data);
+        }
     }
 
     pub fn text_w(&self, s: &str) -> i32 {
@@ -303,6 +319,9 @@ impl Ui {
     pub fn announce_settings(&self) {
         let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u32).unwrap_or(0);
         let _ = self.conn.change_property32(PropMode::REPLACE, self.root, self.atom("_DT_RELOAD"), AtomEnum::CARDINAL, &[t]);
+        // wait until it has arrived: whoever says it may be about to finish,
+        // and what a program left behind unread is thrown away
+        let _ = self.conn.sync();
     }
 
     pub fn flush(&self) {

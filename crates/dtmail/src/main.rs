@@ -71,6 +71,7 @@ fn main() -> Res<()> {
     ui.conn.create_pixmap(ui.depth, buf, win, w as u16, h as u16)?;
     ui.conn.map_window(win)?;
     let keys = ui.keymap()?;
+    ui.watch_settings();
     let (tx, rx) = channel();
     let mut m = Mail { ui, win, buf, w, h, id: Arc::new(dtnet::identity()?), letters: vec![], sel: 0, draft: None, status: String::new(), busy: false, tx, rx };
     m.reload();
@@ -82,6 +83,7 @@ fn main() -> Res<()> {
     loop {
         while let Some(ev) = m.ui.conn.poll_for_event()? {
             dirty = true;
+            m.ui.settings_changed(&ev);
             match ev {
                 Event::KeyPress(e) => {
                     let st = u16::from(e.state);
@@ -350,10 +352,10 @@ impl Mail {
             for (i, (label, val, n, key)) in rows.iter().enumerate() {
                 let y = BAR + i as i32 * (ch + 14);
                 ui.text(b, 12, y + 6, pal::BLACK, pal::FACE, label);
-                ui.bevel(b, 100, y, w - 108, ch + 12, false, pal::WHITE);
-                ui.text(b, 108, y + 6, pal::BLACK, pal::WHITE, val);
+                ui.bevel(b, 100, y, w - 108, ch + 12, false, pal::FIELD);
+                ui.text(b, 108, y + 6, pal::BLACK, pal::FIELD, val);
                 let hint = format!("{key}: next of {n}");
-                ui.text(b, w - 18 - ui.text_w(&hint), y + 6, pal::SHADE, pal::WHITE, &hint);
+                ui.text(b, w - 18 - ui.text_w(&hint), y + 6, pal::SHADE, pal::FIELD, &hint);
             }
             let y = BAR + 2 * (ch + 14) + 4;
             ui.bevel(b, 8, y, w - 16, foot - y - 6, false, pal::PAPER);
@@ -388,12 +390,12 @@ impl Mail {
                 ui.text(b, w - 18 - ui.text_w(&when), y + 4, if i == self.sel { ui.theme.accent } else { pal::SHADE }, bg, &when);
             }
             let y = BAR + rows as i32 * row_h + 16;
-            ui.bevel(b, 8, y, w - 16, foot - y - 6, false, pal::WHITE);
+            ui.bevel(b, 8, y, w - 16, foot - y - 6, false, pal::FIELD);
             if let Some(l) = self.letters.get(self.sel) {
-                ui.text(b, 18, y + 8, pal::SHADE, pal::WHITE, &format!("{} {}, by way of {}", if l.sent { "To" } else { "From" }, l.name, l.world));
+                ui.text(b, 18, y + 8, pal::SHADE, pal::FIELD, &format!("{} {}, by way of {}", if l.sent { "To" } else { "From" }, l.name, l.world));
                 let vis = ((foot - y - 24 - ch) / (ch + 2)).max(1) as usize;
                 for (i, line) in dtui::wrap(&l.text, cols).iter().take(vis).enumerate() {
-                    ui.text(b, 18, y + 14 + ch + i as i32 * (ch + 2), pal::BLACK, pal::WHITE, line);
+                    ui.text(b, 18, y + 14 + ch + i as i32 * (ch + 2), pal::BLACK, pal::FIELD, line);
                 }
             }
             ui.text(b, 10, foot, pal::BLACK, pal::FACE, &self.status);

@@ -77,6 +77,7 @@ fn main() -> Res<()> {
     ui.conn.create_pixmap(ui.depth, buf, win, W as u16, H as u16)?;
     ui.conn.map_window(win)?;
     let keys = ui.keymap()?;
+    ui.watch_settings();
     let def = FurnDef { name: "My piece".into(), w: 1, h: 1, up: 0, is: Kind::Solid };
     let px = vec![CLEAR; 256];
     let mut m = Maker { ui, win, buf, def, px, path: None, tool: Tool::Pencil, ink: rgb(COLOURS[8]), mirror: false, undo: vec![], redo: vec![], drawing: false, last: None, saved: true, warned: false, note: String::new(), list: None };
@@ -88,6 +89,7 @@ fn main() -> Res<()> {
         m.ui.flush();
         let mut next = Some(m.ui.conn.wait_for_event()?);
         while let Some(ev) = next {
+            m.ui.settings_changed(&ev);
             match ev {
                 Event::KeyPress(e) => {
                     let st = u16::from(e.state);
@@ -458,8 +460,8 @@ impl Maker {
         }
         // name and choices
         ui.text(b, SIDE, 48, pal::BLACK, pal::FACE, "Name (type to change)");
-        ui.bevel(b, SIDE, 66, W - SIDE - 14, 26, false, pal::WHITE);
-        ui.text(b, SIDE + 8, 66 + (26 - ch) / 2, pal::BLACK, pal::WHITE, &format!("{}_", self.def.name));
+        ui.bevel(b, SIDE, 66, W - SIDE - 14, 26, false, pal::FIELD);
+        ui.text(b, SIDE + 8, 66 + (26 - ch) / 2, pal::BLACK, pal::FIELD, &format!("{}_", self.def.name));
         for (y, label, opts, on) in self.choices() {
             ui.text(b, SIDE, y + (26 - ch) / 2, pal::BLACK, pal::FACE, label);
             for (i, o) in opts.iter().enumerate() {

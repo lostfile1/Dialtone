@@ -3,11 +3,14 @@
 //! Double-click opens, dragging moves, the right button has the rest.
 //! Right-click the empty desktop to add more.
 
+use dtwall::Wall;
 use dtlaunch::{Picture, Shortcut, ICON_H, ICON_W};
 use dtui::{pal, Res, Theme, Ui};
+use std::collections::HashMap;
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::*;
 use x11rb::protocol::Event;
+use x11rb::wrapper::ConnectionExt as _;
 
 struct Icon {
     win: Window,
@@ -27,11 +30,19 @@ struct Desk {
     ui: Ui,
     all: Vec<Shortcut>,
     icons: Vec<Icon>,
+    /// pictures read so far, so that a new colour doesn't read them again
+    pics: HashMap<String, Picture>,
     sel: Option<usize>,
     /// icon index, grab offset, whether it has moved
     drag: Option<(usize, i32, i32, bool)>,
     last: (u32, usize),
     menu: Option<Menu>,
+    /// what the background was last made from
+    wall: Option<(Wall, Option<std::time::SystemTime>, [u32; 8])>,
+    /// kept for programs that show what is behind them
+    behind: Pixmap,
+    /// and its points, for what is drawn over it
+    points: Vec<u32>,
 }
 
 const MENU_W: i32 = 220;
@@ -45,13 +56,15 @@ fn main() -> Res<()> {
     if ui.conn.change_window_attributes(ui.root, &ChangeWindowAttributesAux::new().event_mask(both))?.check().is_err() {
         ui.conn.change_window_attributes(ui.root, &ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE))?;
     }
-    let mut d = Desk { ui, all: vec![], icons: vec![], sel: None, drag: None, last: (0, usize::MAX), menu: None };
+    let mut d = Desk { ui, all: vec![], icons: vec![], pics: HashMap::new(), sel: None, drag: None, last: (0, usize::MAX), menu: None, wall: None, behind: 0, points: vec![] };
+    d.hang();
     d.reload();
     loop {
         d.ui.flush();
         match d.ui.conn.wait_for_event()? {
             Event::PropertyNotify(e) if e.atom == reload => {
                 d.ui.theme = Theme::load();
+                d.hang();
                 d.reload();
             }
             Event::Expose(e) if e.count == 0 => {
@@ -70,6 +83,50 @@ fn main() -> Res<()> {
 }
 
 impl Desk {
+    /// Put the background up, if it isn't the one that is there.
+    fn hang(&mut self) {
+        let t = self.ui.theme;
+        let wall = Wall::load();
+        let made = match &wall {
+            Wall::Picture(p, _) => std::fs::metadata(p).and_then(|m| m.modified()).ok(),
+            _ => None,
+        };
+        let now = Some((wall.clone(), made, [t.desk, t.title, t.title2, t.accent, t.hot, 0, 0, 0]));
+        if now == self.wall {
+            return;
+        }
+        self.wall = now;
+        let (w, h) = (self.ui.sw as usize, self.ui.sh as usize);
+        let px = if self.ui.plain_pixels() { wall.draw(w, h, &t) } else { Ok(vec![]) };
+        let c = &self.ui.conn;
+        let old = self.behind;
+        self.behind = 0;
+        self.points = vec![];
+        match px {
+            Ok(px) if wall != Wall::Plain && !px.is_empty() => {
+                let Ok(pix) = c.generate_id() else { return };
+                let _ = c.create_pixmap(self.ui.depth, pix, self.ui.root, w as u16, h as u16);
+                self.ui.picture(pix, 0, 0, w, &px);
+                let _ = c.change_window_attributes(self.ui.root, &ChangeWindowAttributesAux::new().background_pixmap(pix));
+                self.behind = pix;
+                self.points = px;
+            }
+            r => {
+                let _ = c.change_window_attributes(self.ui.root, &ChangeWindowAttributesAux::new().background_pixel(t.desk));
+                if let Err(e) = r {
+                    self.ui.notify("Background", &format!("It could not be shown: {e}."), dtui::Go::Nowhere);
+                }
+            }
+        }
+        for n in ["_XROOTPMAP_ID", "ESETROOT_PMAP_ID"] {
+            let _ = if self.behind != 0 { c.change_property32(PropMode::REPLACE, self.ui.root, self.ui.atom(n), AtomEnum::PIXMAP, &[self.behind]) } else { c.delete_property(self.ui.root, self.ui.atom(n)) };
+        }
+        let _ = c.clear_area(false, self.ui.root, 0, 0, 0, 0);
+        if old != 0 {
+            let _ = c.free_pixmap(old);
+        }
+    }
+
     fn reload(&mut self) {
         self.close_menu();
         for i in self.icons.drain(..) {
@@ -78,18 +135,24 @@ impl Desk {
         self.drag = None;
         self.sel = None;
         self.all = dtlaunch::load();
-        let (sw, sh) = (self.ui.sw as i32, self.ui.sh as i32 - dtui::PANEL_H as i32);
         for (i, s) in self.all.iter().enumerate() {
-            let Some((x, y)) = s.at else { continue };
-            // keep them reachable if the screen got smaller
-            let (x, y) = (x.clamp(0, (sw - ICON_W).max(0)), y.clamp(0, (sh - ICON_H).max(0)));
+            let Some(at) = s.at else { continue };
+            let (x, y) = self.on_screen(at);
             let mask = EventMask::EXPOSURE | EventMask::BUTTON_PRESS | EventMask::BUTTON_RELEASE | EventMask::BUTTON1_MOTION;
             let Ok(win) = self.ui.window(x as i16, y as i16, ICON_W as u16, ICON_H as u16, self.ui.theme.desk, mask, true) else { continue };
             let c = &self.ui.conn;
+            // what is behind shows through
+            let _ = c.change_window_attributes(win, &ChangeWindowAttributesAux::new().background_pixmap(BackPixmap::PARENT_RELATIVE));
             let _ = c.configure_window(win, &ConfigureWindowAux::new().stack_mode(StackMode::BELOW));
             let _ = c.map_window(win);
-            self.icons.push(Icon { win, pic: Picture::of(s), i });
+            self.icons.push(Icon { win, pic: self.pics.entry(s.icon.clone()).or_insert_with(|| Picture::of(s)).clone(), i });
         }
+    }
+
+    /// Where an icon is on the screen; reachable, if the screen got smaller.
+    fn on_screen(&self, at: (i32, i32)) -> (i32, i32) {
+        let (top, room) = self.ui.theme.room(self.ui.sh as i32);
+        (at.0.clamp(0, (self.ui.sw as i32 - ICON_W).max(0)), top + at.1.clamp(0, (room - ICON_H).max(0)))
     }
 
     fn draw(&self, k: usize) {
@@ -97,8 +160,11 @@ impl Desk {
         let icon = &self.icons[k];
         let s = &self.all[icon.i];
         let bg = ui.theme.desk;
-        ui.fill(icon.win, bg, 0, 0, ICON_W, ICON_H);
-        icon.pic.draw(ui, icon.win, (ICON_W - 32) / 2, 4, bg, s);
+        let _ = ui.conn.clear_area(false, icon.win, 0, 0, 0, 0);
+        let (dx, dy) = ((ICON_W - 32) / 2, 4);
+        let sw = ui.sw as i32;
+        let (ix, iy) = self.on_screen(s.at.unwrap_or_default());
+        icon.pic.draw_over(ui, icon.win, dx, dy, &|x, y| self.points.get(((iy + dy + y) * sw + ix + dx + x) as usize).copied().unwrap_or(bg), s);
         let cols = ((ICON_W - 4) / ui.cw as i32).max(4) as usize;
         let mut lines = dtui::wrap(&s.name, cols);
         if lines.len() > 2 {
@@ -106,9 +172,13 @@ impl Desk {
             let cut: String = lines[1].chars().take(cols - 2).collect();
             lines[1] = format!("{cut}..");
         }
-        let (fg, tbg) = if self.sel == Some(icon.i) { (pal::WHITE, ui.theme.title) } else { (pal::WHITE, bg) };
         for (n, l) in lines.iter().enumerate() {
-            ui.text(icon.win, (ICON_W - ui.text_w(l)) / 2, 41 + n as i32 * (ui.ch as i32 + 1), fg, tbg, l);
+            let (x, y) = ((ICON_W - ui.text_w(l)) / 2, 41 + n as i32 * (ui.ch as i32 + 1));
+            if self.sel == Some(icon.i) {
+                ui.text(icon.win, x, y, pal::WHITE, ui.theme.title, l);
+            } else {
+                ui.label(icon.win, x, y, l);
+            }
         }
     }
 
@@ -127,8 +197,8 @@ impl Desk {
     fn open_menu(&mut self, x: i32, y: i32, about: Option<usize>) {
         self.close_menu();
         let items: Vec<String> = match about {
-            Some(i) => vec!["Open".into(), if self.all[i].menu { "Take out of Dial menu" } else { "Also put in Dial menu" }.into(), "Remove from desktop".into()],
-            None => vec!["Add a shortcut...".into(), "Line up icons".into(), "Settings".into()],
+            Some(i) => vec!["Open".into(), "Change name or icon...".into(), if self.all[i].menu { "Take out of Dial menu" } else { "Also put in Dial menu" }.into(), "Remove from desktop".into()],
+            None => vec!["Add a shortcut...".into(), "Line up icons".into(), "Change background...".into(), "Look & Settings".into()],
         };
         let h = items.len() as i32 * self.row_h() + 8;
         let x = x.min(self.ui.sw as i32 - MENU_W).max(0);
@@ -171,7 +241,8 @@ impl Desk {
     fn choose(&mut self, about: Option<usize>, row: usize) {
         match (about, row) {
             (Some(i), 0) => dtui::spawn(&self.all[i].command),
-            (Some(i), 1) => {
+            (Some(i), 1) => dtui::spawn(&format!("dtapps --edit {}", dtlaunch::quote(&self.all[i].command))),
+            (Some(i), 2) => {
                 self.all[i].menu = !self.all[i].menu;
                 self.keep();
             }
@@ -189,6 +260,7 @@ impl Desk {
                 }
                 self.keep();
             }
+            (None, 2) => dtui::spawn("dtsettings --background"),
             (None, _) => dtui::spawn("dtsettings"),
         }
     }
@@ -245,15 +317,16 @@ impl Desk {
         let Some((k, dx, dy, moved)) = self.drag else { return };
         let (x, y) = (e.root_x as i32 - dx, e.root_y as i32 - dy);
         let i = self.icons[k].i;
-        let Some((ox, oy)) = self.all[i].at else { return };
+        let Some((ox, oy)) = self.all[i].at.map(|a| self.on_screen(a)) else { return };
         if !moved && (x - ox).abs() + (y - oy).abs() < 6 {
             return;
         }
-        let (sw, sh) = (self.ui.sw as i32, self.ui.sh as i32 - dtui::PANEL_H as i32);
-        let at = (x.clamp(0, (sw - ICON_W).max(0)), y.clamp(0, (sh - ICON_H).max(0)));
-        self.all[i].at = Some(at);
+        let top = self.ui.theme.room(self.ui.sh as i32).0;
+        let at = self.on_screen((x, y - top));
+        self.all[i].at = Some((at.0, at.1 - top));
         self.drag = Some((k, dx, dy, true));
         let _ = self.ui.conn.configure_window(self.icons[k].win, &ConfigureWindowAux::new().x(at.0).y(at.1));
+        self.draw(k);
     }
 
     fn release(&mut self) {

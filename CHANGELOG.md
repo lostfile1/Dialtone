@@ -1,5 +1,25 @@
 # What's new
 
+## 0.4.0
+
+**Make the desktop your own.** All of it is in Dial > Look & Settings, and takes
+effect at once in every window that is open.
+
+- **18 themes**, light and dark, and your own: change any colour with sliders and
+  give the theme a name. Each is one small file that you can pass on.
+- **Backgrounds**: six scenes and ten patterns drawn in the colours of your theme,
+  or a PNG or JPEG picture of yours.
+- **Cursors**: ten to pick from in three sizes, or add your own from a PNG, a Windows
+  `.cur` or a Linux cursor file.
+- **Application icons**: shortcuts show the program's own icon, whether it is PNG, SVG,
+  ICO, XPM or JPEG. Right-click one to change its name or icon: take one of 24 that
+  come with Dialtone, or any picture. The Dial menu and the window buttons have
+  icons too.
+- **Windows**: five kinds of title bar, buttons on the left or the right, the panel at
+  the top or the bottom, a 12 or 24 hour clock, and the date.
+
+Fixed: putting a shortcut in the Dial menu no longer undoes its name.
+
 ## 0.3.0
 
 - **A bell at every door.** Ring at a home that is only for friends, and its owner

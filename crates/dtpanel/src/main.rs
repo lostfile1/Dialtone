@@ -4,7 +4,9 @@
 
 mod notices;
 
+use dtlaunch::{Picture, Shortcut};
 use dtui::{pal, Res, Ui, PANEL_H};
+use std::collections::HashMap;
 use std::time::Duration;
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::*;
@@ -16,35 +18,51 @@ const BEFORE: [(&str, &str); 7] = [
     ("Calendar", "dtcal"),
     ("Files", "dtfiles"),
     ("Furniture Maker", "dtfurn"),
-    ("Terminal", "xterm -bg '#fbf8ee' -fg black || x-terminal-emulator"),
+    ("Terminal", "!terminal"),
     ("", ""),
 ];
-const AFTER: [(&str, &str); 6] = [("Add a Shortcut...", "dtapps"), ("", ""), ("Settings", "dtsettings"), ("Welcome Tour", "dtworld --tour"), ("", ""), ("Log Out", "!quit")];
+const AFTER: [(&str, &str); 6] = [("Add a Shortcut...", "dtapps"), ("", ""), ("Look & Settings", "dtsettings"), ("Welcome Tour", "dtworld --tour"), ("", ""), ("Log Out", "!quit")];
+
+fn icon_of(command: &str) -> &'static str {
+    match command {
+        "dtworld --tour" => "@book",
+        "!terminal" => "@terminal",
+        "!quit" => "@key",
+        _ => dtui::OURS.iter().position(|o| o.0 == command).map_or("", |i| ["@globe", "@mail", "@calendar", "@folder", "@sofa", "@gear", "@star", "@terminal"][i]),
+    }
+}
 
 /// The Dial menu: our own programs, then the user's shortcuts, as many as
 /// fit on the screen.
-fn menu_items(sh: i32) -> Vec<(String, String)> {
-    let own = |v: &[(&str, &str)]| v.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>();
+fn menu_items(sh: i32) -> Vec<Shortcut> {
+    let own = |v: &[(&str, &str)]| v.iter().map(|(a, b)| Shortcut { name: a.to_string(), command: b.to_string(), icon: icon_of(b).into(), ..Shortcut::default() }).collect::<Vec<_>>();
     let mut m = own(&BEFORE);
     let room = ((sh - PANEL_H as i32 - 8 - 3 * 8) / ITEM_H - 10).max(0) as usize;
-    m.extend(dtlaunch::load().into_iter().filter(|s| s.menu).take(room).map(|s| (s.name, s.command)));
+    m.extend(dtlaunch::load().into_iter().filter(|s| s.menu).take(room));
     m.extend(own(&AFTER));
     m
 }
 
-fn menu_h(m: &[(String, String)]) -> i32 {
-    m.iter().map(|m| if m.0.is_empty() { 8 } else { ITEM_H }).sum::<i32>() + 8
+fn menu_h(m: &[Shortcut]) -> i32 {
+    m.iter().map(|m| if m.name.is_empty() { 8 } else { ITEM_H }).sum::<i32>() + 8
+}
+/// The menu opens away from the edge that the panel is at.
+fn menu_y(ui: &Ui, mh: i32) -> i32 {
+    if ui.theme.top { PANEL_H as i32 } else { ui.sh as i32 - PANEL_H as i32 - mh }
 }
 const DIAL_W: i32 = 78;
 const CLOCK_W: i32 = 70;
+/// with the day beside it
+const DATE_W: i32 = 150;
 const ITEM_H: i32 = 26;
-const MENU_W: i32 = 200;
+const MENU_W: i32 = 224;
 /// the notice counter, beside the clock
 const BELL_W: i32 = 44;
 
 struct Task {
     win: Window,
     title: String,
+    icon: Option<Picture>,
 }
 
 struct Panel {
@@ -52,7 +70,9 @@ struct Panel {
     win: Window,
     menu: Window,
     menu_open: bool,
-    items: Vec<(String, String)>,
+    items: Vec<Shortcut>,
+    /// pictures read so far
+    pics: HashMap<String, Picture>,
     notices: notices::Notices,
     a_notices: Atom,
     tasks: Vec<Task>,
@@ -68,15 +88,21 @@ struct Panel {
     a_utf8: Atom,
 }
 
-fn clock(h24: bool) -> String {
+fn clock(h24: bool, date: bool) -> String {
     unsafe {
         let t = libc::time(std::ptr::null_mut());
         let mut tm: libc::tm = std::mem::zeroed();
         libc::localtime_r(&t, &mut tm);
-        if h24 {
+        let time = if h24 {
             format!("{:02}:{:02}", tm.tm_hour, tm.tm_min)
         } else {
             format!("{}:{:02} {}", (tm.tm_hour + 11) % 12 + 1, tm.tm_min, if tm.tm_hour < 12 { "am" } else { "pm" })
+        };
+        if date {
+            let day = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][tm.tm_wday.clamp(0, 6) as usize];
+            format!("{day} {}  {time}", tm.tm_mday)
+        } else {
+            time
         }
     }
 }
@@ -86,10 +112,10 @@ fn main() -> Res<()> {
     let ui = Ui::new()?;
     let (sw, sh) = (ui.sw, ui.sh);
     let mask = EventMask::EXPOSURE | EventMask::BUTTON_PRESS | EventMask::VISIBILITY_CHANGE;
-    let win = ui.window(0, (sh - PANEL_H) as i16, sw, PANEL_H, pal::FACE, mask, true)?;
+    let win = ui.window(0, if ui.theme.top { 0 } else { (sh - PANEL_H) as i16 }, sw, PANEL_H, pal::FACE, mask, true)?;
     let items = menu_items(sh as i32);
     let mh = menu_h(&items);
-    let menu = ui.window(0, (sh as i32 - PANEL_H as i32 - mh) as i16, MENU_W as u16, mh as u16, pal::FACE, EventMask::EXPOSURE | EventMask::BUTTON_PRESS, true)?;
+    let menu = ui.window(0, menu_y(&ui, mh) as i16, MENU_W as u16, mh as u16, pal::FACE, EventMask::EXPOSURE | EventMask::BUTTON_PRESS, true)?;
     ui.conn.change_window_attributes(ui.root, &ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE))?;
     ui.conn.map_window(win)?;
     // this is how programs know there is someone to take notices
@@ -105,6 +131,7 @@ fn main() -> Res<()> {
         a_reload: ui.atom("_DT_RELOAD"),
         a_notices: ui.atom(dtui::NOTICE_PROPERTY),
         notices: notices::Notices::new(&ui)?,
+        pics: HashMap::new(),
         items,
         ui,
         win,
@@ -136,7 +163,10 @@ fn main() -> Res<()> {
                     p.notices.settings();
                     p.items = menu_items(p.ui.sh as i32);
                     let mh = menu_h(&p.items);
-                    let _ = p.ui.conn.configure_window(p.menu, &ConfigureWindowAux::new().y(p.ui.sh as i32 - PANEL_H as i32 - mh).height(mh as u32));
+                    let _ = p.ui.conn.configure_window(p.menu, &ConfigureWindowAux::new().y(menu_y(&p.ui, mh)).height(mh as u32));
+                    let _ = p.ui.conn.configure_window(p.win, &ConfigureWindowAux::new().y(if p.ui.theme.top { 0 } else { p.ui.sh as i32 - PANEL_H as i32 }));
+                    p.stack_toasts();
+                    p.redraw_toasts();
                     p.draw_menu();
                     dirty = true;
                 }
@@ -161,7 +191,7 @@ fn main() -> Res<()> {
             }
         }
         p.tick_notices();
-        let now = clock(p.ui.theme.clock24);
+        let now = clock(p.ui.theme.clock24, p.ui.theme.date);
         if now != p.clock {
             p.clock = now;
             dirty = true;
@@ -183,20 +213,25 @@ impl Panel {
         let get = |win: Window, prop: Atom, ty: Atom| {
             self.ui.conn.get_property(false, win, prop, ty, 0, 256).ok().and_then(|c| c.reply().ok()).map(|r| r.value).filter(|v| !v.is_empty())
         };
+        let mut old = std::mem::take(&mut self.tasks);
         self.tasks = self
             .prop32(self.ui.root, self.a_list)
             .into_iter()
             .map(|win| {
                 let raw = get(win, self.a_net_name, self.a_utf8).or_else(|| get(win, AtomEnum::WM_NAME.into(), AtomEnum::ANY.into())).unwrap_or_default();
-                Task { win, title: String::from_utf8_lossy(&raw).into_owned() }
+                let had = old.iter_mut().find(|t| t.win == win).and_then(|t| t.icon.take());
+                Task { win, title: String::from_utf8_lossy(&raw).into_owned(), icon: had.or_else(|| Picture::of_window(&self.ui, win)) }
             })
             .collect();
         self.active = self.prop32(self.ui.root, self.a_active).first().copied().unwrap_or(0);
         self.hidden = self.prop32(self.ui.root, self.a_minimized);
     }
 
+    fn clock_w(&self) -> i32 {
+        if self.ui.theme.date { DATE_W } else { CLOCK_W }
+    }
     fn task_w(&self) -> i32 {
-        let room = self.ui.sw as i32 - DIAL_W - CLOCK_W - BELL_W - 28;
+        let room = self.ui.sw as i32 - DIAL_W - self.clock_w() - BELL_W - 28;
         (room / self.tasks.len().max(1) as i32).min(190)
     }
 
@@ -220,13 +255,19 @@ impl Panel {
             let on = t.win == self.active;
             let face = if on { pal::PAPER } else { pal::FACE };
             ui.bevel(self.win, x, 3, tw - 4, h - 6, !on, face);
-            let n = ((tw - 16) / ui.cw as i32).max(0) as usize;
+            // a picture first, while there is room for a few letters too
+            let pic = t.icon.as_ref().filter(|_| tw > 60);
+            if let Some(p) = pic {
+                p.draw_small(ui, self.win, x + 6, (h - 16) / 2, face, &Shortcut::default());
+            }
+            let dx = if pic.is_some() { 27 } else { 6 };
+            let n = ((tw - 10 - dx) / ui.cw as i32).max(0) as usize;
             let s: String = t.title.chars().take(n).collect();
             let fg = if self.hidden.contains(&t.win) { pal::SHADE } else { pal::BLACK };
-            ui.text(self.win, x + 6, (h - ui.ch as i32) / 2, fg, face, &s);
+            ui.text(self.win, x + dx, (h - ui.ch as i32) / 2, fg, face, &s);
         }
         // a bell, and how many notices have not been looked at
-        let bx = w - CLOCK_W - BELL_W - 8;
+        let bx = w - self.clock_w() - BELL_W - 8;
         let n = self.notices.unseen;
         let face = if n > 0 { ui.theme.accent } else { pal::FACE };
         ui.bevel(self.win, bx, 3, BELL_W, h - 6, !self.notices.list_open, face);
@@ -238,14 +279,18 @@ impl Panel {
             ui.text(self.win, bx + 23, (h - ui.ch as i32) / 2, pal::BLACK, face, &if n > 9 { "9+".to_string() } else { n.to_string() });
         }
         // clock
-        ui.bevel(self.win, w - CLOCK_W - 4, 3, CLOCK_W, h - 6, false, pal::FACE);
-        ui.text(self.win, w - CLOCK_W - 4 + (CLOCK_W - ui.text_w(&self.clock)) / 2, (h - ui.ch as i32) / 2, pal::BLACK, pal::FACE, &self.clock);
+        ui.bevel(self.win, w - self.clock_w() - 4, 3, self.clock_w(), h - 6, false, pal::FACE);
+        ui.text(self.win, w - self.clock_w() - 4 + (self.clock_w() - ui.text_w(&self.clock)) / 2, (h - ui.ch as i32) / 2, pal::BLACK, pal::FACE, &self.clock);
     }
 
-    fn draw_menu(&self) {
+    fn draw_menu(&mut self) {
+        // read from disk the first time the menu is looked at
+        for s in &self.items {
+            self.pics.entry(s.icon.clone()).or_insert_with(|| Picture::of(s));
+        }
         let ui = &self.ui;
         let mh = menu_h(&self.items);
-        let cols = ((MENU_W - 44) / ui.cw as i32) as usize;
+        let cols = ((MENU_W - 66) / ui.cw as i32) as usize;
         ui.bevel(self.menu, 0, 0, MENU_W, mh, true, pal::FACE);
         // side stripe
         ui.fill(self.menu, ui.theme.title, 4, 4, 22, mh - 8);
@@ -253,13 +298,17 @@ impl Panel {
         ui.fill(self.menu, ui.theme.accent, 4, mh - 18, 22, 6);
         ui.fill(self.menu, pal::HOT, 4, mh - 10, 22, 6);
         let mut y = 4;
-        for (label, _) in &self.items {
+        for s in &self.items {
+            let label = &s.name;
             if label.is_empty() {
                 ui.fill(self.menu, pal::SHADE, 32, y + 3, MENU_W - 38, 1);
                 ui.fill(self.menu, pal::LIGHT, 32, y + 4, MENU_W - 38, 1);
                 y += 8;
             } else {
-                ui.text(self.menu, 36, y + (ITEM_H - ui.ch as i32) / 2, pal::BLACK, pal::FACE, &label.chars().take(cols).collect::<String>());
+                if let Some(p) = self.pics.get(&s.icon) {
+                    p.draw_small(ui, self.menu, 34, y + (ITEM_H - 16) / 2, pal::FACE, s);
+                }
+                ui.text(self.menu, 58, y + (ITEM_H - ui.ch as i32) / 2, pal::BLACK, pal::FACE, &label.chars().take(cols).collect::<String>());
                 y += ITEM_H;
             }
         }
@@ -304,14 +353,20 @@ impl Panel {
                 return true;
             }
             let mut top = 4;
-            for (label, cmd) in self.items.clone() {
+            for s in self.items.clone() {
+                let (label, cmd) = (s.name, s.command);
                 let hgt = if label.is_empty() { 8 } else { ITEM_H };
                 if y >= top && y < top + hgt && !label.is_empty() {
                     self.set_menu(false);
+                    // the right button changes a shortcut of one's own
+                    if e.detail == 3 && s.menu {
+                        dtui::spawn(&format!("dtapps --edit {}", dtlaunch::quote(&cmd)));
+                        break;
+                    }
                     if cmd == "!quit" {
                         return false;
                     }
-                    dtui::spawn(&cmd);
+                    dtui::spawn(&if cmd == "!terminal" { self.ui.theme.terminal() } else { cmd });
                     break;
                 }
                 top += hgt;
@@ -323,7 +378,7 @@ impl Panel {
             return true;
         }
         self.set_menu(false);
-        let bx = self.ui.sw as i32 - CLOCK_W - BELL_W - 8;
+        let bx = self.ui.sw as i32 - self.clock_w() - BELL_W - 8;
         if x >= bx {
             if x < bx + BELL_W || self.notices.list_open {
                 self.show_list(!self.notices.list_open);

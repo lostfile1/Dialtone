@@ -1,0 +1,11 @@
+[package]
+name = "dtwall"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+dtui = { path = "../dtui" }
+x11rb.workspace = true
+png.workspace = true
+jpeg-decoder = { version = "0.3", default-features = false }

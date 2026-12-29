@@ -299,7 +299,7 @@ impl App {
             let still = f.fixed() || (i == CAL && f.was.is_some()) || (i == UNTIL && f.repeat == 0);
             let on = i == f.at && !still;
             let (fw, tall) = (x + w - 12 - fx, if i == NOTES { ch * 3 + 14 } else { ch + 8 });
-            let face = if still { pal::FACE } else { pal::WHITE };
+            let face = if still { pal::FACE } else { pal::FIELD };
             ui.text(b, lx, ry + 4, if on { ui.theme.title } else { pal::BLACK }, pal::FACE, label);
             ui.bevel(b, fx, ry, fw, tall, false, face);
             if on {

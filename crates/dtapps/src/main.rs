@@ -2,6 +2,10 @@
 //!
 //! Lists what is installed on this computer. Typing narrows it down; what
 //! you type can also be used as a command of its own.
+//!
+//! dtapps --edit COMMAND   changes the shortcut that runs it
+
+mod edit;
 
 use dtlaunch::{Picture, Shortcut};
 use dtui::{pal, Key, Res, Ui};
@@ -13,7 +17,7 @@ use x11rb::protocol::Event;
 const ROW: i32 = 40;
 const TOP: i32 = 46;
 const FOOT: i32 = 64;
-const BUTTONS: [&str; 3] = ["Put on desktop", "Put in Dial menu", "Open now"];
+const BUTTONS: [&str; 4] = ["Put on desktop", "Put in Dial menu", "Name & icon...", "Open now"];
 
 struct Apps {
     ui: Ui,
@@ -26,30 +30,63 @@ struct Apps {
     find: String,
     sel: usize,
     note: String,
+    edit: Option<edit::Edit>,
 }
 
 fn main() -> Res<()> {
     dtui::add_own_dir_to_path();
     let ui = Ui::new()?;
-    let (w, h) = (480, 470);
+    let (w, h) = (596, 470);
     let mask = EventMask::EXPOSURE | EventMask::KEY_PRESS | EventMask::BUTTON_PRESS | EventMask::STRUCTURE_NOTIFY;
     let win = ui.window(0, 0, w as u16, h as u16, pal::FACE, mask, false)?;
-    let del = ui.setup_app(win, "Add a Shortcut");
+    let all = dtlaunch::installed();
+    let arg: Vec<String> = std::env::args().skip(1).collect();
+    let only = arg.first().is_some_and(|a| a == "--edit");
+    let edit = arg.get(1).filter(|_| only).and_then(|c| dtlaunch::load().into_iter().find(|s| s.command == *c)).map(|s| edit::Edit::new(s.clone(), Some(s.command), &all));
+    if only && edit.is_none() {
+        eprintln!("usage: dtapps [--edit COMMAND]\nThere is no shortcut that runs that.");
+        std::process::exit(2);
+    }
+    let del = ui.setup_app(win, if only { "Change a Shortcut" } else { "Add a Shortcut" });
     let buf = ui.conn.generate_id()?;
     ui.conn.create_pixmap(ui.depth, buf, win, w as u16, h as u16)?;
     ui.conn.map_window(win)?;
     let keys = ui.keymap()?;
-    let mut a = Apps { ui, win, buf, w, h, all: dtlaunch::installed(), pics: HashMap::new(), find: String::new(), sel: 0, note: String::new() };
+    ui.watch_settings();
+    let mut a = Apps { ui, win, buf, w, h, all, pics: HashMap::new(), find: String::new(), sel: 0, note: String::new(), edit };
     loop {
         a.draw();
         a.ui.flush();
         let mut next = Some(a.ui.conn.wait_for_event()?);
         while let Some(ev) = next {
+            a.ui.settings_changed(&ev);
             match ev {
                 Event::KeyPress(e) => {
                     let st = u16::from(e.state);
-                    if !a.key(keys.lookup(e.detail, st), st & 4 != 0) {
+                    if let Some(ed) = &mut a.edit {
+                        if ed.key(&a.ui, keys.lookup(e.detail, st)) {
+                            if only {
+                                return Ok(());
+                            }
+                            a.edit = None;
+                        }
+                    } else if !a.key(keys.lookup(e.detail, st), st & 4 != 0) {
                         return Ok(());
+                    }
+                }
+                Event::ButtonPress(e) if a.edit.is_some() => {
+                    let (w, h) = (a.w, a.h);
+                    if let Some(ed) = &mut a.edit {
+                        match e.detail {
+                            1 if ed.click(&a.ui, e.event_x as i32, e.event_y as i32, e.time, w, h) => {
+                                if only {
+                                    return Ok(());
+                                }
+                                a.edit = None;
+                            }
+                            4 | 5 => ed.wheel(e.detail == 5),
+                            _ => {}
+                        }
                     }
                 }
                 Event::ButtonPress(e) => a.click(e),
@@ -88,6 +125,15 @@ impl Apps {
     fn act(&mut self, what: usize) {
         let Some(mut s) = self.hits().get(self.sel).cloned() else { return };
         if what == 2 {
+            // one that is there already is changed, not added again
+            let had = dtlaunch::load().into_iter().find(|o| o.command == s.command);
+            self.edit = Some(match had {
+                Some(o) => edit::Edit::new(o, Some(s.command), &self.all),
+                None => edit::Edit::new(s, None, &self.all),
+            });
+            return;
+        }
+        if what == 3 {
             dtui::spawn(&s.command);
             self.note = format!("Opening {}.", s.name);
             return;
@@ -168,12 +214,17 @@ impl Apps {
         let (ui, b, w, h) = (&self.ui, self.buf, self.w, self.h);
         let ch = ui.ch as i32;
         ui.fill(b, pal::FACE, 0, 0, w, h);
+        if let Some(e) = &self.edit {
+            e.draw(ui, b, w, h);
+            let _ = ui.conn.copy_area(b, self.win, ui.gc, 0, 0, 0, 0, w.max(1) as u16, h.max(1) as u16);
+            return;
+        }
         ui.text(b, 12, 16, pal::BLACK, pal::FACE, "Find:");
         let fx = 12 + 6 * ui.cw as i32;
-        ui.bevel(b, fx, 9, w - fx - 10, ch + 14, false, pal::WHITE);
+        ui.bevel(b, fx, 9, w - fx - 10, ch + 14, false, pal::FIELD);
         let room = ((w - fx - 40) / ui.cw as i32).max(4) as usize;
         let skip = self.find.chars().count().saturating_sub(room);
-        ui.text(b, fx + 8, 16, pal::BLACK, pal::WHITE, &format!("{}_", self.find.chars().skip(skip).collect::<String>()));
+        ui.text(b, fx + 8, 16, pal::BLACK, pal::FIELD, &format!("{}_", self.find.chars().skip(skip).collect::<String>()));
         ui.bevel(b, 10, TOP, w - 20, h - TOP - FOOT, false, pal::PAPER);
         if hits.is_empty() {
             ui.text(b, 24, TOP + 12, pal::SHADE, pal::PAPER, "No applications found. Type a command to add it.");

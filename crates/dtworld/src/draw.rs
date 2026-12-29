@@ -80,11 +80,11 @@ impl App {
         let y = y0 + vis * row_h + 16;
         ui.text(b, 16, y + 6, pal::BLACK, pal::FACE, "Go to address:");
         let ix = 16 + 15 * ui.cw as i32;
-        ui.bevel(b, ix, y, w - ix - 12, ch + 12, false, pal::WHITE);
+        ui.bevel(b, ix, y, w - ix - 12, ch + 12, false, pal::FIELD);
         let room = ((w - ix - 40) / ui.cw as i32).max(8) as usize;
         let n = self.input.chars().count();
         let shown: String = self.input.chars().skip(n.saturating_sub(room)).collect();
-        ui.text(b, ix + 6, y + 6, pal::BLACK, pal::WHITE, &format!("{shown}_"));
+        ui.text(b, ix + 6, y + 6, pal::BLACK, pal::FIELD, &format!("{shown}_"));
         ui.text(b, 16, y + ch + 22, pal::SHADE, pal::FACE, &dtui::hints(&["Enter or click: go", "Ctrl+V: paste", "Ctrl+D: forget a world"], ((w - 32) / ui.cw as i32) as usize));
         let per = ((w - 32) / ui.cw as i32).max(10) as usize;
         if self.bookmarks.is_empty() {

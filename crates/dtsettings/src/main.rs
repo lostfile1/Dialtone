@@ -1,179 +1,267 @@
-//! dtsettings - Dialtone desktop settings: colours, clock, nickname, and
-//! backing up or restoring who you are.
+//! dtsettings - how the desktop looks and behaves: themes, background,
+//! one's own colours, the pointer, windows, and the rest, with backing up
+//! or restoring who you are.
 //! Changes are written to ~/.config/dialtone/ and take effect at once.
+//!
+//! dtsettings [--themes | --background | --colours | --cursor | --windows | --general]
 
-use dtui::{pal, Key, Res, Theme, Ui, THEMES};
+mod colours;
+mod general;
+mod look;
+
+use dtui::{pal, Choose, Said, Key, Res, Theme, Ui};
+use std::collections::HashMap;
+use std::path::PathBuf;
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::*;
 use x11rb::protocol::Event;
 
-const W: i32 = 420;
-const H: i32 = 540;
-const ROW: i32 = 26;
-const THEME_Y: i32 = 40;
+pub const W: i32 = 672;
+pub const H: i32 = 540;
+const TAB_H: i32 = 34;
+/// where the pages begin, and their margin
+pub const TOP: i32 = TAB_H + 14;
+pub const M: i32 = 16;
+/// where files are chosen
+pub const AREA: (i32, i32, i32, i32) = (M, TOP, W - 2 * M, H - 22 - TOP);
 
-/// What the passphrase box is being used for.
-#[derive(Clone, PartialEq)]
-enum Ask {
-    Nothing,
-    Backup,
-    /// typed once; now the same again
-    Again(String),
-    Restore,
+#[derive(Clone, Copy, PartialEq)]
+pub enum Page {
+    Themes,
+    Background,
+    Colours,
+    Cursor,
+    Windows,
+    General,
+}
+const PAGES: [(Page, &str, &str); 6] = [(Page::Themes, "Themes", "--themes"), (Page::Background, "Background", "--background"), (Page::Colours, "Colours", "--colours"), (Page::Cursor, "Cursor", "--cursor"), (Page::Windows, "Windows", "--windows"), (Page::General, "General", "--general")];
+
+pub struct App {
+    pub ui: Ui,
+    pub win: Window,
+    pub buf: Pixmap,
+    pub page: Page,
+    /// the theme in use, by its name in the settings file
+    pub theme: String,
+    pub own: Vec<String>,
+    /// first row of what may not all fit
+    pub top: usize,
+    /// what went wrong, or right
+    pub said: String,
+    pub thumbs: HashMap<String, Vec<u32>>,
+    pub choose: Option<Choose>,
+    pub colours: colours::Colours,
+    pub general: general::General,
+    /// a slider that is held
+    pub held: Option<usize>,
 }
 
 fn main() -> Res<()> {
-    let mut ui = Ui::new()?;
-    let mask = EventMask::EXPOSURE | EventMask::KEY_PRESS | EventMask::BUTTON_PRESS;
+    let mut page = Page::Themes;
+    if let Some(a) = std::env::args().nth(1) {
+        match PAGES.iter().find(|p| p.2 == a) {
+            Some(p) => page = p.0,
+            None => {
+                eprintln!("usage: dtsettings [{}]", PAGES.map(|p| p.2).join(" | "));
+                std::process::exit(2)
+            }
+        }
+    }
+    let ui = Ui::new()?;
+    let mask = EventMask::EXPOSURE | EventMask::KEY_PRESS | EventMask::BUTTON_PRESS | EventMask::BUTTON_RELEASE | EventMask::BUTTON1_MOTION;
     let win = ui.window(0, 0, W as u16, H as u16, pal::FACE, mask, false)?;
-    let del = ui.setup_app(win, "Settings");
+    let del = ui.setup_app(win, "Look & Settings");
+    let buf = ui.conn.generate_id()?;
+    ui.conn.create_pixmap(ui.depth, buf, win, W as u16, H as u16)?;
     ui.conn.map_window(win)?;
+    ui.watch_settings();
     let keys = ui.keymap()?;
-    let nick_path = dtui::config_dir().join("nick");
-    let mut nick = std::fs::read_to_string(&nick_path).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).unwrap_or_else(|| std::env::var("USER").unwrap_or_else(|_| "guest".into()));
-    let mut current = dtui::setting("theme").unwrap_or_else(|| "teal".into());
-    let clock_y = THEME_Y + THEMES.len() as i32 * ROW + 34;
-    let note_y = clock_y + 58;
-    let world_y = note_y + 32;
-    let nick_y = world_y + 62;
-    let music = || dtui::setting("music").as_deref() != Some("0");
-    let on = |k: &str| dtui::setting(k).as_deref() != Some("off");
-    let key_y = nick_y + 76;
-    let mut ask = Ask::Nothing;
-    let mut pass = String::new();
-    let mut said = "Your key is you. Lose it and nobody can give it back.".to_string();
+    let mut a = App { ui, win, buf, page, theme: String::new(), own: vec![], top: 0, said: String::new(), thumbs: HashMap::new(), choose: None, colours: Default::default(), general: general::General::new(), held: None };
+    a.read();
     loop {
-        // draw
-        ui.fill(win, pal::FACE, 0, 0, W, H);
-        ui.text(win, 14, 14, pal::BLACK, pal::FACE, "Desktop colours");
-        for (i, (id, name, c)) in THEMES.iter().enumerate() {
-            let y = THEME_Y + i as i32 * ROW;
-            let on = *id == current;
-            ui.bevel(win, 14, y, W - 28, ROW - 4, !on, if on { pal::PAPER } else { pal::FACE });
-            for (k, col) in c.iter().enumerate() {
-                ui.fill(win, pal::DARK, 22 + k as i32 * 22, y + 4, 18, ROW - 12);
-                ui.fill(win, *col, 23 + k as i32 * 22, y + 5, 16, ROW - 14);
+        a.draw();
+        let _ = a.ui.conn.copy_area(a.buf, a.win, a.ui.gc, 0, 0, 0, 0, W as u16, H as u16);
+        a.ui.flush();
+        let mut next = Some(a.ui.conn.wait_for_event()?);
+        while let Some(ev) = next {
+            if a.ui.settings_changed(&ev) {
+                a.read();
             }
-            ui.text(win, 122, y + (ROW - 4 - ui.ch as i32) / 2, pal::BLACK, if on { pal::PAPER } else { pal::FACE }, name);
-        }
-        ui.text(win, 14, clock_y - 22, pal::BLACK, pal::FACE, "Clock");
-        ui.button(win, 14, clock_y, 120, 26, "24 hour", ui.theme.clock24);
-        ui.button(win, 142, clock_y, 120, 26, "12 hour", !ui.theme.clock24);
-        ui.text(win, 14, note_y - 22, pal::BLACK, pal::FACE, "Notices and world sounds");
-        ui.button(win, 14, note_y, 124, 26, if on("popups") { "Pop-ups: on" } else { "Pop-ups: off" }, on("popups"));
-        ui.button(win, 146, note_y, 124, 26, if on("sounds") { "Sounds: on" } else { "Sounds: off" }, on("sounds"));
-        ui.button(win, 278, note_y, 128, 26, if on("news") { "Updates: on" } else { "Updates: off" }, on("news"));
-        ui.button(win, 14, world_y, 124, 26, if on("fx") { "Effects: on" } else { "Effects: off" }, on("fx"));
-        ui.button(win, 146, world_y, 124, 26, if music() { "Music: on" } else { "Music: off" }, music());
-        ui.button(win, 278, world_y, 128, 26, if on("voices") { "Voices: on" } else { "Voices: off" }, on("voices"));
-        ui.text(win, 14, nick_y - 22, pal::BLACK, pal::FACE, "Nickname in worlds (type to change)");
-        ui.bevel(win, 14, nick_y, W - 28, 26, false, pal::WHITE);
-        ui.text(win, 22, nick_y + (26 - ui.ch as i32) / 2, pal::BLACK, pal::WHITE, &format!("{nick}_"));
-        ui.text(win, 14, nick_y + 32, pal::SHADE, pal::FACE, "Your key tag is always added after it.");
-        ui.text(win, 14, key_y - 22, pal::BLACK, pal::FACE, "Your key, items, friends and letters");
-        if ask == Ask::Nothing {
-            ui.button(win, 14, key_y, 150, 26, "Back up...", false);
-            ui.button(win, 172, key_y, 150, 26, "Restore...", false);
-        } else {
-            let prompt = match ask {
-                Ask::Again(_) => "Same again:",
-                _ => "Passphrase:",
-            };
-            ui.text(win, 14, key_y + (26 - ui.ch as i32) / 2, pal::BLACK, pal::FACE, prompt);
-            let x = 14 + 12 * ui.cw as i32;
-            ui.bevel(win, x, key_y, W - x - 14, 26, false, pal::WHITE);
-            ui.text(win, x + 8, key_y + (26 - ui.ch as i32) / 2, pal::BLACK, pal::WHITE, &format!("{}_", "*".repeat(pass.chars().count().min(30))));
-        }
-        for (i, l) in dtui::wrap(&said, ((W - 28) / ui.cw as i32) as usize).iter().take(3).enumerate() {
-            ui.text(win, 14, key_y + 34 + i as i32 * (ui.ch as i32 + 1), pal::SHADE, pal::FACE, l);
-        }
-        ui.flush();
-
-        let mut changed = false;
-        match ui.conn.wait_for_event()? {
-            Event::ButtonPress(e) => {
-                let (x, y) = (e.event_x as i32, e.event_y as i32);
-                let i = (y - THEME_Y) / ROW;
-                if y >= THEME_Y && (i as usize) < THEMES.len() {
-                    current = THEMES[i as usize].0.to_string();
-                    dtui::set_setting("theme", &current);
-                    changed = true;
-                } else if y >= clock_y && y < clock_y + 26 && (14..262).contains(&x) {
-                    dtui::set_setting("clock", if x < 138 { "24" } else { "12" });
-                    changed = true;
-                } else if y >= note_y && y < note_y + 26 && (14..406).contains(&x) {
-                    let k = match x { ..=141 => "popups", 142..=273 => "sounds", _ => "news" };
-                    dtui::set_setting(k, if on(k) { "off" } else { "on" });
-                    changed = true;
-                } else if y >= world_y && y < world_y + 26 && (14..406).contains(&x) {
-                    match x {
-                        ..=141 => dtui::set_setting("fx", if on("fx") { "off" } else { "on" }),
-                        142..=273 => dtui::set_setting("music", if music() { "0" } else { "6" }),
-                        _ => dtui::set_setting("voices", if on("voices") { "off" } else { "on" }),
-                    }
-                    changed = true;
-                } else if ask == Ask::Nothing && y >= key_y && y < key_y + 26 && (14..322).contains(&x) {
-                    let file = dtnet::backup_path().display().to_string();
-                    if x < 168 {
-                        ask = Ask::Backup;
-                        said = format!("Choose a passphrase of 8 or more characters, then Enter. It will go in {file}. Esc cancels.");
-                    } else {
-                        ask = Ask::Restore;
-                        said = format!("Reads {file} and makes you the person in it. The key you have now is kept beside it. Esc cancels.");
-                    }
-                }
-            }
-            Event::KeyPress(e) if ask != Ask::Nothing => match keys.lookup(e.detail, u16::from(e.state)) {
-                Key::Char(c) if pass.len() < 200 => pass.push(c),
-                Key::Backspace => {
-                    pass.pop();
-                }
-                Key::Escape => {
-                    (ask, pass, said) = (Ask::Nothing, String::new(), "Cancelled.".into());
-                }
-                Key::Enter => {
-                    let typed = std::mem::take(&mut pass);
-                    let path = dtnet::backup_path();
-                    (ask, said) = match ask {
-                        Ask::Backup if typed.chars().count() < 8 => (Ask::Backup, "Use at least 8 characters.".into()),
-                        Ask::Backup => (Ask::Again(typed), "Type it once more. There is no way to recover it.".into()),
-                        Ask::Again(first) if first != typed => (Ask::Backup, "Those were different. Start again.".into()),
-                        Ask::Again(first) => (Ask::Nothing, match dtnet::identity().and_then(|id| dtnet::backup(&id, &first, &path)) {
-                            Ok(()) => format!("Saved to {}. Keep a copy somewhere else.", path.display()),
-                            Err(e) => format!("Could not back up: {e}"),
-                        }),
-                        Ask::Restore => (Ask::Nothing, match dtnet::restore(&path, &typed) {
-                            Ok(id) => {
-                                nick = dtnet::nick();
-                                format!("You are now {}. Restart any open world browser.", dtnet::true_name(&nick, &id.public_hex()))
-                            }
-                            Err(e) => format!("Nothing was changed: {e}"),
-                        }),
-                        Ask::Nothing => (Ask::Nothing, String::new()),
-                    };
-                }
-                _ => {}
-            },
-            Event::KeyPress(e) => {
-                let before = nick.clone();
-                match keys.lookup(e.detail, u16::from(e.state)) {
-                    Key::Char(c) if (c.is_ascii_alphanumeric() || c == '_' || c == '-') && nick.len() < 16 => nick.push(c),
-                    Key::Backspace => {
-                        nick.pop();
-                    }
+            match ev {
+                Event::ButtonPress(e) => match e.detail {
+                    1 => a.click(e.event_x as i32, e.event_y as i32, e.time),
+                    4 | 5 => a.wheel(e.detail == 5),
                     _ => {}
-                }
-                if nick != before && !nick.is_empty() {
-                    let _ = std::fs::create_dir_all(dtui::config_dir());
-                    let _ = std::fs::write(&nick_path, &nick);
-                }
+                },
+                Event::MotionNotify(e) => a.slide(e.event_x as i32),
+                Event::ButtonRelease(e) if e.detail == 1 => a.let_go(),
+                Event::KeyPress(e) => a.key(keys.lookup(e.detail, u16::from(e.state))),
+                Event::ClientMessage(e) if e.data.as_data32()[0] == del => return Ok(()),
+                _ => {}
             }
-            Event::ClientMessage(e) if e.data.as_data32()[0] == del => return Ok(()),
+            next = a.ui.conn.poll_for_event()?;
+        }
+    }
+}
+
+impl App {
+    /// Look again at what is chosen.
+    pub fn read(&mut self) {
+        let was = std::mem::replace(&mut self.theme, dtui::setting("theme").filter(|t| Theme::named(t).is_some()).unwrap_or_else(|| dtui::THEMES[0].0.into()));
+        self.ui.theme = Theme::load();
+        self.own = dtui::own_themes();
+        if was != self.theme {
+            self.colours.name = self.theme.strip_prefix("own:").unwrap_or("").into();
+        }
+        self.thumbs.retain(|k, _| k.starts_with("file "));
+    }
+    /// Something was changed: have everyone take it in.
+    pub fn done(&mut self) {
+        self.read();
+        self.ui.announce_settings();
+    }
+
+    // ---- shared pieces ----
+
+    pub fn words(&self, x: i32, y: i32, t: &str) {
+        self.ui.text(self.buf, x, y, pal::BLACK, pal::FACE, t);
+    }
+    pub fn faint(&self, x: i32, y: i32, t: &str, lines: usize) {
+        for (i, l) in dtui::wrap(t, ((W - x - M) / self.ui.cw as i32) as usize).iter().take(lines).enumerate() {
+            self.ui.text(self.buf, x, y + i as i32 * (self.ui.ch as i32 + 2), pal::SHADE, pal::FACE, l);
+        }
+    }
+    /// A row of buttons of which one is pressed in.
+    pub fn row(&self, x: i32, y: i32, w: i32, names: &[&str], on: usize) {
+        for (i, n) in names.iter().enumerate() {
+            self.ui.button(self.buf, x + i as i32 * (w + 6), y, w, 26, n, i == on);
+        }
+    }
+    pub fn hit(&self, px: i32, py: i32, x: i32, y: i32, w: i32, n: usize) -> Option<usize> {
+        let i = (px - x).div_euclid(w + 6);
+        ((y..y + 26).contains(&py) && i >= 0 && (i as usize) < n && (px - x).rem_euclid(w + 6) < w).then_some(i as usize)
+    }
+    pub fn field(&self, x: i32, y: i32, w: i32, t: &str) {
+        let ui = &self.ui;
+        ui.bevel(self.buf, x, y, w, 26, false, pal::FIELD);
+        let room = ((w - 16) / ui.cw as i32) as usize;
+        let t = format!("{t}_");
+        let n = t.chars().count();
+        ui.text(self.buf, x + 8, y + (26 - ui.ch as i32) / 2, pal::BLACK, pal::FIELD, &t.chars().skip(n.saturating_sub(room)).collect::<String>());
+    }
+    /// A small picture in a frame, with its name below; pressed in if it is
+    /// the one in use.
+    pub fn tile(&self, x: i32, y: i32, w: i32, h: i32, name: &str, on: bool) {
+        let ui = &self.ui;
+        let face = if on { pal::PAPER } else { pal::FACE };
+        ui.bevel(self.buf, x, y, w, h, !on, face);
+        let room = ((w - 6) / ui.cw as i32) as usize;
+        let n: String = name.chars().take(room).collect();
+        ui.text(self.buf, x + (w - ui.text_w(&n)) / 2, y + h - ui.ch as i32 - 4, pal::BLACK, face, &n);
+        if on {
+            ui.fill(self.buf, pal::ACCENT, x + 4, y + h - 3, w - 8, 2);
+        }
+    }
+
+    // ---- the window ----
+
+    fn tab_w(&self) -> i32 {
+        (W - 12) / PAGES.len() as i32
+    }
+    fn draw(&mut self) {
+        self.make_thumbs();
+        let (ui, b) = (&self.ui, self.buf);
+        ui.fill(b, pal::FACE, 0, 0, W, H);
+        let tw = self.tab_w();
+        ui.bevel(b, 6, TAB_H, W - 12, H - TAB_H - 6, true, pal::FACE);
+        for (i, (p, n, _)) in PAGES.iter().enumerate() {
+            let (x, on) = (6 + i as i32 * tw, *p == self.page);
+            let y = if on { 4 } else { 8 };
+            ui.bevel(b, x, y, tw - 2, TAB_H - y + 2, true, pal::FACE);
+            if on {
+                // it runs on into its page
+                ui.fill(b, pal::FACE, x + 2, TAB_H, tw - 6, 3);
+                ui.fill(b, pal::ACCENT, x + 3, y + 2, tw - 8, 3);
+            }
+            ui.text(b, x + (tw - ui.text_w(n)) / 2, y + (TAB_H - y - ui.ch as i32) / 2 + 2, if on { pal::BLACK } else { pal::SHADE }, pal::FACE, n);
+        }
+        if let Some(c) = &self.choose {
+            return c.draw(ui, b);
+        }
+        match self.page {
+            Page::Themes => self.draw_themes(),
+            Page::Background => self.draw_walls(),
+            Page::Colours => self.draw_colours(),
+            Page::Cursor => self.draw_cursors(),
+            Page::Windows => self.draw_windows(),
+            Page::General => self.draw_general(),
+        }
+        if !self.said.is_empty() && self.page != Page::General {
+            ui.text(b, M, H - 28, pal::HOT, pal::FACE, &self.said.chars().take(((W - 2 * M) / ui.cw as i32) as usize).collect::<String>());
+        }
+    }
+    fn turn_to(&mut self, i: usize) {
+        self.page = PAGES[i % PAGES.len()].0;
+        self.choose = None;
+        self.top = 0;
+        self.said.clear();
+    }
+    fn click(&mut self, x: i32, y: i32, time: u32) {
+        if y < TAB_H {
+            let i = (x - 6).div_euclid(self.tab_w());
+            if (0..PAGES.len() as i32).contains(&i) {
+                self.turn_to(i as usize);
+            }
+            return;
+        }
+        if self.choose.is_some() {
+            let s = self.choose.as_mut().map(|c| c.click(x, y, time));
+            return self.chose(s);
+        }
+        self.said.clear();
+        match self.page {
+            Page::Themes => self.click_themes(x, y),
+            Page::Background => self.click_walls(x, y),
+            Page::Colours => self.click_colours(x, y),
+            Page::Cursor => self.click_cursors(x, y),
+            Page::Windows => self.click_windows(x, y),
+            Page::General => self.click_general(x, y),
+        }
+    }
+    fn wheel(&mut self, down: bool) {
+        if let Some(c) = &mut self.choose {
+            return c.scroll(if down { 3 } else { -3 });
+        }
+        self.top = if down { self.top + 1 } else { self.top.saturating_sub(1) };
+    }
+    fn key(&mut self, k: Key) {
+        if self.choose.is_some() {
+            let s = self.choose.as_mut().map(|c| c.key(k));
+            return self.chose(s);
+        }
+        if k == Key::Tab {
+            let i = PAGES.iter().position(|p| p.0 == self.page).unwrap_or(0);
+            return self.turn_to(i + 1);
+        }
+        match self.page {
+            Page::General => self.key_general(k),
+            Page::Colours => self.key_colours(k),
+            Page::Themes => self.key_themes(k),
             _ => {}
         }
-        if changed {
-            ui.theme = Theme::load();
-            ui.announce_settings();
+    }
+    /// A file was chosen, for the page we are on.
+    fn chose(&mut self, s: Option<Said>) {
+        let p = match s {
+            Some(Said::Took(p)) => p,
+            Some(Said::Closed) => return self.choose = None,
+            _ => return,
+        };
+        self.choose = None;
+        match self.page {
+            Page::Background => self.take_picture(p),
+            Page::Cursor => self.take_cursor(p),
+            _ => {}
         }
     }
 }

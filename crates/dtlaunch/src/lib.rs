@@ -1,21 +1,24 @@
 //! Shortcuts to other programs: finding what is installed, remembering what
 //! the user picked, and drawing the icons.
 
-use dtui::{pal, Ui};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use x11rb::protocol::xproto::*;
+
+mod icons;
+pub use icons::{is_icon, keep as keep_icon, own_dir as own_icons, Picture};
 
 /// One shortcut. `command` is run by the shell.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 pub struct Shortcut {
     pub name: String,
     pub command: String,
-    /// an icon name or the path of a picture; may be empty
+    /// an icon name, the path of a picture, or `@` and the name of one of
+    /// ours; may be empty
     #[serde(default)]
     pub icon: String,
-    /// place on the desktop; None = not on the desktop
+    /// place on the desktop, from its corner without the panel; None = not
+    /// on the desktop
     #[serde(default)]
     pub at: Option<(i32, i32)>,
     /// listed in the Dial menu
@@ -45,7 +48,8 @@ pub fn save(v: &[Shortcut]) -> std::io::Result<()> {
 /// The first free place for an icon: down the left edge, then the next
 /// column.
 pub fn free_spot(v: &[Shortcut], sw: i32, sh: i32) -> (i32, i32) {
-    let rows = ((sh - dtui::PANEL_H as i32 - 12) / ICON_H).max(1);
+    let (_, room) = dtui::Theme::load().room(sh);
+    let rows = ((room - 12) / ICON_H).max(1);
     let cols = ((sw - 12) / ICON_W).max(1);
     for i in 0..rows * cols {
         let (x, y) = (8 + i / rows * ICON_W, 8 + i % rows * ICON_H);
@@ -58,18 +62,46 @@ pub fn free_spot(v: &[Shortcut], sw: i32, sh: i32) -> (i32, i32) {
 }
 
 /// Put a shortcut on the desktop or in the menu, joining it with one for
-/// the same command if there is one.
+/// the same command if there is one, whose name and icon stay as they are.
 pub fn add(new: Shortcut) -> std::io::Result<()> {
     let mut v = load();
+    join(&mut v, new);
+    save(&v)
+}
+fn join(v: &mut Vec<Shortcut>, new: Shortcut) {
     match v.iter_mut().find(|s| s.command == new.command) {
         Some(s) => {
-            s.name = new.name;
+            if s.icon.is_empty() {
+                s.icon = new.icon;
+            }
             s.menu |= new.menu;
             s.at = s.at.or(new.at);
         }
         None => v.push(new),
     }
+}
+
+/// Make the shortcut that ran `was` what `new` says, or add it. One that
+/// shows nowhere goes.
+pub fn change(was: &str, new: Shortcut) -> std::io::Result<()> {
+    let mut v = load();
+    alter(&mut v, was, new);
     save(&v)
+}
+fn alter(v: &mut Vec<Shortcut>, was: &str, new: Shortcut) {
+    let i = v.iter().position(|s| s.command == was).unwrap_or_else(|| {
+        v.push(Shortcut::default());
+        v.len() - 1
+    });
+    // it may have been moved in the meantime
+    v[i] = Shortcut { at: new.at.map(|at| v[i].at.unwrap_or(at)), ..new };
+    // there may have been one for that command already
+    let s = v[i].clone();
+    let mut k = 0;
+    v.retain(|o| {
+        k += 1;
+        if k - 1 == i { s.at.is_some() || s.menu } else { o.command != s.command }
+    });
 }
 
 /// Quote one word for the shell.
@@ -85,8 +117,26 @@ pub fn quote(s: &str) -> String {
 pub fn for_path(p: &Path) -> Shortcut {
     let q = quote(&p.display().to_string());
     let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "/".into());
-    let dir = p.is_dir();
-    Shortcut { name, command: if dir { format!("dtfiles {q}") } else { format!("xdg-open {q}") }, icon: if dir { "@folder" } else { "@file" }.into(), at: None, menu: false }
+    let ext = p.extension().unwrap_or_default().to_string_lossy().to_lowercase();
+    // the entry of a program stands for the program
+    if let Some(s) = (ext == "desktop").then(|| std::fs::read_to_string(p).ok().and_then(|t| parse_entry(&t))).flatten() {
+        return s;
+    }
+    let (command, icon) = if p.is_dir() {
+        (format!("dtfiles {q}"), "@folder")
+    } else if ext == "appimage" {
+        (q, "@computer")
+    } else {
+        let icon = match ext.as_str() {
+            "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp" => "@paint",
+            "mp3" | "ogg" | "flac" | "wav" | "opus" | "m4a" => "@music",
+            "mp4" | "mkv" | "webm" | "avi" | "mov" => "@film",
+            "pdf" | "epub" => "@book",
+            _ => "@file",
+        };
+        (format!("xdg-open {q}"), icon)
+    };
+    Shortcut { name, command, icon: icon.into(), at: None, menu: false }
 }
 
 // ---- what is installed ----
@@ -215,126 +265,6 @@ pub fn installed() -> Vec<Shortcut> {
     out
 }
 
-// ---- icons ----
-
-fn find_icon(name: &str) -> Option<PathBuf> {
-    if name.is_empty() || name.starts_with('@') {
-        return None;
-    }
-    if name.starts_with('/') {
-        return Some(PathBuf::from(name)).filter(|p| p.extension().is_some_and(|x| x == "png"));
-    }
-    let file = if name.ends_with(".png") { name.to_string() } else { format!("{name}.png") };
-    for d in data_dirs() {
-        for theme in ["hicolor", "Adwaita", "gnome", "breeze", "Papirus"] {
-            // the size we draw at first, then larger ones, then small
-            for size in ["32x32", "48x48", "64x64", "128x128", "256x256", "512x512", "24x24", "16x16"] {
-                for kind in ["apps", "legacy", "categories"] {
-                    let p = d.join("icons").join(theme).join(size).join(kind).join(&file);
-                    if p.is_file() {
-                        return Some(p);
-                    }
-                }
-            }
-        }
-        let p = d.join("pixmaps").join(&file);
-        if p.is_file() {
-            return Some(p);
-        }
-    }
-    None
-}
-
-/// Load a picture as 32x32 pixels of (r, g, b, alpha).
-fn load_png(p: &Path) -> Option<Vec<[u32; 4]>> {
-    let mut d = png::Decoder::new(std::fs::File::open(p).ok()?);
-    d.set_transformations(png::Transformations::normalize_to_color8());
-    let mut r = d.read_info().ok()?;
-    let (w, h) = (r.info().width as usize, r.info().height as usize);
-    if w == 0 || h == 0 || w > 1024 || h > 1024 {
-        return None;
-    }
-    let mut buf = vec![0; r.output_buffer_size()];
-    let i = r.next_frame(&mut buf).ok()?;
-    let n = i.color_type.samples();
-    let at = |x: usize, y: usize| -> [u32; 4] {
-        let q = &buf[(y * w + x) * n..];
-        let a = if n == 2 || n == 4 { q[n - 1] as u32 } else { 255 };
-        if n >= 3 { [q[0] as u32, q[1] as u32, q[2] as u32, a] } else { [q[0] as u32, q[0] as u32, q[0] as u32, a] }
-    };
-    let mut out = Vec::with_capacity(1024);
-    for y in 0..32 {
-        for x in 0..32 {
-            // average the block of source pixels under this one
-            let (x0, x1) = (x * w / 32, ((x + 1) * w / 32).max(x * w / 32 + 1).min(w));
-            let (y0, y1) = (y * h / 32, ((y + 1) * h / 32).max(y * h / 32 + 1).min(h));
-            let mut s = [0u32; 4];
-            for yy in y0..y1 {
-                for xx in x0..x1 {
-                    let p = at(xx, yy);
-                    for k in 0..3 {
-                        s[k] += p[k] * p[3];
-                    }
-                    s[3] += p[3];
-                }
-            }
-            let cells = ((x1 - x0) * (y1 - y0)) as u32;
-            out.push(if s[3] == 0 { [0; 4] } else { [s[0] / s[3], s[1] / s[3], s[2] / s[3], s[3] / cells] });
-        }
-    }
-    Some(out)
-}
-
-/// A 32x32 icon, ready to draw.
-pub struct Picture(Option<Vec<[u32; 4]>>);
-
-impl Picture {
-    pub fn of(s: &Shortcut) -> Picture {
-        Picture(find_icon(&s.icon).and_then(|p| load_png(&p)))
-    }
-
-    /// Draw over a background of one colour.
-    pub fn draw(&self, ui: &Ui, d: Drawable, x: i32, y: i32, bg: u32, s: &Shortcut) {
-        if let Some(px) = &self.0 {
-            let mix = |p: &[u32; 4]| {
-                let ch = |k: usize, sh: u32| (p[k] * p[3] + (bg >> sh & 255) * (255 - p[3])) / 255;
-                (ch(0, 16), ch(1, 8), ch(2, 0))
-            };
-            if ui.plain_pixels() {
-                let data: Vec<u8> = px.iter().flat_map(|p| { let (r, g, b) = mix(p); [b as u8, g as u8, r as u8, 0] }).collect();
-                let _ = ui.conn.put_image(ImageFormat::Z_PIXMAP, d, ui.gc, 32, 32, x as i16, y as i16, 0, ui.depth, &data);
-                return;
-            }
-        }
-        let f = |c: u32, dx: i32, dy: i32, w: i32, h: i32| ui.fill(d, c, x + dx, y + dy, w, h);
-        match s.icon.as_str() {
-            "@folder" => {
-                f(pal::DARK, 1, 7, 30, 21);
-                f(pal::DARK, 1, 3, 14, 6);
-                f(ui.theme.accent, 2, 8, 28, 19);
-                f(ui.theme.accent, 2, 4, 12, 5);
-                f(pal::LIGHT, 2, 9, 28, 1);
-            }
-            "@file" => {
-                f(pal::DARK, 5, 1, 22, 30);
-                f(pal::WHITE, 6, 2, 20, 28);
-                for r in 0..6 {
-                    f(pal::SHADE, 9, 6 + r * 4, 14, 1);
-                }
-            }
-            _ => {
-                // no picture we can read: a tile with its first letter
-                let h = s.name.bytes().fold(7u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32));
-                let c = [ui.theme.title, 0xb8402c, 0x208040, 0x2050c0, 0xc06020, 0x7a30a0, 0x187878][h as usize % 7];
-                ui.bevel(d, x, y, 32, 32, true, pal::FACE);
-                f(c, 4, 4, 24, 24);
-                let l: String = s.name.chars().next().unwrap_or('?').to_uppercase().collect();
-                ui.text(d, x + 16 - ui.text_w(&l) / 2, y + 16 - ui.ch as i32 / 2, pal::WHITE, c, &l);
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -359,6 +289,21 @@ mod tests {
             v.push(Shortcut { at: Some(at), ..Default::default() });
         }
         assert!(v[11].at.unwrap().0 > 8);
+    }
+    #[test]
+    fn joining() {
+        let s = |n: &str, c: &str, i: &str| Shortcut { name: n.into(), command: c.into(), icon: i.into(), ..Default::default() };
+        let mut v = vec![s("My web", "web", "@globe"), s("Mail", "mail", "")];
+        // putting it in the menu too must not undo its name and icon
+        join(&mut v, Shortcut { menu: true, ..s("Web", "web", "web") });
+        assert_eq!((v.len(), v[0].name.as_str(), v[0].icon.as_str(), v[0].menu), (2, "My web", "@globe", true));
+        v[1].at = Some((3, 4));
+        alter(&mut v, "mail", Shortcut { at: Some((9, 9)), ..s("Post", "web", "@mail") });
+        assert_eq!(v, vec![Shortcut { at: Some((3, 4)), ..s("Post", "web", "@mail") }]);
+        alter(&mut v, "gone", Shortcut { menu: true, ..s("New", "new", "") });
+        assert_eq!(v.len(), 2);
+        alter(&mut v, "web", s("Post", "web", ""));
+        assert_eq!((v.len(), v[0].name.as_str()), (1, "New"));
     }
     #[test]
     fn quoting() {

@@ -233,8 +233,8 @@ impl App {
         let fy = y + ch + 32 + lines.len() as i32 * (ch + 2);
         ui.text(b, x + 20, fy + 6, pal::BLACK, pal::FACE, "Call me");
         let fx = x + 20 + 8 * ui.cw as i32;
-        ui.bevel(b, fx, fy, 18 * ui.cw as i32 + 14, ch + 12, false, pal::WHITE);
-        ui.text(b, fx + 7, fy + 6, pal::BLACK, pal::WHITE, &format!("{}_", self.tour.name));
+        ui.bevel(b, fx, fy, 18 * ui.cw as i32 + 14, ch + 12, false, pal::FIELD);
+        ui.text(b, fx + 7, fy + 6, pal::BLACK, pal::FIELD, &format!("{}_", self.tour.name));
         ui.button(b, x + 20, y + h - 38, 160, 26, "Start (Enter)", false);
         ui.button(b, x + w - 220, y + h - 38, 200, 26, "Just look round (Esc)", false);
     }

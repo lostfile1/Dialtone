@@ -7,4 +7,5 @@ license.workspace = true
 [dependencies]
 dtlaunch = { path = "../dtlaunch" }
 dtui = { path = "../dtui" }
+dtwall = { path = "../dtwall" }
 x11rb.workspace = true

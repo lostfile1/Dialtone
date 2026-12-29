@@ -8,5 +8,9 @@ license.workspace = true
 dtui = { path = "../dtui" }
 serde.workspace = true
 serde_json.workspace = true
-png.workspace = true
+dtwall = { path = "../dtwall" }
+resvg = { version = "0.51", default-features = false, features = ["svgz"] }
 x11rb.workspace = true
+
+[dev-dependencies]
+png.workspace = true

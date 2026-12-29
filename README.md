@@ -9,6 +9,10 @@ themselves.** No accounts, no company, no central server.
 
 ![A world, its chat and the desktop around it](docs/screenshot.png)
 
+Make the desktop your own, with themes, backgrounds, cursors and icons:
+
+![Four desktops in different themes](docs/screenshot-looks.png)
+
 You are a key made on your own computer. Walk about in worlds your friends
 host, make a home there with a house on the map, ring at your neighbours', build and furnish rooms, play checkers, talk out loud, and share
 folders, documents and calendars. It is a place to be and a tool to use.
@@ -84,14 +88,14 @@ talking out loud to those near you, daily backups, and tools to keep order.
 | `dtwm`       | Window manager |
 | `dtpanel`    | Panel: Dial menu, window buttons, notices, clock |
 | `dtdesk`     | Desktop icons |
-| `dtapps`     | Picks applications to make shortcuts to |
+| `dtapps`     | Picks applications to make shortcuts to, and their icons |
 | `dtfurn`     | Furniture Maker, a small pixel editor |
 | `dtsync`     | Keeps shared folders in step and gives reminders, in the background |
 | `dtcal`      | Calendar: your own and those you share |
 | `dtbot`      | Lets a program of yours be in a world |
 | `dtfiles`    | File manager |
-| `dtsettings` | Colours, clock, nickname, key backup |
-| `proto`, `dtnet`, `dtui`, `dtlaunch`, `dtsound` | Libraries: protocol and crypto, client networking and records, drawing, shortcuts |
+| `dtsettings` | Themes, background, colours, cursor, windows, nickname, key backup |
+| `proto`, `dtnet`, `dtui`, `dtlaunch`, `dtwall`, `dtsound` | Libraries: protocol and crypto, client networking and records, drawing, shortcuts and icons, backgrounds and cursors |
 
 Everything is Rust. The desktop draws with plain X11 requests (`x11rb`), so
 there is no toolkit to install.

@@ -434,6 +434,29 @@ read it, and is collected the next time they check that world.
 
 ![desktop](screenshot-desktop.png)
 
+### Making it yours
+
+![Four desktops in different themes](screenshot-looks.png)
+
+Dial > Look & Settings, or right-click the desktop. Everything changes at once.
+
+- **Themes:** 18, light and dark. The arrow keys go through them.
+- **Background:** scenes and patterns in the colours of your theme, or a PNG or JPEG
+  of yours: filled, whole, stretched, centred or tiled. In Files, select a picture and
+  press Background.
+- **Colours:** change any colour of the theme you have. The first change makes a
+  theme of your own, which you can name.
+- **Cursor:** ten kinds, three sizes. "Add your own" takes a PNG with a clear
+  background, a `.cur` file from Windows or a Linux cursor file. Then click its
+  picture where it should point. Animated `.ani` files don't work. Some programs
+  bring a pointer of their own.
+- **Windows:** title bars, which side the buttons are on, where the panel is, the
+  clock and the date.
+
+What is yours is in `Dialtone/Themes`, `Dialtone/Cursors` and `Dialtone/Icons` in your
+home folder. To give someone a theme, send them its file; they put it in the
+same place.
+
 ### Shortcuts to your other programs
 
 Right-click the desktop, or Dial > Add a Shortcut (Ctrl+Alt+A). It lists
@@ -443,8 +466,13 @@ used as a command. In Files, "To desktop" does the same for a file or
 folder.
 
 Double-click an icon to open it, drag to move it, right-click for the rest.
-Icons are read from PNG files; programs that only ship SVG icons get a tile
-with their first letter.
+A program without an icon gets a tile with its first letter.
+
+Shortcuts have the icon that the program brings. To change it, right-click the
+shortcut and pick "Change name or icon"; for one in the Dial menu, right-click it
+there. Take one of the 24 drawn ones, or any PNG, SVG, ICO, XPM or JPEG picture.
+"Name & icon..." does the same while you add one. A `.desktop` file put on the
+desktop from Files becomes a shortcut to its program.
 
 ### New versions
 

@@ -54,6 +54,7 @@ fn main() -> Res<()> {
     ui.conn.create_pixmap(ui.depth, buf, win, w as u16, h as u16)?;
     ui.conn.map_window(win)?;
     let keys = ui.keymap()?;
+    ui.watch_settings();
     let mut f = Files { ui, win, buf, w, h, dir: PathBuf::new(), entries: vec![], sel: 0, top: 0, note: String::new(), last_click: (0, usize::MAX) };
     f.open_dir(start);
     if f.dir.as_os_str().is_empty() {
@@ -65,6 +66,7 @@ fn main() -> Res<()> {
         let ev = f.ui.conn.wait_for_event()?;
         let mut next = Some(ev);
         while let Some(ev) = next {
+            f.ui.settings_changed(&ev);
             match ev {
                 Event::KeyPress(e) => f.key(keys.lookup(e.detail, u16::from(e.state))),
                 Event::ButtonPress(e) => f.click(e),
@@ -154,6 +156,27 @@ impl Files {
         self.ui.announce_settings();
     }
 
+    /// The selected file, if it can be the desktop's background.
+    fn picture(&self) -> Option<PathBuf> {
+        let e = self.entries.get(self.sel).filter(|e| !e.dir)?;
+        Some(self.dir.join(&e.name)).filter(|p| dtwall::is_picture(p))
+    }
+    fn to_background(&mut self) {
+        let Some(p) = self.picture() else { return };
+        self.note = match dtwall::open(&p) {
+            Ok(_) => {
+                let fit = match dtwall::Wall::load() {
+                    dtwall::Wall::Picture(_, f) => f,
+                    _ => dtwall::Fit::Fill,
+                };
+                dtwall::Wall::Picture(p, fit).keep();
+                self.ui.announce_settings();
+                "It is your background now. Settings has more.".into()
+            }
+            Err(e) => format!("No: {e}."),
+        };
+    }
+
     fn keep_visible(&mut self) {
         let rows = self.rows();
         if self.sel < self.top {
@@ -195,6 +218,8 @@ impl Files {
                         self.up();
                     } else if x >= self.w - 100 {
                         self.to_desktop();
+                    } else if x >= self.w - 216 && self.picture().is_some() {
+                        self.to_background();
                     }
                     return;
                 }
@@ -220,7 +245,7 @@ impl Files {
             ui.fill(b, pal::DARK, x, y, 8, 3);
             ui.fill(b, ui.theme.accent, x + 1, y + 3, 14, 9);
             ui.fill(b, ui.theme.accent, x + 1, y + 1, 6, 2);
-            ui.fill(b, pal::LIGHT, x + 1, y + 3, 14, 1);
+            ui.fill(b, pal::WHITE, x + 1, y + 3, 14, 1);
         } else {
             ui.fill(b, pal::DARK, x + 2, y, 12, 14);
             ui.fill(b, pal::WHITE, x + 3, y + 1, 10, 12);
@@ -236,12 +261,16 @@ impl Files {
         ui.fill(b, pal::FACE, 0, 0, w, h);
         // path bar
         ui.button(b, 6, 5, 40, HEAD - 10, "Up", false);
-        ui.bevel(b, 52, 5, w - 156, HEAD - 10, false, pal::WHITE);
+        let more = if self.picture().is_some() { 116 } else { 0 };
+        ui.bevel(b, 52, 5, w - 156 - more, HEAD - 10, false, pal::FIELD);
+        if more > 0 {
+            ui.button(b, w - 214, 5, 110, HEAD - 10, "Background", false);
+        }
         ui.button(b, w - 98, 5, 92, HEAD - 10, "To desktop", false);
         let path = self.dir.display().to_string();
-        let room = ((w - 168) / ui.cw as i32).max(4) as usize;
+        let room = ((w - 168 - more) / ui.cw as i32).max(4) as usize;
         let shown: String = if path.chars().count() > room { path.chars().skip(path.chars().count() - room).collect() } else { path };
-        ui.text(b, 58, 5 + (HEAD - 10 - ch) / 2, pal::BLACK, pal::WHITE, &shown);
+        ui.text(b, 58, 5 + (HEAD - 10 - ch) / 2, pal::BLACK, pal::FIELD, &shown);
         // list
         ui.bevel(b, 6, HEAD, w - 12, h - HEAD - FOOT, false, pal::PAPER);
         let rh = self.row_h();

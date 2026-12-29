@@ -42,7 +42,8 @@ impl App {
             if !self.chat.placed {
                 // beside the world if there is room, else over its corner
                 self.chat.placed = true;
-                let (sw, sh) = (self.ui.sw as i32, self.ui.sh as i32 - dtui::PANEL_H as i32);
+                let (top, room) = self.ui.theme.room(self.ui.sh as i32);
+                let (sw, sh) = (self.ui.sw as i32, top + room);
                 let x = self.pos.0 + self.w + 8;
                 let room = sw - x - 12;
                 let (x, w) = if room >= 280 { (x, room.min(460)) } else { ((sw - 352).max(1), 340) };
@@ -143,9 +144,9 @@ impl App {
             ui.text(b, w - 14 - ui.text_w(&more), top + log_h - ch - 4, pal::BLACK, ui.theme.accent, &more);
         }
         let iy = top + log_h + 6;
-        ui.bevel(b, 6, iy, w - 12, in_h, false, pal::WHITE);
+        ui.bevel(b, 6, iy, w - 12, in_h, false, pal::FIELD);
         for (i, l) in typed.iter().enumerate() {
-            ui.text(b, 14, iy + 4 + i as i32 * (ch + 2), pal::BLACK, pal::WHITE, l);
+            ui.text(b, 14, iy + 4 + i as i32 * (ch + 2), pal::BLACK, pal::FIELD, l);
         }
         let _ = ui.conn.copy_area(b, self.chat.win, ui.gc, 0, 0, 0, 0, w.max(1) as u16, h.max(1) as u16);
     }
