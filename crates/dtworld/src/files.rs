@@ -220,8 +220,10 @@ impl App {
                     Some(false) => {}
                     Some(true) => {
                         let note = format!("Saved {} from {}.", part.path.display(), from);
+                        let path = part.path.clone();
                         self.incoming.remove(i);
                         self.say(pal::TITLE, note);
+                        self.file_arrived(&path);
                     }
                     None => {
                         self.incoming.remove(i);
@@ -265,6 +267,7 @@ impl App {
                     Some(true) => {
                         self.ground = None;
                         self.say(pal::TITLE, format!("Picked up a copy: {path}"));
+                        self.file_arrived(Path::new(&path));
                     }
                     None => {
                         self.ground = None;

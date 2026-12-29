@@ -163,7 +163,7 @@ impl App {
             let here = match h.here { 0 => String::new(), n => format!("{n} in") };
             let how = match h.who { Who::Public => "", Who::Friends => "friends", Who::Hidden => "not listed" };
             let by = if h.mine { "yours".into() } else { h.by.split('#').next().unwrap_or("").to_string() };
-            let right = [here.as_str(), how, &by].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("  ");
+            let right = [here.as_str(), how, if h.page { "page" } else { "" }, &by].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("  ");
             let more = if h.rooms.is_empty() { "" } else if self.homes.open.as_ref() == Some(&h.name) { " -" } else { " +" };
             let about = if h.about.is_empty() { String::new() } else { format!("  {}", h.about) };
             v.push((h.name.clone(), Row { left: format!("{}{more}{about}", h.name), right, icon: Icon::Folder }));
@@ -178,7 +178,7 @@ impl App {
         let name = match &self.screen { Screen::World(s) => s.name.clone(), Screen::Menu => String::new() };
         let title = if self.homes.search.is_empty() { format!("Homes in {name}, by {}", SORTS[self.homes.sort]) } else { format!("Homes with \"{}\"", self.homes.search) };
         let auto = if dtui::setting("directory").as_deref() == Some("off") { "F5: show on arrival" } else { "F5: don't show on arrival" };
-        List { title, rows: self.directory().into_iter().map(|r| r.1).collect(), sel, empty: "Nothing here is called that.", foot: vec!["Type to search   Enter: go there   Left, Right: its rooms   Tab: sort   Esc: close", "F3: about it, its bell and guestbook", auto, if self.homes.all.iter().any(|h| h.mine) { "F2: change your home" } else if self.homes.can_make { "F2: make a home here" } else { "Builders can make a home here." }] }
+        List { title, rows: self.directory().into_iter().map(|r| r.1).collect(), sel, empty: "Nothing here is called that.", foot: vec!["Type to search   Enter: go there   Left, Right: its rooms   Tab: sort   Esc: close", "F3: about it, its bell and guestbook   F4: its page", auto, if self.homes.all.iter().any(|h| h.mine) { "F2: change your home" } else if self.homes.can_make { "F2: make a home here" } else { "Builders can make a home here." }] }
     }
     /// True if the key was for the list of homes.
     pub fn homes_key(&mut self, k: Key, sel: usize) -> bool {
@@ -206,6 +206,11 @@ impl App {
             Key::F(3) => {
                 if let Some(h) = self.directory().get(sel).map(|r| r.0.split('/').next().unwrap_or("").to_string()).filter(|h| self.homes.all.iter().any(|c| c.name == *h && !c.by.is_empty())) {
                     self.look_at_home(&h);
+                }
+            }
+            Key::F(4) => {
+                if let Some(h) = self.directory().get(sel).map(|r| r.0.split('/').next().unwrap_or("").to_string()).filter(|h| !h.is_empty()) {
+                    self.look_at_page(&h);
                 }
             }
             Key::F(5) => {

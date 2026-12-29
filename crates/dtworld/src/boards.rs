@@ -23,6 +23,7 @@ pub struct Boards {
 
 #[derive(Clone, PartialEq)]
 enum What {
+    Page,
     Type,
     Day,
     Time,
@@ -294,6 +295,7 @@ impl App {
         } else if p.key.len() == 64 && p.by.contains('#') {
             out.push((What::Letter, row(&format!("Leave {} a letter", short(&p.by)), "")));
         }
+        out.push((What::Page, row("Read its page", "F4")));
         out.push((What::Type, self.typing("Guestbook: ")));
         for l in &p.book {
             self.rows_of(l.id, &l.text, format!("{}, {}", short(&l.by), dtdates::day_name(local(l.at).date(), Zoned::now().date())), &mut out);
@@ -406,6 +408,10 @@ impl App {
                 self.send(C2S::Door { home, ask: Ask::Sign { text: typed } });
             }
             Key::Enter => self.porch_choose(sel),
+            Key::F(4) => {
+                self.overlay = Overlay::None;
+                self.look_at_page(&home);
+            }
             Key::Delete => {
                 if let Some((What::Line(id), _)) = self.porch_rows().get(sel) {
                     let id = *id;
@@ -429,6 +435,10 @@ impl App {
             Some(What::Go) => {
                 self.overlay = Overlay::None;
                 self.send(C2S::Visit { place: p.name });
+            }
+            Some(What::Page) => {
+                self.overlay = Overlay::None;
+                self.look_at_page(&p.name);
             }
             Some(What::Ring) => {
                 self.overlay = Overlay::None;

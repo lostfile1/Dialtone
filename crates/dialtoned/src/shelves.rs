@@ -152,6 +152,19 @@ impl State {
         }
     }
 
+    /// Something of the world's own, on a shelf or in a frame of a new one.
+    pub fn stock(&mut self, room: &str, on: &str, kind: Kind, name: &str, bytes: &[u8], tint: &[u32]) {
+        let dir = self.looks_dir();
+        let Some(r) = self.world.rooms.get_mut(room) else { return };
+        let Some(piece) = r.furniture.iter().find(|f| f.kind == on).map(|f| f.id) else { return };
+        let file = nonce()[..32].to_string();
+        if std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join(&file), bytes)).is_err() {
+            return;
+        }
+        r.shelves.entry(piece).or_default().push(Kept { file, id: sha256_hex(bytes), name: name.into(), kind, by: "Dialtone".into(), key: sha256_hex(b"dialtone-sample"), size: bytes.len() as u32, taken: 0, tint: tint.to_vec() });
+        self.dirty = true;
+    }
+
     /// A shelf that is moved keeps what is on it.
     pub fn shelf_lifted(&mut self, id: u32, room: &str, piece: u32) {
         let Some(frame) = self.shelf_kind(room, piece) else { return };

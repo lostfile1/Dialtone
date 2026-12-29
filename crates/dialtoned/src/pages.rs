@@ -25,6 +25,11 @@ impl Page {
 }
 
 impl State {
+    pub fn sample_page(&mut self, home: &str, text: &str) {
+        if let Some(h) = self.world.places.get_mut(home) {
+            (h.page.text, h.page.changed) = (text.into(), now());
+        }
+    }
     fn may_read(&self, key: &str, home: &str) -> bool {
         self.world.places.get(home).is_some_and(|h| h.who != Who::Friends || self.may_enter(key, home))
     }

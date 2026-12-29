@@ -17,6 +17,9 @@ mod boards;
 mod homes;
 mod lists;
 mod music;
+mod outside;
+mod pages;
+mod shelves;
 mod sky;
 mod tour;
 mod voice;
@@ -71,6 +74,8 @@ struct Session {
     /// per player: which way they face (0 down, 1 left, 2 right, 3 up) and
     /// the animation frame they last stepped on
     motion: HashMap<u32, (u8, u32)>,
+    /// where each was before the last step: their pet is there now
+    trail: HashMap<u32, (i32, i32)>,
     name: String,
     world_key: String,
     room: String,
@@ -124,6 +129,9 @@ struct App {
     sky: sky::Sky,
     homes: homes::Homes,
     boards: boards::Boards,
+    out: outside::Outside,
+    shelves: shelves::Shelves,
+    pages: pages::Pages,
     /// the version that is out, if it is newer than this
     newer: Option<String>,
     /// the last thing a world told us before hanging up
@@ -237,7 +245,7 @@ fn connect(addr: &str, expect: Option<&str>, ident: &Identity, me: &Me) -> Resul
     });
     let name = clean_text(&name, 40);
     let s = Session {
-        link: Outbox { out: stream, sealer }, rx, you, can_build, staff: false, items, motion: HashMap::new(), name, world_key, room, doors, tile_hash: tileset, w, h, tiles,
+        link: Outbox { out: stream, sealer }, rx, you, can_build, staff: false, items, motion: HashMap::new(), trail: HashMap::new(), name, world_key, room, doors, tile_hash: tileset, w, h, tiles,
         players: people(players), portals, furniture, blocked: Default::default(), build: false, brush: T_WALL, path: VecDeque::new(), land: None, houses: vec![], last_step: Instant::now(),
     };
     Ok((s, owner))
@@ -347,11 +355,12 @@ fn main() -> Res<()> {
     let keys = ui.keymap()?;
     let chat = chat::Chat::new(&ui, h)?;
     let desk = desk::Desk::new(&ui)?;
+    let pages = pages::Pages::new(&ui)?;
     let furnish = furnish::Furnish::new(&ui, win)?;
     let (news_tx, news_rx) = channel();
     let mut app = App {
         view: None,
-        voice: voice::Voice::new(&keys), sky: sky::Sky::new(&ui, win)?, homes: Default::default(), boards: Default::default(), newer: None, bye: None, leaving: None, tour: tour::Tour::default(), cab: cabinet::Cab::default(), addr: String::new(),
+        voice: voice::Voice::new(&keys), sky: sky::Sky::new(&ui, win)?, homes: Default::default(), boards: Default::default(), out: Default::default(), shelves: Default::default(), pages, newer: None, bye: None, leaving: None, tour: tour::Tour::default(), cab: cabinet::Cab::default(), addr: String::new(),
         games: games::Games::new(&ui, &keys)?, sound: music::Sound::new(), a_reload: ui.atom("_DT_RELOAD"), chat, desk, furnish, log: vec![], alerts: vec![], heard: (0, Instant::now()), pos: (44, 58),
         ui, win, buf, w, h, ident, me, nick: dtnet::nick(), screen: Screen::Menu, bookmarks: dtnet::bookmarks(), friends: dtnet::friends(), whereabouts: vec![],
         share: dtui::setting("share").as_deref() == Some("on"), sel: 0, input: String::new(), msg: String::new(), frame: 0, look: Look::default(), sprite: None,
@@ -362,6 +371,7 @@ fn main() -> Res<()> {
     if dtui::setting("picture").as_deref() == Some("on") {
         app.set_picture(true);
     }
+    app.call_pet();
     app.peek();
     app.offer_starters();
     app.ask_news();
@@ -386,7 +396,9 @@ fn main() -> Res<()> {
                 Event::KeyPress(e) => {
                     let st = u16::from(e.state);
                     let k = keys.lookup(e.detail, st);
-                    if e.event == app.games.win {
+                    if e.event == app.pages.win {
+                        app.page_key(k)
+                    } else if e.event == app.games.win {
                         app.game_key(k)
                     } else if e.event == app.desk.win {
                         app.desk_key(k, st & 1 != 0, st & 4 != 0, e.time)
@@ -397,6 +409,9 @@ fn main() -> Res<()> {
                         app.game_click(e.event_x as i32, e.event_y as i32)
                     }
                 }
+                Event::ButtonPress(e) if e.event == app.pages.win => app.page_press(e.event_x as i32, e.event_y as i32, e.detail),
+                Event::Expose(e) if e.window == app.pages.win => app.pages.dirty = true,
+                Event::ConfigureNotify(e) if e.window == app.pages.win => app.resize_page(e.width as i32, e.height as i32)?,
                 Event::FocusIn(e) if e.event == app.games.win => (app.games.focus, app.games.dirty) = (true, true),
                 Event::FocusOut(e) if e.event == app.games.win => (app.games.focus, app.games.dirty) = (false, true),
                 Event::Expose(e) if e.window == app.games.win => app.games.dirty = true,
@@ -410,6 +425,8 @@ fn main() -> Res<()> {
                 Event::Expose(e) if e.window == app.desk.win => app.desk.dirty = true,
                 Event::PropertyNotify(e) if e.atom == app.a_reload => {
                     app.ui.theme = dtui::Theme::load();
+                    app.pages.dirty = true;
+                    app.call_pet();
                     app.sound.settings();
                     app.voice_settings();
                     if dtui::setting("tour").as_deref() == Some("again") {
@@ -453,6 +470,8 @@ fn main() -> Res<()> {
                 Event::ClientMessage(e) if e.data.as_data32()[0] == del => {
                     if e.window == app.chat.win {
                         app.close_chat();
+                    } else if e.window == app.pages.win {
+                        app.close_page();
                     } else if e.window == app.games.win {
                         app.close_game();
                     } else if e.window == app.desk.win {
@@ -467,6 +486,9 @@ fn main() -> Res<()> {
         dirty |= app.pump();
         dirty |= app.hear();
         app.walk();
+        app.mind_outside();
+        app.mind_page();
+        app.draw_page();
         app.raise_alerts();
         app.mind_volume();
         app.mind_tour();
@@ -508,6 +530,7 @@ fn main() -> Res<()> {
         if dirty {
             last = Instant::now();
             app.prepare_furniture();
+            app.prepare_pictures();
             app.draw();
             app.show_view();
             dirty = false;
@@ -576,6 +599,9 @@ impl App {
                 self.furniture_moved_on();
                 self.homes_arrived(place);
                 self.boards_moved_on();
+                self.outside_moved_on();
+                self.shelves_moved_on();
+                self.pages_moved_on();
                 let h = self.holding.clone();
                 self.hold(h);
             }
@@ -601,6 +627,9 @@ impl App {
 
     fn leave(&mut self, why: &str) {
         self.voice_moved_on();
+        self.outside_moved_on();
+        self.shelves_moved_on();
+        self.pages_moved_on();
         self.leaving = None;
         self.close_game();
         self.close_desk();
@@ -892,6 +921,9 @@ impl App {
                 if let Some(p) = s.players.get_mut(&id) {
                     let dir = if x < p.x { 1 } else if x > p.x { 2 } else if y < p.y { 3 } else { 0 };
                     s.motion.insert(id, (dir, frame));
+                    if (p.x, p.y) != (x, y) {
+                        s.trail.insert(id, (p.x, p.y));
+                    }
                     p.x = x;
                     p.y = y;
                 }
@@ -913,12 +945,15 @@ impl App {
                     s.build &= can_build;
                     s.path.clear();
                     s.motion.clear();
+                    s.trail.clear();
                     self.furnish.carry = None;
                     self.furniture_changed();
                     self.sound_here(dtsound::Fx::Door, 0.55);
                     self.games_left_behind();
                     self.cab.moved_on();
                     self.boards_moved_on();
+                    self.outside_moved_on();
+                    self.shelves_moved_on();
                 }
             }
             S2C::Chat { from, .. } if s.players.values().any(|p| p.name == from && self.voice.ignores(&p.key)) => {}
@@ -1017,6 +1052,9 @@ impl App {
             m @ (S2C::Placed { .. } | S2C::Unplaced { .. } | S2C::Catalogue { .. } | S2C::Uploaded { .. } | S2C::Discarded { .. } | S2C::Made { .. }) => self.furn_msg(m),
             m @ (S2C::Pin { .. } | S2C::Porch { .. } | S2C::Ring { .. } | S2C::Missed { .. } | S2C::Soon { .. }) => self.boards_msg(m),
             m @ (S2C::Land | S2C::Chunk { .. } | S2C::Far { .. } | S2C::Houses { .. } | S2C::HouseLit { .. } | S2C::Homes { .. } | S2C::HomePlan { .. }) => self.homes_msg(m),
+            S2C::Field { news } => self.field_msg(news),
+            m @ (S2C::Shelf { .. } | S2C::ShelfThing { .. } | S2C::Hung { .. }) => self.shelf_msg(m),
+            S2C::Page { view } => self.page_msg(view),
             S2C::Sky { outdoors, minute, pace, weather } => self.sky_msg(outdoors, minute, pace, weather),
             m @ (S2C::Club { .. } | S2C::Table { .. } | S2C::TableGone | S2C::Coin { .. } | S2C::Scores { .. }) => self.game_msg(m),
             m @ (S2C::Cabinet { .. } | S2C::CabinetMore { .. } | S2C::CabinetOld { .. }) => self.cabinet_msg(m),
@@ -1136,6 +1174,14 @@ impl App {
                         self.offer_file(id, &path);
                     }
                     _ => fail(self, "Usage: /send NAME FILE - NAME must match one other person in this room.".into()),
+                }
+            }
+            "/wear" => self.wear(),
+            "/page" => {
+                let home = if a.is_empty() { self.here_place().map(|p| p.split('/').next().unwrap_or("").to_string()) } else { Some(a) };
+                match home {
+                    Some(h) => self.look_at_page(&h),
+                    None => fail(self, "Usage: /page HOME - reads the page of a home here.".into()),
                 }
             }
             "/accept" => self.accept_file(),
@@ -1301,6 +1347,7 @@ impl App {
                         'e' => self.function(2),
                         'n' => self.open_map(),
                         'h' => self.open_homes(),
+                        'c' => self.open_finds(),
                         _ => {}
                     },
                     _ => {}
@@ -1321,6 +1368,13 @@ impl App {
                 if let Some(piece) = self.cabinet_near() {
                     return self.open_cabinet(piece);
                 }
+                if let Some(piece) = self.shelf_near() {
+                    return self.open_shelf(piece);
+                }
+                if !self.field_use() {
+                    self.send(C2S::Take);
+                }
+                return;
             }
             if s.items.iter().any(|i| Some((i.x, i.y)) == spot && i.thing.is_some()) {
                 self.desk.asked = true;
@@ -1338,7 +1392,7 @@ impl App {
     fn wardrobe_key(&mut self, row: usize, k: Key) {
         match k {
             Key::Up => self.overlay = Overlay::Wardrobe(row.saturating_sub(1)),
-            Key::Down => self.overlay = Overlay::Wardrobe((row + 1).min(6)),
+            Key::Down => self.overlay = Overlay::Wardrobe((row + 1).min(8)),
             Key::Left | Key::Right => {
                 let d = if k == Key::Left { -1 } else { 1 };
                 let step = |v: &mut u8, n: u8| *v = (*v as i32 + d).rem_euclid(n as i32) as u8;
@@ -1350,10 +1404,19 @@ impl App {
                     3 => step(&mut l.shirt, COLORS + 1),
                     4 => step(&mut l.pants, COLORS),
                     5 => step(&mut l.hat, HATS),
+                    6 => step(&mut l.pet, PET_KINDS + 1),
+                    7 => step(&mut l.coat, COAT_COLORS),
                     _ => {
                         let on = self.sprite.is_none();
                         self.set_picture(on);
                     }
+                }
+                if matches!(row, 6 | 7) {
+                    // the same one is on the desktop
+                    let pet = if self.look.pet == 0 { "none".into() } else { dtui::PETS[self.look.pet as usize - 1].0.to_lowercase() };
+                    dtui::set_setting("pet", &pet);
+                    dtui::set_setting("petcoat", dtui::COATS[self.look.coat as usize].0);
+                    self.ui.announce_settings();
                 }
                 if let Ok(s) = serde_json::to_string(&self.look) {
                     let _ = dtnet::write_file(&look_path(), &s);
@@ -1478,6 +1541,13 @@ impl App {
             }
             return self.open_cabinet(piece);
         }
+        if let Some(piece) = self.shelf_at(tx, ty) {
+            return self.open_shelf(piece);
+        }
+        if self.field_click(tx, ty) {
+            return;
+        }
+        let Screen::World(s) = &self.screen else { return };
         if let Some((piece, kind)) = self.board_at(tx, ty) {
             return self.use_board(piece, &kind);
         }

@@ -9,6 +9,7 @@ dtui = { path = "../dtui" }
 dtchime = { path = "../dtchime" }
 dtlaunch = { path = "../dtlaunch" }
 dtwall = { path = "../dtwall" }
+png.workspace = true
 proto = { path = "../proto" }
 x11rb.workspace = true
 serde_json.workspace = true

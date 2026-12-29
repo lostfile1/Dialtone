@@ -36,6 +36,7 @@ impl App {
             Overlay::Plan(row) => self.draw_plan(*row),
             Overlay::Furnish => self.draw_furnish(),
             Overlay::Welcome => self.draw_welcome(),
+            Overlay::Picture => self.draw_big(),
             _ => self.draw_list(),
         }
         let _ = self.ui.conn.copy_area(self.buf, self.win, self.ui.gc, 0, 0, 0, 0, self.w.max(1) as u16, self.h.max(1) as u16);
@@ -184,7 +185,7 @@ impl App {
     }
 
     /// A 12x12 item icon.
-    fn draw_icon(&self, kind: u8, x: i32, y: i32) {
+    pub fn draw_icon(&self, kind: u8, x: i32, y: i32) {
         let (ui, b) = (&self.ui, self.buf);
         let f = |c: u32, dx: i32, dy: i32, w: i32, h: i32| ui.fill(b, c, x + dx, y + dy, w, h);
         match kind {
@@ -269,6 +270,29 @@ impl App {
                 f(pal::DARK, 3, 4, 6, 1);
                 f(pal::DARK, 3, 6, 4, 1);
                 f(pal::HOT, 5, 0, 2, 2);
+            }
+            KIND_FISH => {
+                f(0x2c5890, 1, 4, 8, 5);
+                f(0x5c98d8, 2, 3, 6, 6);
+                f(0xb8dcf8, 2, 7, 5, 2);
+                f(0x2c5890, 9, 3, 3, 3);
+                f(0x2c5890, 9, 7, 3, 3);
+                f(pal::DARK, 3, 5, 1, 1);
+            }
+            KIND_FIND => {
+                f(pal::DARK, 3, 0, 6, 2);
+                f(0xb0683c, 4, 1, 4, 2);
+                f(pal::DARK, 1, 3, 10, 8);
+                f(0xb0683c, 2, 3, 8, 7);
+                f(0xe0a060, 2, 6, 8, 1);
+                f(0xe0a060, 3, 4, 1, 5);
+            }
+            KIND_CROP => {
+                f(0x246a2c, 5, 5, 2, 7);
+                f(0x3a9a3c, 1, 7, 4, 2);
+                f(0x3a9a3c, 7, 8, 4, 2);
+                f(pal::HOT, 3, 0, 6, 6);
+                f(pal::ACCENT, 5, 2, 2, 2);
             }
             _ => {
                 f(pal::DARK, 3, 1, 6, 10);
@@ -401,14 +425,22 @@ impl App {
         let (ui, b) = (&self.ui, self.buf);
         let ch = ui.ch as i32;
         let rh = ch + 10;
-        let (x, y) = self.dialog(470, 7 * rh + 2 * ch + 60, "Wardrobe");
+        let (x, y) = self.dialog(470, 9 * rh + 2 * ch + 60, "Wardrobe");
         ui.bevel(b, x + 14, y + 6, 76, 76, false, 0x3c9a44);
         self.draw_avatar(x + 36, y + 34, self.look, self.sprite.as_deref(), &self.me, 0, false);
         let l = self.look;
         let shirt = if l.shirt == 0 { "your key's colour" } else { DYE_NAMES[l.shirt as usize - 1] };
         let skin = format!("tone {}", l.skin + 1);
         let pic = if self.sprite.is_some() { "avatar.png" } else { "off" };
-        let rows: [(&str, &str); 7] = [("Skin", &skin), ("Hair", HAIR_NAMES[l.hair as usize]), ("Hair colour", DYE_NAMES[l.hair_col as usize]), ("Shirt", shirt), ("Trousers", DYE_NAMES[l.pants as usize]), ("Hat", HAT_NAMES[l.hat as usize]), ("Own picture", pic)];
+        let pet = if l.pet == 0 { "none".to_string() } else { dtui::PETS[l.pet as usize - 1].0.to_lowercase() };
+        if l.pet > 0 {
+            let face = 0x3c9a44;
+            ui.bevel(b, x + 14, y + 90, 76, 50, false, face);
+            let px = dtui::pet(l.pet as usize - 1, l.coat as usize, 0, true);
+            let big: Vec<u32> = (0..48 * 36).map(|p| { let c = px[p / 48 / 3 * 16 + p % 48 / 3]; if c >> 24 > 0 { c & 0xffffff } else { face } }).collect();
+            ui.picture(b, x + 28, y + 97, 48, &big);
+        }
+        let rows: [(&str, &str); 9] = [("Skin", &skin), ("Hair", HAIR_NAMES[l.hair as usize]), ("Hair colour", DYE_NAMES[l.hair_col as usize]), ("Shirt", shirt), ("Trousers", DYE_NAMES[l.pants as usize]), ("Hat", HAT_NAMES[l.hat as usize]), ("Pet", &pet), ("Its coat", dtui::COATS[l.coat as usize].0), ("Own picture", pic)];
         for (i, (name, val)) in rows.iter().enumerate() {
             let ry = y + 4 + i as i32 * rh;
             let (fg, bg) = if i == row { (pal::WHITE, ui.theme.title) } else { (pal::BLACK, pal::FACE) };
@@ -416,7 +448,7 @@ impl App {
             ui.text(b, x + 110, ry + 4, fg, bg, name);
             ui.text(b, x + 110 + 13 * ui.cw as i32, ry + 4, fg, bg, &format!("< {val} >"));
         }
-        ui.text(b, x + 14, y + 7 * rh + 14, pal::SHADE, pal::FACE, "Up/Down: choose  Left/Right: change  Esc: done");
+        ui.text(b, x + 14, y + 9 * rh + 14, pal::SHADE, pal::FACE, "Up/Down: choose  Left/Right: change  Esc: done");
         let note = if self.picture_error.is_empty() { "Own picture: a 16x16 ~/Dialtone/avatar.png".to_string() } else { self.picture_error.clone() };
         ui.text(b, x + 14, y + 7 * rh + 16 + ch, pal::SHADE, pal::FACE, &note.chars().take((442 / ui.cw as i32) as usize).collect::<String>());
     }
@@ -446,6 +478,14 @@ impl App {
                 Icon::Thing(k) => {
                     self.draw_icon(k, tx, y + (g.row_h - 12) / 2);
                     tx += 20;
+                }
+                Icon::Tint(ref v) => {
+                    let fy = y + (g.row_h - 12) / 2;
+                    for (k, c) in v.iter().take(6).enumerate() {
+                        ui.fill(b, pal::DARK, tx + k as i32 * 9, fy, 10, 12);
+                        ui.fill(b, *c, tx + 1 + k as i32 * 9, fy + 1, 8, 10);
+                    }
+                    tx += if v.is_empty() { 0 } else { v.len().min(6) as i32 * 9 + 8 };
                 }
                 Icon::Folder => {
                     let (fx, fy) = (tx, y + (g.row_h - 12) / 2);
@@ -488,6 +528,8 @@ impl App {
         for f in s.furniture.iter().filter(|f| seen(f.x, f.y) && self.flat(f)) {
             self.draw_piece(f, cx, cy);
         }
+        self.draw_hung(s, cx, cy);
+        self.draw_outside(cx, cy);
         for (x, y) in &s.path {
             ui.fill(b, ui.theme.accent, x * TS - cx + 14, y * TS - cy + 14, 4, 4);
         }
@@ -533,9 +575,17 @@ impl App {
                 self.draw_piece(f, cx, cy);
             }
             let (x, y) = (p.x * TS - cx, p.y * TS - cy - if self.seated(s, p.x, p.y) { 7 } else { 0 });
+            // a pet that is further back is drawn first
+            let behind = s.trail.get(&p.id).is_none_or(|t| t.1 <= p.y);
+            if behind {
+                self.draw_pet(s, p, cx, cy);
+            }
             let (dir, at) = s.motion.get(&p.id).copied().unwrap_or((0, u32::MAX));
             let walking = self.frame.wrapping_sub(at) < 2;
             self.draw_avatar(x, y, p.look, p.sprite.as_deref(), &p.key, dir, walking && self.frame.is_multiple_of(2));
+            if !behind {
+                self.draw_pet(s, p, cx, cy);
+            }
             if self.talking(p.id) {
                 self.draw_talk(x, y);
             }
@@ -553,6 +603,7 @@ impl App {
             self.draw_notes(jx * TS - cx, (jy - 1) * TS - cy);
         }
         self.draw_sky(s, cx, cy);
+        self.draw_lines(s, cx, cy);
         // names last, so no wardrobe hides them
         for p in people {
             let (x, y) = (p.x * TS - cx, p.y * TS - cy - if self.seated(s, p.x, p.y) { 7 } else { 0 });

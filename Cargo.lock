@@ -458,6 +458,7 @@ dependencies = [
  "dtsound",
  "dtui",
  "dtwall",
+ "png 0.17.16",
  "proto",
  "serde_json",
  "x11rb",

@@ -25,6 +25,12 @@ pub enum Overlay {
     Pin(usize),
     House(usize),
     Bell(usize),
+    /// what one found on the land; a swap shelf, what of ours to put there,
+    /// and a picture from its frame
+    Finds(usize),
+    Shelf(usize),
+    ShelfPut(usize),
+    Picture,
     /// a filing cabinet; the earlier versions of a file in it; who shares
     /// it; and choosing whom to add
     Cabinet(usize),
@@ -39,6 +45,8 @@ pub enum Icon {
     None,
     Thing(u8),
     Folder,
+    /// a few colours
+    Tint(Vec<u32>),
 }
 
 pub struct Row {
@@ -217,6 +225,9 @@ impl App {
             Overlay::Pin(sel) => self.board_list(*sel),
             Overlay::House(sel) => self.porch_list(*sel),
             Overlay::Bell(sel) => self.bell_list(*sel),
+            Overlay::Finds(sel) => self.finds_list(*sel),
+            Overlay::Shelf(sel) => self.shelf_list(*sel),
+            Overlay::ShelfPut(sel) => self.put_list(*sel),
             Overlay::Cabinet(sel) => self.cabinet_list(*sel),
             Overlay::CabOld(path, sel) => self.cab_old_list(path, *sel),
             Overlay::CabPeople(sel) => self.cab_people_list(*sel),
@@ -228,7 +239,7 @@ impl App {
                 empty: "Worlds your bookmarks lead to will show up here.",
                 foot: vec!["Enter: go there   R: look again   Esc: close"],
             },
-            Overlay::None | Overlay::Wardrobe(_) | Overlay::Furnish | Overlay::Welcome | Overlay::Map | Overlay::Plan(_) => List { title: String::new(), rows: vec![], sel: 0, empty: "", foot: vec![] },
+            Overlay::None | Overlay::Wardrobe(_) | Overlay::Furnish | Overlay::Welcome | Overlay::Map | Overlay::Picture | Overlay::Plan(_) => List { title: String::new(), rows: vec![], sel: 0, empty: "", foot: vec![] },
         }
     }
 
@@ -305,8 +316,8 @@ impl App {
     fn set_sel(&mut self, i: usize) {
         match &mut self.overlay {
             Overlay::Bag => self.bag.sel = i,
-            Overlay::GiveTo(s) | Overlay::Person(_, s) | Overlay::Friends(s) | Overlay::Explore(s) | Overlay::Jukebox(s) | Overlay::Homes(s) | Overlay::Pin(s) | Overlay::House(s) | Overlay::Bell(s) | Overlay::Cabinet(s) | Overlay::CabOld(_, s) | Overlay::CabPeople(s) | Overlay::CabAdd(s) => *s = i,
-            Overlay::None | Overlay::Wardrobe(_) | Overlay::Furnish | Overlay::Welcome | Overlay::Map | Overlay::Plan(_) => {}
+            Overlay::GiveTo(s) | Overlay::Person(_, s) | Overlay::Friends(s) | Overlay::Explore(s) | Overlay::Jukebox(s) | Overlay::Homes(s) | Overlay::Pin(s) | Overlay::House(s) | Overlay::Bell(s) | Overlay::Finds(s) | Overlay::Shelf(s) | Overlay::ShelfPut(s) | Overlay::Cabinet(s) | Overlay::CabOld(_, s) | Overlay::CabPeople(s) | Overlay::CabAdd(s) => *s = i,
+            Overlay::None | Overlay::Wardrobe(_) | Overlay::Furnish | Overlay::Welcome | Overlay::Map | Overlay::Picture | Overlay::Plan(_) => {}
         }
     }
 
@@ -317,6 +328,9 @@ impl App {
         if x < g.x || x >= g.x + g.w || y < top_y || y >= top_y + g.full_h {
             if matches!(self.overlay, Overlay::Pin(_)) {
                 return self.close_board();
+            }
+            if matches!(self.overlay, Overlay::Shelf(_) | Overlay::ShelfPut(_)) {
+                return self.close_shelf();
             }
             self.overlay = Overlay::None;
             return;
@@ -341,8 +355,11 @@ impl App {
             Key::Up => self.set_sel(l.sel.saturating_sub(1)),
             Key::Down => self.set_sel((l.sel + 1).min(n.saturating_sub(1))),
             Key::Enter if n > 0 => self.choose(),
+            Key::Escape if self.overlay == Overlay::Picture || matches!(self.overlay, Overlay::Shelf(_)) => self.close_shelf(),
+            Key::Escape if matches!(self.overlay, Overlay::ShelfPut(_)) && self.shelf_is_frame() => self.close_shelf(),
             Key::Escape => {
                 self.overlay = match self.overlay {
+                    Overlay::ShelfPut(_) => Overlay::Shelf(0),
                     Overlay::GiveTo(_) => Overlay::Bag,
                     Overlay::CabOld(..) | Overlay::CabPeople(_) => Overlay::Cabinet(0),
                     Overlay::CabAdd(_) => Overlay::CabPeople(0),
@@ -394,6 +411,8 @@ impl App {
             }
             (Overlay::Bag, 'i') => self.overlay = Overlay::None,
             (Overlay::Jukebox(_), c) => self.jukebox_char(c, sel),
+            (Overlay::Shelf(_) | Overlay::Picture, c) => self.shelf_char(c, sel),
+            (Overlay::Finds(_), 'c') => self.overlay = Overlay::None,
             (Overlay::Cabinet(_) | Overlay::CabOld(..) | Overlay::CabPeople(_) | Overlay::CabAdd(_), c) => self.cabinet_char(c, sel),
             (Overlay::Friends(_), 's') => {
                 self.share = !self.share;
@@ -489,13 +508,16 @@ impl App {
             Overlay::Pin(sel) => self.board_choose(sel),
             Overlay::House(sel) => self.porch_choose(sel),
             Overlay::Bell(sel) => self.bell_choose(sel),
+            Overlay::Finds(sel) => self.finds_choose(sel),
+            Overlay::Shelf(sel) => self.shelf_choose(sel),
+            Overlay::ShelfPut(sel) => self.put_choose(sel),
             Overlay::Cabinet(_) | Overlay::CabOld(..) | Overlay::CabPeople(_) | Overlay::CabAdd(_) => self.cabinet_choose(),
             Overlay::Explore(sel) => {
                 if let Some(f) = self.found.get(sel).cloned() {
                     self.go(&f.addr, Some(&f.key));
                 }
             }
-            Overlay::None | Overlay::Wardrobe(_) | Overlay::Furnish | Overlay::Welcome | Overlay::Map | Overlay::Plan(_) => {}
+            Overlay::None | Overlay::Wardrobe(_) | Overlay::Furnish | Overlay::Welcome | Overlay::Map | Overlay::Picture | Overlay::Plan(_) => {}
         }
     }
 }

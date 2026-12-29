@@ -417,7 +417,7 @@ pub fn furnished(like: u8) -> Vec<(&'static str, i32, i32)> {
     let mut v = match like {
         1 => vec![],
         // a shop
-        2 => vec![("bookshelf", 1, 1), ("crate", 3, 1), ("bookshelf", 4, 1), ("barrel", 6, 1), ("noticeboard", 10, 1), ("bookshelf", 12, 1), ("plant", 14, 1), ("counter", 5, 4), ("counter", 6, 4), ("counter", 7, 4), ("counter", 8, 4), ("stool", 6, 3), ("longtable", 1, 5), ("longtable", 13, 5), ("chest", 1, 8), ("crate", 14, 8), ("lamp", 11, 4)],
+        2 => vec![("bookshelf", 1, 1), ("crate", 3, 1), ("bookshelf", 4, 1), ("barrel", 6, 1), ("noticeboard", 10, 1), ("bookshelf", 12, 1), ("plant", 14, 1), ("counter", 5, 4), ("counter", 6, 4), ("counter", 7, 4), ("counter", 8, 4), ("stool", 6, 3), ("swapshelf", 11, 7), ("longtable", 1, 5), ("longtable", 13, 5), ("chest", 1, 8), ("crate", 14, 8), ("lamp", 11, 4)],
         // a library
         3 => vec![("bookshelf", 1, 1), ("bookshelf", 3, 1), ("bookshelf", 5, 1), ("bookshelf", 7, 1), ("bookshelf", 9, 1), ("bookshelf", 11, 1), ("bookshelf", 13, 1), ("rug", 7, 4), ("roundtable", 3, 4), ("chair", 2, 4), ("chair", 5, 5), ("roundtable", 11, 4), ("chair", 10, 5), ("chair", 13, 4), ("armchair", 7, 4), ("armchair", 9, 4), ("lamp", 6, 4), ("clock", 1, 8), ("plant", 14, 8), ("noticeboard", 2, 8)],
         // an arcade
@@ -425,7 +425,7 @@ pub fn furnished(like: u8) -> Vec<(&'static str, i32, i32)> {
         // an office
         5 => vec![("todo", 1, 1), ("calendar", 4, 1), ("noticeboard", 6, 1), ("poll", 9, 1), ("cabinet", 11, 1), ("rack", 13, 1), ("plant", 14, 1), ("longtable", 6, 5), ("longtable", 8, 5), ("chair", 6, 4), ("chair", 8, 4), ("chair", 6, 6), ("chair", 9, 6), ("computer", 1, 5), ("stool", 1, 6), ("computer", 13, 5), ("stool", 13, 6), ("plant", 1, 9), ("eventboard", 12, 8)],
         // a studio
-        6 => vec![("easel", 1, 1), ("easel", 3, 1), ("workbench", 5, 1), ("noticeboard", 8, 1), ("jukebox", 11, 1), ("bookshelf", 13, 1), ("computer", 1, 5), ("stool", 1, 6), ("rug", 6, 4), ("sofa", 11, 6), ("lamp", 13, 6), ("roundtable", 11, 3), ("drawers", 1, 8), ("crate", 14, 8)],
+        6 => vec![("easel", 1, 1), ("easel", 3, 1), ("workbench", 5, 1), ("noticeboard", 8, 1), ("jukebox", 10, 1), ("frame", 11, 1), ("bookshelf", 13, 1), ("computer", 1, 5), ("stool", 1, 6), ("rug", 6, 4), ("sofa", 11, 6), ("lamp", 13, 6), ("roundtable", 11, 3), ("drawers", 1, 8), ("crate", 14, 8)],
         _ => vec![("rug", 6, 4), ("armchair", 6, 4), ("lamp", 9, 3), ("bookshelf", 2, 1), ("plant", 14, 1)],
     };
     v.push(("guestbook", 10, 8));

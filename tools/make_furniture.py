@@ -386,6 +386,25 @@ d.polygon([(0, 3), (7, 5), (8, 5), (15, 3), (15, 9), (8, 11), (7, 11), (0, 9)], 
 d.polygon([(1, 2), (7, 4), (7, 9), (1, 7)], fill=WHT, outline=K); d.polygon([(8, 4), (14, 2), (14, 7), (8, 9)], fill=WHT, outline=K)
 d.line((3, 4, 5, 5), fill=GRY2); d.line((3, 6, 5, 7), fill=GRY2); d.line((10, 5, 12, 4), fill=GRY2)
 
+# swap shelf: a pigeonhole for each kind of thing
+im, d = piece(2, 2)
+box(d, 0, 4, 31, 31, WOOD, hi=WOOD3)
+for r in range(2):
+    d.rectangle((2, 7 + r * 11, 29, 15 + r * 11), fill=WOOD2)
+    d.line((2, 16 + r * 11, 29, 16 + r * 11), fill=WOOD3)
+for i, c in enumerate((TEAL, PNK, YEL, VIO)):
+    box(d, 3 + i * 7, 8, 8 + i * 7, 14, c); d.line((4 + i * 7, 9, 7 + i * 7, 9), fill=WHT)
+box(d, 3, 19, 9, 25, BLU); d.rectangle((5, 19, 7, 21), fill=GRY3); d.rectangle((5, 23, 7, 25), fill=WHT)
+d.polygon([(13, 18), (13, 25), (15, 23), (18, 23)], fill=WHT, outline=K)
+box(d, 21, 19, 28, 25, CRM); d.line((23, 21, 26, 21), fill=RED); d.line((23, 23, 25, 23), fill=GRN)
+box(d, 6, 0, 25, 5, YEL, lo=YEL2); d.line((9, 2, 14, 2), fill=K); d.line((17, 3, 22, 3), fill=K)
+dots(im, K, (13, 1), (13, 3), (18, 2), (18, 4))
+# picture frame, empty: canvas with a pencil line on it
+im, d = piece(2, 2)
+box(d, 1, 2, 30, 25, YEL2, hi=YEL); d.rectangle((3, 4, 28, 22), fill=CRM, outline=K)
+d.line((8, 17, 13, 11), fill=GRY3); d.line((13, 11, 17, 15), fill=GRY3); d.line((17, 15, 21, 9), fill=GRY3); d.line((21, 9, 25, 17), fill=GRY3)
+d.line((15, 0, 9, 2), fill=GRY2); d.line((16, 0, 22, 2), fill=GRY2)
+
 ROWS = (len(cells) + 7) // 8
 sheet = Image.new("RGBA", (8 * 48, ROWS * 64), (0, 0, 0, 0))
 for i, c in enumerate(cells):
