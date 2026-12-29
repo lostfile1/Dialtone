@@ -250,6 +250,7 @@ impl State {
             }
         }
         self.clients.get_mut(&id).unwrap().land_at = Some(now);
+        self.field_near(id);
     }
     /// Many tiles changed at once: show whoever has those squares.
     fn show_spots(&self, spots: impl Iterator<Item = Spot>) {

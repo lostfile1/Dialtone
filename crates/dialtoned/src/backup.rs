@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 const LIST: &str = "manifest.json";
 /// what belongs to a world, by what follows its name
-const PARTS: [&str; 9] = ["json", "key", "land", "homes", "files", "music", "furniture", "history", "cabinets"];
+const PARTS: [&str; 11] = ["json", "key", "land", "field", "homes", "files", "looks", "music", "furniture", "history", "cabinets"];
 
 #[derive(Serialize, Deserialize, Clone, Default)]
 pub struct Manifest {

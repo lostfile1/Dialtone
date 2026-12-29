@@ -85,6 +85,9 @@ pub struct Card {
     pub seen: u64,
     pub made: u64,
     pub mine: bool,
+    /// it has a page to read
+    #[serde(default)]
+    pub page: bool,
 }
 
 /// A name as it is written in an address: small letters, digits and dashes.

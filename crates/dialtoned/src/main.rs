@@ -14,7 +14,10 @@ mod pass;
 mod router;
 mod sky;
 mod demo;
+mod pages;
 mod pins;
+mod shelves;
+mod field;
 mod village;
 
 use proto::doc::{difference, DocHost, INSERT_MAX};
@@ -97,6 +100,9 @@ struct Room {
     /// what is on the boards here, by the piece
     #[serde(default)]
     pins: BTreeMap<u32, pins::Board>,
+    /// and on the shelves and in the frames
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    shelves: BTreeMap<u32, Vec<shelves::Kept>>,
     /// keys that may build and furnish in this room
     #[serde(default)]
     keepers: Vec<String>,
@@ -319,7 +325,7 @@ fn but_homes<S: serde::Serializer>(rooms: &BTreeMap<String, Room>, s: S) -> Resu
 
 impl Room {
     fn new(w: i32, h: i32, map: Vec<u8>) -> Room {
-        Room { w, h, tiles: String::new(), map, pins: BTreeMap::new(), portals: vec![], items: vec![], outdoors: None, land: None, wild: Default::default(), at_home: false, level: 0, doors: vec![], furniture: vec![], keepers: vec![], taken: HashSet::new() }
+        Room { w, h, tiles: String::new(), map, pins: BTreeMap::new(), shelves: BTreeMap::new(), portals: vec![], items: vec![], outdoors: None, land: None, wild: Default::default(), at_home: false, level: 0, doors: vec![], furniture: vec![], keepers: vec![], taken: HashSet::new() }
     }
     fn tile(&self, x: i32, y: i32) -> Option<u8> {
         if x < 0 || y < 0 || x >= self.w || y >= self.h {
@@ -342,6 +348,7 @@ impl Room {
         let since = |k: &str| match k {
             "paving" | "dial" | "homeboard" | "mapboard" | "phonebox" => 4,
             "todo" | "poll" | "noticeboard" | "eventboard" | "guestbook" => 5,
+            "swapshelf" | "frame" => 6,
             _ => 1,
         };
         self.furniture.iter().filter(|f| ver >= since(&f.kind)).cloned().collect()
@@ -418,6 +425,9 @@ struct Client {
     /// the board they are looking at, and what was on one they took down
     pin: Option<u32>,
     held_pin: Option<(proto::pins::Kind, pins::Board)>,
+    /// the same for a shelf (or a frame, if true)
+    shelf: Option<u32>,
+    held_shelf: Option<(bool, Vec<shelves::Kept>)>,
     /// a filing cabinet they have picked up and not put down yet
     lifted: Option<String>,
     /// kept so an owner can kick: closing it ends the session
@@ -468,6 +478,7 @@ struct State {
     memory: folk::Memory,
     homes: homes::Loaded,
     doors: pins::Doors,
+    field: field::Field,
     homes_max: usize,
     rooms_each: usize,
     /// houses with someone in
@@ -526,6 +537,7 @@ impl State {
         self.dirty = false;
         self.save_homes();
         self.save_land();
+        self.save_field();
         world_as_text(&mut self.world);
         let tmp = self.path.with_extension("tmp");
         if let Ok(s) = serde_json::to_string(&self.world) {
@@ -565,6 +577,7 @@ impl State {
         r.taken = taken;
         let Room { pins, furniture, .. } = r;
         pins.retain(|p, _| furniture.iter().any(|f| f.id == *p));
+        self.tidy_shelves(room);
     }
     /// Why a piece can't go somewhere, or None if it can.
     fn no_room_for(&self, room: &str, d: &FurnDef, x: i32, y: i32) -> Option<&'static str> {
@@ -927,10 +940,11 @@ impl State {
             return;
         }
         self.leave_table(id);
+        self.line_in(id);
         let old = self.clients[&id].room.clone();
         let c = self.clients.get_mut(&id).unwrap();
         c.room = room.to_string();
-        c.pin = None;
+        (c.pin, c.shelf) = (None, None);
         c.player.x = x;
         c.player.y = y;
         let player = c.player.clone();
@@ -941,6 +955,7 @@ impl State {
         self.sky_for(id);
         self.land_for(id);
         self.at_home(id);
+        self.show_hung(room, Some(id));
         self.folk_see(id);
         for c in self.clients.values().filter(|c| c.room == room && c.player.id != id) {
             c.tx.send(serde_json::to_string(&S2C::Join { player: player.clone() }).unwrap());
@@ -1348,12 +1363,12 @@ fn main() {
         None => println!("owner:     unclaimed - the first key to log in becomes the owner"),
     }
 
-    let state = Arc::new(Mutex::new(State { world, backup, kicked: HashMap::new(), made: BTreeMap::new(), clients: HashMap::new(), next_id: 1, path: data, ident: ident.clone(), xfers: HashMap::new(), next_xfer: 1, uploads: HashMap::new(), jukes: HashMap::new(), tables: HashMap::new(), club: HashMap::new(), memory: Default::default(), homes: Default::default(), doors: Default::default(), homes_max, rooms_each, lights: HashSet::new(), sky_shown: None, max_players, cabs: BTreeMap::new(), shared_max, dirty: false }));
+    let state = Arc::new(Mutex::new(State { world, backup, kicked: HashMap::new(), made: BTreeMap::new(), clients: HashMap::new(), next_id: 1, path: data, ident: ident.clone(), xfers: HashMap::new(), next_xfer: 1, uploads: HashMap::new(), jukes: HashMap::new(), tables: HashMap::new(), club: HashMap::new(), memory: Default::default(), homes: Default::default(), doors: Default::default(), field: Default::default(), homes_max, rooms_each, lights: HashSet::new(), sky_shown: None, max_players, cabs: BTreeMap::new(), shared_max, dirty: false }));
     {
         let mut st = state.lock().unwrap();
         st.load_made();
         st.load_cabinets();
-        if let Err(e) = st.load_land().and_then(|_| st.load_homes()) {
+        if let Err(e) = st.load_land().and_then(|_| st.load_homes()).and_then(|_| st.load_field()) {
             die(e);
         }
         if std::mem::take(&mut st.world.fresh) {
@@ -1411,6 +1426,7 @@ fn main() {
                     st.mind_jukeboxes();
                     st.mind_tables();
                     st.mind_club();
+                    st.mind_field(n % 240 == 0);
                 }
                 if n % 40 == 0 {
                     st.mind_folk();
@@ -1418,6 +1434,9 @@ fn main() {
                     st.mind_lights();
                     st.mind_homes();
                     st.mind_events();
+                }
+                if n % 3000 == 2999 {
+                    st.field_again();
                 }
             }
         });
@@ -1595,10 +1614,11 @@ fn serve(stream: TcpStream, state: Arc<Mutex<State>>, ident: Arc<Identity>, exch
         st.cast(MAIN, &S2C::Join { player: player.clone() });
         println!("+ {}", player.name);
         let visible_to = visible_to.into_iter().take(500).collect();
-        st.clients.insert(id, Client { tx, player, room: MAIN.into(), visible_to, desk: None, feeds: VecDeque::new(), table: None, spoke: None, listens: true, coin: None, lifted: None, pin: None, held_pin: None, sock: Some(stream.try_clone()?), place: ip, land_at: None, ver });
+        st.clients.insert(id, Client { tx, player, room: MAIN.into(), visible_to, desk: None, feeds: VecDeque::new(), table: None, spoke: None, listens: true, coin: None, lifted: None, pin: None, held_pin: None, shelf: None, held_shelf: None, sock: Some(stream.try_clone()?), place: ip, land_at: None, ver });
         st.tell(id, &st.music_in(MAIN));
         st.sky_for(id);
         st.land_for(id);
+        st.show_hung(MAIN, Some(id));
         st.came(id);
         st.tell_news(id);
         st.folk_see(id);
@@ -1645,8 +1665,8 @@ fn serve(stream: TcpStream, state: Arc<Mutex<State>>, ident: Arc<Identity>, exch
         // file chunks are bounded by the size that was agreed instead
         let ok = match &msg {
             C2S::FileChunk { .. } | C2S::DropChunk { .. } | C2S::Edit { .. } => true,
-            C2S::Club { ask: proto::club::Ask::Guess { .. } } | C2S::HomeSet { .. } | C2S::Door { .. } | C2S::Pin { act: proto::pins::Act::Add { .. } | proto::pins::Act::Title { .. }, .. } => talk.take(),
-            C2S::Far { .. } | C2S::Homes | C2S::Visit { .. } => looks.take(),
+            C2S::Club { ask: proto::club::Ask::Guess { .. } } | C2S::HomeSet { .. } | C2S::Door { .. } | C2S::Pin { act: proto::pins::Act::Add { .. } | proto::pins::Act::Title { .. }, .. } | C2S::Shelf { act: proto::shelf::Act::Put { .. }, .. } | C2S::Page { act: proto::page::Act::Set { .. }, .. } => talk.take(),
+            C2S::Far { .. } | C2S::Homes | C2S::Visit { .. } | C2S::Page { .. } => looks.take(),
             // 25 packets make a second; more than that is not speech
             C2S::Voice { .. } => {
                 if !voice.take() {
@@ -1679,7 +1699,11 @@ fn serve(stream: TcpStream, state: Arc<Mutex<State>>, ident: Arc<Identity>, exch
     let mut st = state.lock().unwrap();
     st.stand_up(id);
     st.leave_table(id);
+    st.line_in(id);
     if let Some(c) = st.clients.remove(&id) {
+        if let Some((_, s)) = &c.held_shelf {
+            st.forget_looks(s);
+        }
         println!("- {}", c.player.name);
         st.cast(&c.room, &S2C::Leave { id });
     }
@@ -1729,6 +1753,7 @@ fn handle(st: &mut State, id: u32, key: &str, msg: C2S, last_move: &mut Instant)
             p.x = x;
             p.y = y;
             st.cast_from(id, &S2C::Move { id, x, y });
+            st.line_in(id);
             st.walked(id);
             st.folk_see(id);
         }
@@ -1787,6 +1812,9 @@ fn handle(st: &mut State, id: u32, key: &str, msg: C2S, last_move: &mut Instant)
             }
             if !r.set_tile(x, y, tile) {
                 return st.info(id, "This world's land has as many changes as it can hold.");
+            }
+            if !matches!(tile, T_GRASS | T_FLOWERS) {
+                st.field_cover(&room, x, y);
             }
             st.save();
             st.cast(&room, &S2C::Tile { x, y, tile });
@@ -1907,6 +1935,10 @@ fn handle(st: &mut State, id: u32, key: &str, msg: C2S, last_move: &mut Instant)
                 st.cab_placed(id, &room, piece.id);
             }
             st.pin_placed(id, &room, piece.id);
+            st.shelf_placed(id, &room, piece.id);
+            if piece.kind == "frame" {
+                st.show_hung(&room, None);
+            }
             st.settle(&room);
             st.dirty = true;
             st.cast(&room, &S2C::Placed { piece });
@@ -1918,6 +1950,7 @@ fn handle(st: &mut State, id: u32, key: &str, msg: C2S, last_move: &mut Instant)
             let room = st.clients[&id].room.clone();
             st.cab_lifted(id, &room, piece);
             st.pin_lifted(id, &room, piece);
+            st.shelf_lifted(id, &room, piece);
             st.room_mut(id).furniture.retain(|f| f.id != piece);
             st.settle(&room);
             st.dirty = true;
@@ -1943,6 +1976,9 @@ fn handle(st: &mut State, id: u32, key: &str, msg: C2S, last_move: &mut Instant)
         C2S::Visit { place } => st.go_to(id, &clean_text(&place, 80)),
         C2S::Far { step } => st.far(id, step),
         C2S::Pin { piece, act } => st.pin_act(id, piece, act),
+        C2S::Field { act } => st.field_act(id, act),
+        C2S::Shelf { piece, act } => st.shelf_act(id, piece, act),
+        C2S::Page { home, act } => st.page_act(id, &home, act),
         C2S::Door { home, ask } => st.door_act(id, &home, ask),
         C2S::LeaveTable => st.leave_table(id),
         C2S::Sit { .. } | C2S::StandUp | C2S::Computer | C2S::Play { .. } | C2S::Again => {

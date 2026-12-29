@@ -21,10 +21,13 @@ pub mod checkers;
 pub mod chess;
 pub mod club;
 pub mod doc;
+pub mod field;
 pub mod furniture;
 pub mod homes;
 pub mod jukebox;
+pub mod page;
 pub mod pins;
+pub mod shelf;
 pub mod sky;
 use furniture::{Furn, FurnDef, Made};
 
@@ -64,11 +67,18 @@ pub struct Look {
     pub shirt: u8,
     pub pants: u8,
     pub hat: u8,
+    /// an animal that comes along, from 1; 0 is none. And its coat
+    #[serde(default)]
+    pub pet: u8,
+    #[serde(default)]
+    pub coat: u8,
 }
+pub const PET_KINDS: u8 = 8;
+pub const COAT_COLORS: u8 = 8;
 
 impl Look {
     pub fn clamped(self) -> Look {
-        Look { skin: self.skin % SKINS, hair: self.hair % HAIRS, hair_col: self.hair_col % COLORS, shirt: self.shirt % (COLORS + 1), pants: self.pants % COLORS, hat: self.hat % HATS }
+        Look { skin: self.skin % SKINS, hair: self.hair % HAIRS, hair_col: self.hair_col % COLORS, shirt: self.shirt % (COLORS + 1), pants: self.pants % COLORS, hat: self.hat % HATS, pet: self.pet % (PET_KINDS + 1), coat: self.coat % COAT_COLORS }
     }
 }
 
@@ -97,7 +107,7 @@ pub fn item_msg(kind: u8, name: &str, id: &str, world: &str, world_name: &str, o
 }
 
 pub fn item_valid(i: &Item) -> bool {
-    (i.kind as usize) < ITEM_NAMES.len() && i.name.len() <= 40 && i.world_name.len() <= 60 && i.id.len() <= 64 && i.id.chars().all(|c| c.is_ascii_hexdigit()) && verify(&i.world, &item_msg(i.kind, &i.name, &i.id, &i.world, &i.world_name, &i.owner), &i.sig)
+    ((i.kind as usize) < ITEM_NAMES.len() || (KIND_FISH..=KIND_CROP).contains(&i.kind)) && i.name.len() <= 40 && i.world_name.len() <= 60 && i.id.len() <= 64 && i.id.chars().all(|c| c.is_ascii_hexdigit()) && verify(&i.world, &item_msg(i.kind, &i.name, &i.id, &i.world, &i.world_name, &i.owner), &i.sig)
 }
 
 /// What everyone else sees of the item a player is holding.
@@ -141,6 +151,10 @@ pub const KIND_FILE: u8 = 8;
 pub const KIND_NOTE: u8 = 9;
 pub const KIND_BOARD: u8 = 10;
 pub const KIND_DOC: u8 = 11;
+/// Items of the land, from 6 on.
+pub const KIND_FISH: u8 = 12;
+pub const KIND_FIND: u8 = 13;
+pub const KIND_CROP: u8 = 14;
 
 /// One entry in a board's or document's history.
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -256,7 +270,8 @@ pub struct Portal {
 /// 3: the sky, bots, chess, cards and sketching.
 /// 4: land without end, homes and houses.
 /// 5: boards, guestbooks and doorbells.
-pub const PROTO: u32 = 5;
+/// 6: pets, fishing, digging and growing, shelves, frames and home pages.
+pub const PROTO: u32 = 6;
 fn first() -> u32 {
     1
 }
@@ -349,6 +364,12 @@ pub enum C2S {
     Door { home: String, ask: pins::Ask },
     /// Look at the land from above, every so many tiles.
     Far { step: i32 },
+    /// Out on the land.
+    Field { act: field::Act },
+    /// At a shelf or a frame in this room.
+    Shelf { piece: u32, act: shelf::Act },
+    /// The page of a home.
+    Page { home: String, act: page::Act },
     /// At a chess table, card table or easel.
     Club { ask: club::Ask },
     /// Start a game on the arcade cabinet, or hand in a finished one.
@@ -421,6 +442,12 @@ pub enum S2C {
     /// FAR_W by FAR_H tiles, the first at (x, y) and `step` apart.
     Far { step: i32, x: i32, y: i32, tiles: String },
     Houses { houses: Vec<homes::House> },
+    Field { news: field::News },
+    Shelf { view: shelf::View },
+    ShelfThing { id: String, name: String, kind: shelf::Kind, data: String },
+    /// What hangs in the frames of this room.
+    Hung { hung: Vec<shelf::Hung> },
+    Page { view: page::View },
     HouseLit { room: String, lit: bool },
     Homes { homes: Vec<homes::Card>, can_make: bool },
     /// Our own home as it is, or how a new one could be.

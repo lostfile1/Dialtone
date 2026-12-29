@@ -395,7 +395,7 @@ impl State {
 
 fn any_look() -> Look {
     let n = |m: u8| chance(m as usize) as u8;
-    Look { skin: n(SKINS), hair: n(HAIRS), hair_col: n(COLORS), shirt: 1 + n(COLORS), pants: n(COLORS), hat: n(HATS) }
+    Look { skin: n(SKINS), hair: n(HAIRS), hair_col: n(COLORS), shirt: 1 + n(COLORS), pants: n(COLORS), hat: n(HATS), ..Look::default() }
 }
 
 #[cfg(test)]

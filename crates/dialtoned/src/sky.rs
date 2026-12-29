@@ -64,13 +64,13 @@ fn by_itself(seed: u64, ms: u64, yday: i32) -> Weather {
 }
 
 impl State {
-    fn seed(&self) -> u64 {
+    pub fn seed(&self) -> u64 {
         u64::from_str_radix(&self.ident.public_hex()[..15], 16).unwrap_or(7)
     }
     pub fn weather(&self) -> Weather {
         self.world.sky.weather.unwrap_or_else(|| by_itself(self.seed(), millis(), local().1))
     }
-    fn time(&self) -> (u16, u32) {
+    pub fn time(&self) -> (u16, u32) {
         match self.world.sky.clock {
             Clock::Quick => ((millis() / QUICK % DAY_MINUTES as u64) as u16, QUICK as u32),
             Clock::Real => (local().0, 60_000),

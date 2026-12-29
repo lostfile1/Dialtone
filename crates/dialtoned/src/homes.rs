@@ -33,6 +33,9 @@ pub struct Home {
     pub book: Vec<pins::Note>,
     #[serde(default)]
     pub news: Vec<(u64, String)>,
+    /// its page, for everyone to read
+    #[serde(default)]
+    pub page: pages::Page,
     /// all its rooms, the first one under the name of the home itself
     pub rooms: BTreeMap<String, Kept>,
 }
@@ -229,7 +232,7 @@ impl State {
     fn new_home(&mut self, name: &str, owner: &str, by: &str, mut r: Room) {
         r.at_home = true;
         let kept = Kept { file: fresh_id(), ..Kept::default() };
-        self.world.places.insert(name.into(), Home { id: fresh_id(), owner: owner.into(), by: by.into(), about: String::new(), who: Who::Public, guests: vec![], mates: vec![], made: now(), seen: now(), book: vec![], news: vec![], rooms: BTreeMap::from([(name.to_string(), kept)]) });
+        self.world.places.insert(name.into(), Home { id: fresh_id(), owner: owner.into(), by: by.into(), about: String::new(), who: Who::Public, guests: vec![], mates: vec![], made: now(), seen: now(), book: vec![], news: vec![], page: Default::default(), rooms: BTreeMap::from([(name.to_string(), kept)]) });
         self.world.rooms.insert(name.into(), r);
         self.homes.written.insert(name.into(), String::new());
         self.homes.changed = true;
@@ -330,9 +333,9 @@ impl State {
         }
         let mut homes: Vec<Card> = self.world.places.iter().filter(|(_, h)| h.owner == *key || staff || h.who == Who::Public || h.guests.iter().chain(&h.mates).any(|g| g.0 == *key)).map(|(n, h)| Card {
             name: n.clone(), by: h.by.clone(), key: h.owner.clone(), about: h.about.clone(), who: h.who, here: here.get(n.as_str()).copied().unwrap_or(0),
-            rooms: Self::titles(h), seen: h.seen, made: h.made, mine: h.owner == *key,
+            rooms: Self::titles(h), seen: h.seen, made: h.made, mine: h.owner == *key, page: h.page.there(),
         }).collect();
-        homes.extend(self.world.rooms.iter().filter(|(n, r)| !r.at_home && *n != MAIN).map(|(n, _)| Card { name: n.clone(), by: String::new(), key: String::new(), about: String::new(), who: Who::Public, here: here.get(n.as_str()).copied().unwrap_or(0), rooms: vec![], seen: 0, made: 0, mine: false }));
+        homes.extend(self.world.rooms.iter().filter(|(n, r)| !r.at_home && *n != MAIN).map(|(n, _)| Card { name: n.clone(), by: String::new(), key: String::new(), about: String::new(), who: Who::Public, here: here.get(n.as_str()).copied().unwrap_or(0), rooms: vec![], seen: 0, made: 0, mine: false, page: false }));
         // a message may be a million bytes: in a very big world the rooms of
         // the homes nobody goes to are left out first, then those homes
         homes.sort_by_key(|h| (!h.mine, h.here == 0, Reverse(h.seen)));
@@ -653,6 +656,10 @@ impl State {
             let spots: Vec<(i32, i32)> = self.world.rooms[room].items.iter().map(|i| (i.x, i.y)).collect();
             for (x, y) in spots {
                 self.clear_spot(room, x, y);
+            }
+            if let Some(r) = self.world.rooms.get_mut(room) {
+                let all: Vec<_> = std::mem::take(&mut r.shelves).into_values().flatten().collect();
+                self.forget_looks(&all);
             }
         }
         if let Some(p) = self.room_file(room) {

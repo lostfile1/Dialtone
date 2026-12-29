@@ -44,7 +44,7 @@ enum Kind {
     Music,
     Friends,
 }
-const KINDS: [(&str, Kind, i32, i32); 3] = [("weather", Kind::Weather, 200, 132), ("music", Kind::Music, 230, 104), ("friends", Kind::Friends, 200, 124)];
+const KINDS: [(&str, Kind, i32, i32); 3] = [("weather", Kind::Weather, 230, 132), ("music", Kind::Music, 230, 104), ("friends", Kind::Friends, 200, 124)];
 
 struct Widget {
     kind: Kind,
@@ -726,7 +726,7 @@ impl App {
                             for (k, (d, code, hi, lo)) in x.days.iter().enumerate() {
                                 let dx = 8 + k as i32 * (w - 16) / 3;
                                 ui.text(b, dx, HEAD + 48, pal::SHADE, pal::FACE, &if k == 0 { "Today".into() } else { d.clone() });
-                                self.sky(b, dx + 38, HEAD + 46, *code, true, 1);
+                                self.sky(b, dx + 47, HEAD + 46, *code, true, 1);
                                 ui.text(b, dx, HEAD + 64, pal::BLACK, pal::FACE, &format!("{hi}/{lo}"));
                             }
                         }
