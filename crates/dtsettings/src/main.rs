@@ -10,6 +10,8 @@ mod general;
 mod look;
 
 use dtui::{pal, Choose, Said, Key, Res, Theme, Ui};
+use dtwall::cursor::{Cursor, Which};
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use x11rb::connection::Connection;
@@ -52,6 +54,11 @@ pub struct App {
     pub choose: Option<Choose>,
     pub colours: colours::Colours,
     pub general: general::General,
+    /// pointers that were read
+    pub pointers: RefCell<Vec<(Which, Option<Cursor>)>>,
+    /// something on the page moves, and since when
+    pub moving: Cell<bool>,
+    pub began: std::time::Instant,
     /// a slider that is held
     pub held: Option<usize>,
 }
@@ -76,13 +83,19 @@ fn main() -> Res<()> {
     ui.conn.map_window(win)?;
     ui.watch_settings();
     let keys = ui.keymap()?;
-    let mut a = App { ui, win, buf, page, theme: String::new(), own: vec![], top: 0, said: String::new(), thumbs: HashMap::new(), choose: None, colours: Default::default(), general: general::General::new(), held: None };
+    let mut a = App { ui, win, buf, page, theme: String::new(), own: vec![], top: 0, said: String::new(), thumbs: HashMap::new(), choose: None, colours: Default::default(), general: general::General::new(), pointers: Default::default(), moving: Cell::new(false), began: std::time::Instant::now(), held: None };
     a.read();
     loop {
+        a.moving.set(false);
         a.draw();
         let _ = a.ui.conn.copy_area(a.buf, a.win, a.ui.gc, 0, 0, 0, 0, W as u16, H as u16);
         a.ui.flush();
-        let mut next = Some(a.ui.conn.wait_for_event()?);
+        let mut next = if a.moving.get() {
+            std::thread::sleep(std::time::Duration::from_millis(40));
+            a.ui.conn.poll_for_event()?
+        } else {
+            Some(a.ui.conn.wait_for_event()?)
+        };
         while let Some(ev) = next {
             if a.ui.settings_changed(&ev) {
                 a.read();
@@ -114,6 +127,7 @@ impl App {
             self.colours.name = self.theme.strip_prefix("own:").unwrap_or("").into();
         }
         self.thumbs.retain(|k, _| k.starts_with("file "));
+        self.pointers.borrow_mut().clear();
     }
     /// Something was changed: have everyone take it in.
     pub fn done(&mut self) {

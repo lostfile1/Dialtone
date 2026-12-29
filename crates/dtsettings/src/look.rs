@@ -239,6 +239,19 @@ impl App {
         }));
         v
     }
+    /// A pointer as it is at this moment. Those that were read are kept, so
+    /// that ones that move needn't be read for every step.
+    fn look_of(&self, w: &Which) -> Option<cursor::Cursor> {
+        let mut had = self.pointers.borrow_mut();
+        if !had.iter().any(|(k, _)| k == w) {
+            had.push((w.clone(), w.open(&self.ui.theme).ok()));
+        }
+        let c = had.iter().find(|(k, _)| k == w)?.1.as_ref()?;
+        if c.moves() {
+            self.moving.set(true);
+        }
+        Some(c.at(self.began.elapsed().as_millis() as u64))
+    }
     fn same(a: &Which, b: &Which) -> bool {
         match (a, b) {
             (Which::Own(p, _), Which::Own(q, _)) => p == q,
@@ -259,7 +272,7 @@ impl App {
             let (x, y) = (M + k as i32 % 5 * (CW + 5), TOP + 20 + k as i32 / 5 * (CH + 6));
             self.tile(x, y, CW, CH, n, Self::same(c, &now));
             ui.fill(b, ui.theme.desk, x + 4, y + 4, CW - 8, CH - 24);
-            if let Ok(c) = c.open(&ui.theme) {
+            if let Some(c) = self.look_of(c) {
                 let c = if c.h <= 24 { c.bigger(2) } else { c };
                 let i = c.on(ui.theme.desk);
                 // the biggest are cut off at the edge
@@ -273,7 +286,7 @@ impl App {
         self.row(M, y + 20, 90, &["Normal", "Large", "Huge"], size - 1);
         ui.button(b, W - M - 210, y + 20, 210, 26, "Add your own...", false);
         if let Which::Own(..) = &now {
-            if let Ok(c) = now.open(&ui.theme) {
+            if let Some(c) = self.look_of(&now) {
                 let (x0, y0, k) = self.big(&c);
                 let side = (c.w * k) as i32;
                 ui.bevel(b, x0 - 3, y0 - 3, side + 6, (c.h * k) as i32 + 6, false, pal::PAPER);
@@ -289,7 +302,7 @@ impl App {
                 self.faint(tx, y0 + 62, "It is kept in Dialtone/Cursors in your home folder.", 2);
             }
         } else {
-            self.faint(M, y + 60, "Your own can be a PNG picture with a clear background, a .cur file from Windows, or a cursor file from Linux (try System, a theme, cursors). They are kept in Dialtone/Cursors in your home folder. Some programs bring a pointer of their own.", 4);
+            self.faint(M, y + 60, "Your own can be a PNG picture with a clear background, a .cur or .ani file from Windows, or a cursor file from Linux (try System, a theme, cursors). They are kept in Dialtone/Cursors in your home folder. Some programs bring a pointer of their own.", 4);
         }
         if all.len() > 15 {
             ui.text(b, W - M - ui.text_w("The wheel shows more"), TOP, pal::SHADE, pal::FACE, "The wheel shows more");
@@ -321,7 +334,7 @@ impl App {
             return self.done();
         }
         if (y0 + 20..y0 + 46).contains(&y) && x >= W - M - 210 {
-            self.choose = Some(Choose::new("Choose a PNG, .cur or Linux cursor file", cursor::is_cursor, "Downloads", AREA));
+            self.choose = Some(Choose::new("Choose a PNG, .cur, .ani or Linux cursor file", cursor::is_cursor, "Downloads", AREA));
             return;
         }
         let Which::Own(p, _) = &now else { return };

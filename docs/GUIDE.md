@@ -447,9 +447,9 @@ Dial > Look & Settings, or right-click the desktop. Everything changes at once.
 - **Colours:** change any colour of the theme you have. The first change makes a
   theme of your own, which you can name.
 - **Cursor:** ten kinds, three sizes. "Add your own" takes a PNG with a clear
-  background, a `.cur` file from Windows or a Linux cursor file. Then click its
-  picture where it should point. Animated `.ani` files don't work. Some programs
-  bring a pointer of their own.
+  background, a `.cur` file from Windows or a Linux cursor file. Moving ones work
+  too: `.ani` files and Linux cursors that move. Then click its picture where it
+  should point. Some programs bring a pointer of their own.
 - **Windows:** title bars, which side the buttons are on, where the panel is, the
   clock and the date.
 

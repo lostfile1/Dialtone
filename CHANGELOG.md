@@ -1,5 +1,10 @@
 # What's new
 
+## 0.4.1
+
+**Animated cursors.** Add an `.ani` file from Windows, or a Linux cursor that moves, in
+Dial > Look & Settings > Cursor.
+
 ## 0.4.0
 
 **Make the desktop your own.** All of it is in Dial > Look & Settings, and takes

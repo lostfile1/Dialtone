@@ -1,17 +1,20 @@
 //! The pointer: one of ours, in the colours of the theme, or somebody's own
-//! from a PNG picture, a .cur file as Windows has them, or a cursor file
-//! as Linux has them.
+//! from a PNG picture, a .cur or moving .ani file as Windows has them, or a
+//! cursor file as Linux has them, moving or not.
 
 use crate::Image;
 use dtui::{mix, setting, set_setting, Theme, Ui};
 use std::path::{Path, PathBuf};
 use x11rb::connection::Connection as _;
-use x11rb::protocol::render::{ConnectionExt as _, CreatePictureAux, PictType};
+use x11rb::protocol::render::{Animcursorelt, ConnectionExt as _, CreatePictureAux, PictType};
 use x11rb::protocol::xproto::*;
 
 /// Points across, at most.
 pub const SIDE_MAX: usize = 64;
-const BYTES_MAX: u64 = 4_000_000;
+const BYTES_MAX: u64 = 16_000_000;
+/// Pictures in one that moves, and steps before it begins again.
+const FRAMES_MAX: usize = 200;
+const STEPS_MAX: usize = 500;
 
 /// A pointer: its picture, with how solid each point is in the top byte,
 /// and the point that does the pointing.
@@ -21,6 +24,10 @@ pub struct Cursor {
     pub h: usize,
     pub px: Vec<u32>,
     pub hot: (usize, usize),
+    /// for one that moves, every picture it has, each the size of `px`, ...
+    pub frames: Vec<Vec<u32>>,
+    /// ... and which to show for how many thousandths of a second
+    pub steps: Vec<(usize, u32)>,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -86,7 +93,7 @@ pub fn ours(i: usize, t: &Theme) -> Cursor {
             _ => 0,
         })
     }).collect();
-    Cursor { w, h: rows.len(), px, hot }
+    Cursor::still(w, rows.len(), px, hot)
 }
 
 impl Which {
@@ -105,7 +112,7 @@ impl Which {
 /// Could this be one, going by its name? Those of Linux have no ending.
 pub fn is_cursor(p: &Path) -> bool {
     match p.extension() {
-        Some(e) => ["png", "cur", "ico", "xcursor"].iter().any(|x| e.eq_ignore_ascii_case(x)),
+        Some(e) => ["png", "cur", "ani", "ico", "xcursor"].iter().any(|x| e.eq_ignore_ascii_case(x)),
         None => {
             let mut b = [0; 4];
             std::fs::metadata(p).is_ok_and(|m| m.is_file()) && std::fs::File::open(p).and_then(|mut f| std::io::Read::read_exact(&mut f, &mut b)).is_ok() && &b == b"Xcur"
@@ -123,17 +130,17 @@ pub fn read(p: &Path) -> Result<Cursor, String> {
 fn from_bytes(b: &[u8]) -> Result<Cursor, String> {
     let c = if b.starts_with(b"\x89PNG") {
         let (w, h, px) = see_through_png(b)?;
-        Cursor { w, h, px, hot: (0, 0) }
+        Cursor::still(w, h, px, (0, 0))
     } else if b.starts_with(b"Xcur") {
         linux(b).ok_or("that cursor file is damaged")?
     } else if b.starts_with(&[0, 0, 2, 0]) || b.starts_with(&[0, 0, 1, 0]) {
         windows(b).ok_or("that kind of .cur file can't be read")?
     } else if b.starts_with(b"RIFF") {
-        return Err("moving cursors (.ani) can't be used, only .cur".into());
+        moving(b).ok_or("that .ani file is damaged, or of a kind that can't be read")?
     } else {
-        return Err("a cursor is a PNG picture, a .cur file or a Linux cursor file".into());
+        return Err("a cursor is a PNG picture, a .cur or .ani file, or a Linux cursor file".into());
     };
-    if c.px.iter().all(|p| p >> 24 < 40) {
+    if c.px.iter().chain(c.frames.iter().flatten()).all(|p| p >> 24 < 40) {
         return Err("there is nothing to see in that picture".into());
     }
     Ok(smaller(c))
@@ -144,13 +151,13 @@ fn smaller(c: Cursor) -> Cursor {
     let to = if c.w.max(c.h) > SIDE_MAX { 32 } else { return c };
     let big = c.w.max(c.h);
     let (w, h) = ((c.w * to / big).max(1), (c.h * to / big).max(1));
-    let px = (0..w * h).map(|p| {
+    let less = |px: &Vec<u32>| (0..w * h).map(|p| {
         let (x, y) = (p % w, p / w);
         let (x0, x1) = (x * c.w / w, ((x + 1) * c.w / w).max(x * c.w / w + 1));
         let (y0, y1) = (y * c.h / h, ((y + 1) * c.h / h).max(y * c.h / h + 1));
         let mut s = [0u64; 4];
         for q in y0..y1 {
-            for v in &c.px[q * c.w + x0..q * c.w + x1] {
+            for v in &px[q * c.w + x0..q * c.w + x1] {
                 let a = (v >> 24) as u64;
                 s[0] += a;
                 for (i, sh) in [16, 8, 0].into_iter().enumerate() {
@@ -161,8 +168,8 @@ fn smaller(c: Cursor) -> Cursor {
         let n = ((x1 - x0) * (y1 - y0)) as u64;
         let f = |v: u64| if s[0] == 0 { 0 } else { (v / s[0]) as u32 };
         ((s[0] / n) as u32) << 24 | f(s[1]) << 16 | f(s[2]) << 8 | f(s[3])
-    }).collect();
-    Cursor { w, h, px, hot: (c.hot.0 * w / c.w, c.hot.1 * h / c.h) }
+    }).collect::<Vec<u32>>();
+    Cursor { w, h, px: less(&c.px), hot: (c.hot.0 * w / c.w, c.hot.1 * h / c.h), frames: c.frames.iter().map(less).collect(), steps: c.steps }
 }
 
 /// A picture with how solid each point is in the top byte.
@@ -191,14 +198,21 @@ fn le16(b: &[u8], at: usize) -> Option<usize> {
     b.get(at..at.checked_add(2)?).map(|v| u16::from_le_bytes([v[0], v[1]]) as usize)
 }
 
-/// The picture nearest to 32 points of those in the file; the first, if it
-/// moves.
+/// The size nearest to 32 points of those in the file. One that moves has
+/// more pictures of the same size, one after the other.
 fn linux(b: &[u8]) -> Option<Cursor> {
-    let (head, n) = (le32(b, 4)?, le32(b, 12)?.min(500));
-    let at = (0..n).filter_map(|i| {
+    let (head, n) = (le32(b, 4)?, le32(b, 12)?.min(5000));
+    let all: Vec<(usize, usize)> = (0..n).filter_map(|i| {
         let e = head.checked_add(i * 12)?;
         (le32(b, e)? == 0xfffd0002).then_some((le32(b, e + 4)?, le32(b, e + 8)?))
-    }).min_by_key(|e| e.0.abs_diff(32))?.1;
+    }).collect();
+    let size = all.iter().min_by_key(|e| e.0.abs_diff(32))?.0;
+    let v = all.iter().filter(|e| e.0 == size).take(FRAMES_MAX).map(|e| linux_one(b, e.1)).collect::<Option<Vec<_>>>()?;
+    let steps = v.iter().enumerate().map(|(i, (_, wait))| (i, *wait)).collect();
+    Cursor::moving(v.into_iter().map(|c| c.0).collect(), steps)
+}
+/// One picture, and how long it shows.
+fn linux_one(b: &[u8], at: usize) -> Option<(Cursor, u32)> {
     let f = |i: usize| le32(b, at.checked_add(i * 4)?);
     // header, type, size, version, then these
     let (w, h, x, y) = (f(4)?, f(5)?, f(6)?, f(7)?);
@@ -213,7 +227,44 @@ fn linux(b: &[u8]) -> Option<Cursor> {
         let c = |s: u32| if a == 0 { 0 } else { ((v >> s & 255) * 255 / a).min(255) << s };
         Some(a << 24 | c(16) | c(8) | c(0))
     }).collect::<Option<Vec<u32>>>()?;
-    Some(Cursor { w, h, px, hot: (x.min(w - 1), y.min(h - 1)) })
+    Some((Cursor::still(w, h, px, (x.min(w - 1), y.min(h - 1))), f(8)? as u32))
+}
+
+/// An .ani: a row of .cur files, with how long and in what order.
+fn moving(b: &[u8]) -> Option<Cursor> {
+    if b.get(8..12)? != b"ACON" {
+        return None;
+    }
+    let (mut frames, mut head, mut rate, mut order) = (vec![], None, vec![], vec![]);
+    let nums = |d: &[u8]| d.chunks_exact(4).take(STEPS_MAX).map(|v| u32::from_le_bytes([v[0], v[1], v[2], v[3]]) as usize).collect::<Vec<_>>();
+    // what is to be read, and how far; a list holds more of the same
+    let mut at = 12;
+    while let Some(name) = b.get(at..at + 4) {
+        let Some(n) = le32(b, at + 4) else { break };
+        let from = at + 8;
+        if name == b"LIST" {
+            at = from + if b.get(from..from + 4) == Some(b"fram") { 4 } else { n.checked_add(n & 1)? };
+            continue;
+        }
+        let d = b.get(from..from.checked_add(n)?)?;
+        match name {
+            b"anih" => head = Some((le32(d, 8)?, le32(d, 28)?, le32(d, 32)?)),
+            b"rate" => rate = nums(d),
+            b"seq " => order = nums(d),
+            b"icon" if frames.len() < FRAMES_MAX => frames.push(windows(d)?),
+            _ => {}
+        }
+        at = from + n + (n & 1);
+    }
+    let (steps, wait, flags) = head?;
+    if flags & 1 == 0 || frames.is_empty() {
+        return None;
+    }
+    let n = if order.is_empty() { frames.len() } else { steps.clamp(1, STEPS_MAX).min(order.len()) };
+    // it counts in sixtieths of a second
+    let ms = |t: usize| (t.min(6000) * 1000 / 60) as u32;
+    let steps = (0..n).map(|i| (order.get(i).copied().unwrap_or(i), ms(*rate.get(i).unwrap_or(&wait)))).collect();
+    Cursor::moving(frames, steps)
 }
 
 /// The biggest picture in the file that is no more than 64 points.
@@ -225,7 +276,7 @@ pub fn windows(b: &[u8]) -> Option<Cursor> {
     let hot = if cur { (le16(b, e + 4)?, le16(b, e + 6)?) } else { (0, 0) };
     let at = le32(b, e + 12)?;
     let d = b.get(at..)?;
-    let end = |w: usize, h: usize, px: Vec<u32>| Some(Cursor { w, h, px, hot: (hot.0.min(w - 1), hot.1.min(h - 1)) });
+    let end = |w: usize, h: usize, px: Vec<u32>| Some(Cursor::still(w, h, px, (hot.0.min(w - 1), hot.1.min(h - 1))));
     if d.starts_with(b"\x89PNG") {
         let (w, h, px) = see_through_png(d).ok()?;
         return end(w, h, px);
@@ -272,9 +323,36 @@ pub fn windows(b: &[u8]) -> Option<Cursor> {
 }
 
 impl Cursor {
+    pub fn still(w: usize, h: usize, px: Vec<u32>, hot: (usize, usize)) -> Cursor {
+        Cursor { w, h, px, hot, frames: vec![], steps: vec![] }
+    }
+    /// One that moves. All its pictures have to be of one size; it points
+    /// where the first does.
+    fn moving(v: Vec<Cursor>, steps: Vec<(usize, u32)>) -> Option<Cursor> {
+        let first = v.first()?.clone();
+        if v.iter().any(|c| (c.w, c.h) != (first.w, first.h)) || steps.iter().any(|s| s.0 >= v.len()) {
+            return None;
+        }
+        if v.len() < 2 || steps.len() < 2 {
+            return Some(first);
+        }
+        // none so short that it only flickers, or keeps the screen busy
+        Some(Cursor { px: v[steps[0].0].px.clone(), frames: v.into_iter().map(|c| c.px).collect(), steps: steps.into_iter().map(|(i, ms)| (i, ms.clamp(20, 60_000))).collect(), ..first })
+    }
+    pub fn moves(&self) -> bool {
+        self.steps.len() > 1
+    }
+    /// How it looks so many thousandths of a second after it began.
+    pub fn at(&self, ms: u64) -> Cursor {
+        let round: u64 = self.steps.iter().map(|s| s.1 as u64).sum();
+        let mut left = ms % round.max(1);
+        let now = self.steps.iter().find(|s| { let here = left < s.1 as u64; left = left.saturating_sub(s.1 as u64); here });
+        Cursor::still(self.w, self.h, now.map_or(&self.px, |s| &self.frames[s.0]).clone(), self.hot)
+    }
     pub fn bigger(&self, k: usize) -> Cursor {
         let k = k.clamp(1, (128 / self.w.max(self.h)).max(1));
-        Cursor { w: self.w * k, h: self.h * k, px: (0..self.w * k * self.h * k).map(|p| self.px[p / (self.w * k) / k * self.w + p % (self.w * k) / k]).collect(), hot: (self.hot.0 * k + k / 2, self.hot.1 * k + k / 2) }
+        let more = |px: &Vec<u32>| (0..self.w * k * self.h * k).map(|p| px[p / (self.w * k) / k * self.w + p % (self.w * k) / k]).collect::<Vec<u32>>();
+        Cursor { w: self.w * k, h: self.h * k, px: more(&self.px), hot: (self.hot.0 * k + k / 2, self.hot.1 * k + k / 2), frames: self.frames.iter().map(more).collect(), steps: self.steps.clone() }
     }
     /// As it looks on a ground of one colour.
     pub fn on(&self, back: u32) -> Image {
@@ -283,9 +361,26 @@ impl Cursor {
     }
     /// Make it known to the screen.
     pub fn load(&self, ui: &Ui) -> Option<x11rb::protocol::xproto::Cursor> {
-        self.in_colour(ui).or_else(|| self.in_two(ui))
+        self.in_motion(ui).or_else(|| self.in_colour(ui, &self.px)).or_else(|| self.in_two(ui))
     }
-    fn in_colour(&self, ui: &Ui) -> Option<x11rb::protocol::xproto::Cursor> {
+    fn in_motion(&self, ui: &Ui) -> Option<x11rb::protocol::xproto::Cursor> {
+        if !self.moves() {
+            return None;
+        }
+        let c = &ui.conn;
+        let ids: Vec<_> = self.frames.iter().map_while(|px| self.in_colour(ui, px)).collect();
+        let cur = c.generate_id().ok()?;
+        let ok = ids.len() == self.frames.len() && {
+            let v: Vec<Animcursorelt> = self.steps.iter().map(|s| Animcursorelt { cursor: ids[s.0], delay: s.1 }).collect();
+            c.render_create_anim_cursor(cur, &v).ok()?.check().is_ok()
+        };
+        // the screen keeps what the moving one is made of
+        for i in ids {
+            let _ = c.free_cursor(i);
+        }
+        ok.then_some(cur)
+    }
+    fn in_colour(&self, ui: &Ui, px: &[u32]) -> Option<x11rb::protocol::xproto::Cursor> {
         let c = &ui.conn;
         if !ui.plain_pixels() {
             return None;
@@ -295,7 +390,7 @@ impl Cursor {
         let (pix, gc, pic, cur) = (c.generate_id().ok()?, c.generate_id().ok()?, c.generate_id().ok()?, c.generate_id().ok()?);
         c.create_pixmap(32, pix, ui.root, self.w as u16, self.h as u16).ok()?;
         c.create_gc(gc, pix, &CreateGCAux::new()).ok()?;
-        let data: Vec<u8> = self.px.iter().flat_map(|p| {
+        let data: Vec<u8> = px.iter().flat_map(|p| {
             let a = p >> 24;
             let m = |s: u32| ((p >> s & 255) * a / 255) as u8;
             [m(0), m(8), m(16), a as u8]
@@ -337,7 +432,18 @@ impl Cursor {
 /// Use the pointer that was chosen, on the whole desktop. A file that is
 /// gone or spoilt leaves the ordinary arrow.
 pub fn put_on(ui: &Ui) {
+    thread_local!(static LAST: std::cell::RefCell<Option<(Which, usize, Option<std::time::SystemTime>)>> = const { std::cell::RefCell::new(None) });
     let (which, size) = chosen();
+    // one of our own files stays as it is when only the colours change
+    let made = match &which {
+        Which::Own(p, _) => std::fs::metadata(p).and_then(|m| m.modified()).ok(),
+        _ => None,
+    };
+    let now = Some((which.clone(), size, made));
+    if made.is_some() && LAST.with_borrow(|l| *l == now) {
+        return;
+    }
+    LAST.set(now);
     let c = which.open(&ui.theme).unwrap_or_else(|_| ours(0, &ui.theme)).bigger(size);
     if let Some(id) = c.load(ui) {
         let _ = ui.conn.change_window_attributes(ui.root, &ChangeWindowAttributesAux::new().cursor(id));
@@ -407,6 +513,57 @@ mod tests {
         assert_eq!((c.w, c.h, c.hot), (1, 1, (0, 0)));
         assert_eq!(c.px[0], 0x80_7f3f1f);
     }
+    fn chunk(name: &[u8], d: &[u8]) -> Vec<u8> {
+        let mut v = [name, &w32(d.len()), d].concat();
+        v.resize(v.len().next_multiple_of(2), 0);
+        v
+    }
+    /// Two pictures, shown first, second, second.
+    fn ani() -> Vec<u8> {
+        let mut two = old_cur();
+        let n = two.len();
+        two[n - 16] = 0x55;
+        let frames = [b"fram".to_vec(), chunk(b"icon", &old_cur()), chunk(b"icon", &two)].concat();
+        let head: Vec<u8> = [36, 2, 3, 0, 0, 0, 0, 6, 3].iter().flat_map(|v| w32(*v)).collect();
+        let body = [b"ACON".to_vec(), chunk(b"LIST", b"INFOINAM\x03\0\0\0abc\0"), chunk(b"anih", &head), chunk(b"rate", &[w32(6), w32(12), w32(60)].concat()), chunk(b"seq ", &[w32(0), w32(1), w32(1)].concat()), chunk(b"LIST", &frames)].concat();
+        chunk(b"RIFF", &body)
+    }
+    #[test]
+    fn moving_ones_of_windows() {
+        let c = from_bytes(&ani()).unwrap();
+        assert_eq!((c.w, c.h, c.hot, c.frames.len()), (2, 2, (1, 1), 2));
+        assert_eq!(c.steps, [(0, 100), (1, 200), (1, 1000)]);
+        assert!(c.frames[0] != c.frames[1] && c.px == c.frames[0]);
+        let px = |ms| c.at(ms).px;
+        assert_eq!((px(0), px(99), px(100), px(1299), px(1300)), (c.px.clone(), c.px.clone(), c.frames[1].clone(), c.frames[1].clone(), c.px.clone()));
+        let b = c.bigger(2);
+        assert!(b.frames.iter().all(|f| f.len() == 16) && b.moves());
+        let whole = ani();
+        for i in 0..whole.len() {
+            let _ = from_bytes(&whole[..i]);
+            for b in [0, 1, 0x7f, 0xff] {
+                let mut v = whole.clone();
+                v[i] = b;
+                if let Ok(c) = from_bytes(&v) {
+                    c.at(12345);
+                }
+            }
+        }
+    }
+    #[test]
+    fn moving_ones_of_linux() {
+        let mut v = b"Xcur".to_vec();
+        v.extend([w32(16), w32(0x10000), w32(3)].concat());
+        for i in 0..3 {
+            v.extend([w32(0xfffd0002), w32(32), w32(16 + 36 + 40 * i)].concat());
+        }
+        for i in 0..3 {
+            v.extend([w32(36), w32(0xfffd0002), w32(32), w32(1), w32(1), w32(1), w32(0), w32(0), w32(5 + 50 * i), w32(0xff000000 + i)].concat());
+        }
+        let c = from_bytes(&v).unwrap();
+        assert_eq!(c.steps, [(0, 20), (1, 55), (2, 105)]);
+        assert_eq!(c.at(80).px, [0xff000002]);
+    }
     #[test]
     fn damaged_ones() {
         let whole = old_cur();
@@ -428,7 +585,7 @@ mod tests {
     }
     #[test]
     fn a_big_picture_becomes_small() {
-        let c = smaller(Cursor { w: 200, h: 100, px: vec![0xffff0000; 20_000], hot: (100, 50) });
+        let c = smaller(Cursor::still(200, 100, vec![0xffff0000; 20_000], (100, 50)));
         assert_eq!((c.w, c.h, c.hot, c.px[40]), (32, 16, (16, 8), 0xffff0000));
     }
 }
