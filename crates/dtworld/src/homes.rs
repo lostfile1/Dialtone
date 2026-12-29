@@ -114,9 +114,12 @@ impl App {
                 }
             }
             S2C::HomePlan { plan, new, guests, rooms } => {
-                (self.homes.plan, self.homes.new, self.homes.guests, self.homes.rooms) = (plan, new, guests, rooms);
+                let clean = |v: Vec<String>| v.iter().take(600).map(|t| clean_text(t, 60)).collect::<Vec<_>>();
+                (self.homes.plan, self.homes.new, self.homes.guests, self.homes.rooms) = (Plan { name: clean_text(&plan.name, NAME_MAX), about: clean_text(&plan.about, ABOUT_MAX), ..plan }, new, clean(guests), clean(rooms));
                 self.homes.choose = false;
                 self.overlay = Overlay::Plan(0);
+                // asked for in the chat, but typed into here
+                self.activate(self.win);
             }
             _ => {}
         }

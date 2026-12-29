@@ -637,6 +637,9 @@ impl State {
         if let Some((x, y, name)) = taken {
             return self.info(id, &format!("The way to {name}, at {x} {y}, is where the square would be. Move it first."));
         }
+        if let Some(b) = self.world.houses.iter().find(|b| spots.iter().any(|(s, _)| b.house.covers(s.0, s.1))) {
+            return self.info(id, &format!("The house of {} stands where the square would be. Move it first.", b.house.room));
+        }
         // worlds used to begin with a house, right where the square goes
         let house = self.world.rooms.get("house").filter(|_| r.doors.iter().any(|d| d.to == "house"));
         if house.is_some_and(|h| h.doors.iter().any(|d| d.to != MAIN)) {
@@ -645,14 +648,18 @@ impl State {
         if !sure {
             return self.info(id, "This lays a paved square where people arrive, with a board of homes, a map, phone boxes and four roads out. What was built or put down in the middle goes, and so does the first house with all that is in it. Other rooms, homes and paths stay. Make a backup first (dialtone-world backup, or the web page), then: /square yes");
         }
-        let (w, had) = (r.w, house.is_some());
-        if had {
+        // it stood round its door, wherever the map has grown since
+        let had = house.and_then(|_| r.doors.iter().find(|d| d.to == "house")).map(|d| (d.x, d.y));
+        if had.is_some() {
+            for id in self.clients.values().filter(|c| c.room == "house").map(|c| c.player.id).collect::<Vec<_>>() {
+                self.enter(id, MAIN, cx, cy);
+            }
             self.drop_room("house");
         }
         let main = self.world.rooms.get_mut(MAIN).unwrap();
-        if had {
+        if let Some((dx, dy)) = had {
             main.doors.retain(|d| d.to != "house");
-            for (x, y) in (5..11).flat_map(|y| (w - 14..w - 6).map(move |x| (x, y))) {
+            for (x, y) in (dy - 5..=dy).flat_map(|y| (dx - 3..dx + 5).map(move |x| (x, y))) {
                 if matches!(main.tile(x, y), Some(T_WALL | T_FLOOR)) {
                     main.set_tile(x, y, T_GRASS);
                 }
@@ -666,9 +673,9 @@ impl State {
             }
         }
         main.furniture.retain(|f| !solid.contains(&(f.x, f.y)) && !solid.contains(&(f.x + 1, f.y)) && !spots.iter().any(|(s, t)| *s == (f.x, f.y) && *t == T_PATH));
-        for i in main.items.iter_mut().filter(|i| solid.contains(&(i.x, i.y))) {
-            // along the lower edge, one beside the other
-            (i.x, i.y) = (cx - 7 + (i.x + i.y).rem_euclid(15), cy + 5);
+        for (n, i) in main.items.iter_mut().filter(|i| solid.contains(&(i.x, i.y))).enumerate() {
+            // along the edges, one beside the other
+            (i.x, i.y) = (cx - 7 + n as i32 % 15, if n / 15 % 2 == 0 { cy + 5 } else { cy - 5 });
         }
         let mut n = main.furniture.iter().map(|f| f.id).max().unwrap_or(0);
         for (kind, dx, dy) in square_pieces() {

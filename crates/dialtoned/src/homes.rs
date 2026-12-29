@@ -682,6 +682,12 @@ pub fn put(p: &std::path::Path, text: &str) -> std::io::Result<()> {
         std::fs::create_dir_all(d)?;
     }
     let tmp = p.with_extension("tmp");
-    std::fs::write(&tmp, text)?;
+    let mut f = std::fs::File::create(&tmp)?;
+    std::io::Write::write_all(&mut f, text.as_bytes())?;
+    if !p.exists() {
+        // where there was nothing before, a power cut could leave an empty file
+        f.sync_data()?;
+    }
+    drop(f);
     std::fs::rename(&tmp, p)
 }

@@ -671,3 +671,49 @@ fn walking_far_and_to_the_very_end() {
         assert!((0..rw).contains(&x));
     }
 }
+
+/// Whatever a visitor sends, the world goes on. The program under test checks
+/// its sums, so a number too big for it would end it here.
+#[test]
+fn nonsense() {
+    let boss = someone();
+    let w = World::new("nonsense", &["--owner", &boss.public_hex()]);
+    let (mut b, ..) = named(&w, &boss, "boss");
+    say(&mut b, "/homes");
+    news(&mut b, "Everyone can make a home");
+    let far = [i32::MIN, i32::MIN + 1, -50_000_001, -50_000_000, -1, 0, 7, 40, 49_999_999, 50_000_000, i32::MAX - 1, i32::MAX];
+    let odd = ["", "/", "//", "a/b/c", "../../etc", "MAIN", "main/x", "\u{202e}x", "héé/ü", &"x".repeat(500)];
+    for boss_too in [true, false] {
+        let other = someone();
+        let who = if boss_too { &boss } else { &other };
+        let send = |m: Vec<C2S>| {
+            // it may well put us out for this
+            if let Ok(mut c) = enter(&w.addr, who) {
+                for m in m {
+                    if c.send(&m).is_err() {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(15));
+                }
+                let _ = c.send(&C2S::Ping);
+                std::thread::sleep(Duration::from_millis(150));
+            }
+        };
+        let places = || far.iter().flat_map(|x| far.iter().map(move |y| (*x, *y)));
+        send(places().map(|(x, y)| C2S::SetTile { x, y, tile: (x & 15) as u8 }).collect());
+        send(places().map(|(x, y)| C2S::Move { x, y }).collect());
+        send(places().map(|(x, y)| C2S::Place { kind: if x & 1 == 0 { "dial" } else { "nothing" }.into(), x, y, flip: true }).collect());
+        for part in far.chunks(4) {
+            send(part.iter().map(|s| C2S::Far { step: *s }).chain([C2S::Homes]).collect());
+            send(part.iter().map(|x| C2S::HomeSet { plan: proto::homes::Plan { name: "x-y".into(), about: "z".repeat(900), house: true, walls: 255, roof: 255, ..Default::default() }, at: Some((*x, *x)) }).collect());
+        }
+        for part in odd.chunks(4) {
+            send(part.iter().map(|o| C2S::Visit { place: o.to_string() }).collect());
+            send(part.iter().map(|o| C2S::HomeSet { plan: proto::homes::Plan { name: o.to_string(), ..Default::default() }, at: None }).collect());
+        }
+    }
+    drop(b);
+    let mut c = enter(&w.addr, &someone()).unwrap();
+    c.send(&C2S::Homes).unwrap();
+    hear(&mut c, |m| matches!(m, S2C::Homes { .. }));
+}

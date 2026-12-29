@@ -1,5 +1,15 @@
 # What's new
 
+## 0.2.1
+
+What a last check of 0.2.0 found. Whoever runs a server should take this one.
+
+- Laying `/square` in an older world stopped the server if someone was in the old
+  house, and could take the walls off a house that stood on the lawn.
+- `/grow` could move the place where people arrive off its square.
+- After `/home` in the chat, what you type goes into the window that opens.
+- A newly made room survives a power cut.
+
 ## 0.2.0
 
 **Every world is on a dedicated server now.** The server is a download of its

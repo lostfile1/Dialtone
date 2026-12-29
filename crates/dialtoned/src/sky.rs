@@ -157,6 +157,9 @@ impl State {
         let n: Vec<i32> = rest.split(|c: char| !c.is_ascii_digit()).filter_map(|s| s.parse().ok()).collect();
         let room = self.clients[&id].room.clone();
         let (w, h) = { let r = self.room(id); (r.w, r.h) };
+        if room == MAIN && self.world.rooms[MAIN].land.is_some() {
+            return self.info(id, "The land out here has no end already, so there is nothing to grow.");
+        }
         let [nw, nh] = n[..] else {
             return self.info(id, &format!("This room is {w} by {h}. Usage: /grow WIDTH HEIGHT, up to {SIDE_MAX} each way."));
         };
