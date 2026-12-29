@@ -20,6 +20,8 @@ struct Icon {
 }
 
 struct Menu {
+    /// the row reached with the arrows
+    hot: Option<usize>,
     win: Window,
     items: Vec<String>,
     /// the shortcut it is about, or None for the desktop itself
@@ -51,6 +53,8 @@ fn main() -> Res<()> {
     dtui::add_own_dir_to_path();
     let ui = Ui::new()?;
     let reload = ui.atom("_DT_RELOAD");
+    let keys = ui.keymap()?;
+    let close = ui.atom(dtui::CLOSE_MENUS);
     // another window manager may keep clicks on the desktop for itself
     let both = EventMask::PROPERTY_CHANGE | EventMask::BUTTON_PRESS;
     if ui.conn.change_window_attributes(ui.root, &ChangeWindowAttributesAux::new().event_mask(both))?.check().is_err() {
@@ -67,6 +71,7 @@ fn main() -> Res<()> {
                 d.hang();
                 d.reload();
             }
+            Event::PropertyNotify(e) if e.atom == close => d.close_menu(),
             Event::Expose(e) if e.count == 0 => {
                 if d.menu.as_ref().is_some_and(|m| m.win == e.window) {
                     d.draw_menu(None);
@@ -75,6 +80,27 @@ fn main() -> Res<()> {
                 }
             }
             Event::ButtonPress(e) => d.press(e),
+            Event::KeyPress(e) => {
+                let Some(m) = &mut d.menu else { continue };
+                let n = m.items.len();
+                match keys.lookup(e.detail, e.state.into()) {
+                    dtui::Key::Escape => d.close_menu(),
+                    dtui::Key::Down => m.hot = Some(m.hot.map_or(0, |i| (i + 1) % n)),
+                    dtui::Key::Up => m.hot = Some(m.hot.map_or(n - 1, |i| (i + n - 1) % n)),
+                    dtui::Key::Enter => {
+                        if let (Some(r), about) = (m.hot, m.about) {
+                            d.close_menu();
+                            d.choose(about, r);
+                        }
+                    }
+                    dtui::Key::Char('l' | 'L') if u16::from(e.state) & 0xc == 0xc => {
+                        d.close_menu();
+                        dtui::spawn("dtsaver --lock");
+                    }
+                    _ => {}
+                }
+                d.draw_menu(d.menu.as_ref().and_then(|m| m.hot));
+            }
             Event::MotionNotify(e) => d.motion(e),
             Event::ButtonRelease(_) => d.release(),
             _ => {}
@@ -203,18 +229,20 @@ impl Desk {
         let h = items.len() as i32 * self.row_h() + 8;
         let x = x.min(self.ui.sw as i32 - MENU_W).max(0);
         let y = y.min(self.ui.sh as i32 - h).max(0);
-        let mask = EventMask::EXPOSURE | EventMask::BUTTON_PRESS | EventMask::POINTER_MOTION;
+        let mask = EventMask::EXPOSURE | EventMask::BUTTON_PRESS | EventMask::POINTER_MOTION | EventMask::KEY_PRESS;
         let Ok(win) = self.ui.window(x as i16, y as i16, MENU_W as u16, h as u16, pal::FACE, mask, true) else { return };
         let c = &self.ui.conn;
         let _ = c.map_window(win);
         // hold the mouse so a click anywhere else closes the menu
         let _ = c.grab_pointer(true, win, EventMask::BUTTON_PRESS | EventMask::POINTER_MOTION, GrabMode::ASYNC, GrabMode::ASYNC, x11rb::NONE, x11rb::NONE, x11rb::CURRENT_TIME);
-        self.menu = Some(Menu { win, items, about });
+        self.ui.hold_keys(win, true);
+        self.menu = Some(Menu { win, items, about, hot: None });
     }
 
     fn close_menu(&mut self) {
         if let Some(m) = self.menu.take() {
             let _ = self.ui.conn.ungrab_pointer(x11rb::CURRENT_TIME);
+            self.ui.hold_keys(m.win, false);
             let _ = self.ui.conn.destroy_window(m.win);
         }
     }

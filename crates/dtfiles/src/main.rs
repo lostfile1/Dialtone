@@ -115,7 +115,7 @@ impl Files {
                 self.sel = 0;
                 self.top = 0;
                 self.note.clear();
-                self.ui.set_title(self.win, &format!("{} - Files", self.dir.display()));
+                self.ui.set_title(self.win, &format!("{} - Files", self.shown()));
             }
             Err(e) => self.note = format!("Can't open {}: {e}", dir.display()),
         }
@@ -215,9 +215,9 @@ impl Files {
                 if y < HEAD {
                     if x < 50 {
                         self.up();
-                    } else if x >= self.w - 100 {
+                    } else if x >= self.w - 110 {
                         self.to_desktop();
-                    } else if x >= self.w - 216 && self.picture().is_some() {
+                    } else if x >= self.w - 226 && self.picture().is_some() {
                         self.to_background();
                     }
                     return;
@@ -254,6 +254,15 @@ impl Files {
         }
     }
 
+    /// Where we are, with ~ for one's home.
+    fn shown(&self) -> String {
+        match self.dir.strip_prefix(dtui::home()) {
+            Ok(p) if p.as_os_str().is_empty() => "Home".into(),
+            Ok(p) => format!("~/{}", p.display()),
+            _ => self.dir.display().to_string(),
+        }
+    }
+
     fn draw(&self) {
         let (ui, b, w, h) = (&self.ui, self.buf, self.w, self.h);
         let ch = ui.ch as i32;
@@ -261,13 +270,13 @@ impl Files {
         // path bar
         ui.button(b, 6, 5, 40, HEAD - 10, "Up", false);
         let more = if self.picture().is_some() { 116 } else { 0 };
-        ui.bevel(b, 52, 5, w - 156 - more, HEAD - 10, false, pal::FIELD);
+        ui.bevel(b, 52, 5, w - 166 - more, HEAD - 10, false, pal::FIELD);
         if more > 0 {
-            ui.button(b, w - 214, 5, 110, HEAD - 10, "Background", false);
+            ui.button(b, w - 224, 5, 110, HEAD - 10, "Background", false);
         }
-        ui.button(b, w - 98, 5, 92, HEAD - 10, "To desktop", false);
-        let path = self.dir.display().to_string();
-        let room = ((w - 168 - more) / ui.cw as i32).max(4) as usize;
+        ui.button(b, w - 108, 5, 102, HEAD - 10, "To desktop", false);
+        let path = self.shown();
+        let room = ((w - 178 - more) / ui.cw as i32).max(4) as usize;
         let shown: String = if path.chars().count() > room { path.chars().skip(path.chars().count() - room).collect() } else { path };
         ui.text(b, 58, 5 + (HEAD - 10 - ch) / 2, pal::BLACK, pal::FIELD, &shown);
         // list
@@ -282,7 +291,7 @@ impl Files {
             self.icon(14, y + (rh - 14) / 2, e.dir);
             let size = if e.dir { String::new() } else { human(e.size) };
             let name_room = ((w - 60 - ui.text_w(&size) - 20) / ui.cw as i32).max(4) as usize;
-            let name: String = e.name.chars().take(name_room).collect();
+            let name = Ui::cut(&e.name, name_room);
             ui.text(b, 38, y + 4, fg, bg, &name);
             ui.text(b, w - 18 - ui.text_w(&size), y + 4, fg, bg, &size);
         }

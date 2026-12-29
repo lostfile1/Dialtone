@@ -39,7 +39,7 @@ pub struct Notices {
 
 impl Notices {
     pub fn new(ui: &Ui) -> Res<Notices> {
-        let list = ui.window(0, 0, LIST_W as u16, 100, pal::FACE, EventMask::EXPOSURE | EventMask::BUTTON_PRESS, true)?;
+        let list = ui.window(0, 0, LIST_W as u16, 100, pal::FACE, EventMask::EXPOSURE | EventMask::BUTTON_PRESS | EventMask::KEY_PRESS, true)?;
         let mut n = Notices { all: vec![], unseen: 0, toasts: vec![], list, list_open: false, popups: true, sounds: true, last_sound: None };
         n.settings();
         Ok(n)
@@ -155,7 +155,7 @@ impl Panel {
             ui.fill(win, ui.theme.title, 3, 3, TOAST_W - 6, ch + 6);
             ui.fill(win, ui.theme.accent, 3, ch + 9, TOAST_W - 6, 2);
             let cols = ((TOAST_W - 24) / ui.cw as i32) as usize;
-            ui.text(win, 10, 6, pal::WHITE, ui.theme.title, &t.title.chars().take(cols).collect::<String>());
+            ui.text(win, 10, 6, pal::WHITE, ui.theme.title, &dtui::Ui::cut(&t.title, cols));
             for (i, l) in t.lines.iter().enumerate() {
                 ui.text(win, 12, ch + 16 + i as i32 * (ch + 1), pal::BLACK, pal::PAPER, l);
             }
@@ -172,9 +172,9 @@ impl Panel {
                 let y = ch + 18 + i as i32 * row;
                 ui.bevel(win, 6, y, LIST_W - 12, row - 2, false, pal::PAPER);
                 let room = cols.saturating_sub(n.at.len() + 2);
-                ui.text(win, 13, y + 3, ui.theme.title, pal::PAPER, &n.title.chars().take(room).collect::<String>());
+                ui.text(win, 13, y + 3, ui.theme.title, pal::PAPER, &dtui::Ui::cut(&n.title, room));
                 ui.text(win, LIST_W - 14 - ui.text_w(&n.at), y + 3, pal::SHADE, pal::PAPER, &n.at);
-                ui.text(win, 13, y + 4 + ch, pal::BLACK, pal::PAPER, &n.text.chars().take(cols).collect::<String>());
+                ui.text(win, 13, y + 4 + ch, pal::BLACK, pal::PAPER, &dtui::Ui::cut(&n.text, cols));
             }
         }
     }
@@ -192,6 +192,7 @@ impl Panel {
         let list = self.notices.list;
         self.notices.list_open = open;
         if !open {
+            self.ui.hold_keys(list, false);
             let _ = self.ui.conn.ungrab_pointer(x11rb::CURRENT_TIME);
             let _ = self.ui.conn.unmap_window(list);
             return;
@@ -205,6 +206,7 @@ impl Panel {
         let _ = c.configure_window(list, &ConfigureWindowAux::new().x((self.ui.sw as i32 - LIST_W - 4).max(0)).y(if self.ui.theme.top { PANEL_H as i32 } else { self.ui.sh as i32 - PANEL_H as i32 - h }).height(h as u32).stack_mode(StackMode::ABOVE));
         let _ = c.map_window(list);
         self.hold_mouse(list);
+        self.ui.hold_keys(list, true);
         self.draw_notices(list);
     }
 

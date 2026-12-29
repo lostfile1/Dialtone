@@ -487,7 +487,7 @@ impl Note {
         let y = h - FOOT + (FOOT - ch) / 2;
         let room = ((w - 16) / cw).max(8) as usize;
         match self.ask {
-            Some(Ask::Drop(_)) => ui.text(b, 8, y, pal::HOT, pal::FACE, &"It isn't saved.  Enter: save   D: throw the changes away   Esc: go back".chars().take(room).collect::<String>()),
+            Some(Ask::Drop(_)) => ui.text(b, 8, y, pal::HOT, pal::FACE, &dtui::Ui::cut(&"It isn't saved.  Enter: save   D: throw the changes away   Esc: go back", room)),
             Some(a) => {
                 let l = if a == Ask::Name { "Save as: " } else { "Find: " };
                 ui.bevel(b, 6, h - FOOT + 1, w - 12, FOOT - 3, false, pal::FIELD);
@@ -496,15 +496,15 @@ impl Note {
                 ui.text(b, 12, y, pal::SHADE, pal::FIELD, l);
                 ui.text(b, 12 + ui.text_w(l), y, pal::BLACK, pal::FIELD, &t.chars().skip(k).collect::<String>());
                 if !self.said.is_empty() {
-                    let s: String = self.said.chars().take(room).collect();
+                    let s = dtui::Ui::cut(&self.said, room);
                     ui.text(b, 8, y - ch - 8, pal::HOT, pal::FACE, &s);
                 }
             }
-            None if !self.said.is_empty() => ui.text(b, 8, y, pal::BLACK, pal::FACE, &self.said.chars().take(room).collect::<String>()),
+            None if !self.said.is_empty() => ui.text(b, 8, y, pal::BLACK, pal::FACE, &dtui::Ui::cut(&self.said, room)),
             None => {
                 let words = self.t.text.split(|c| c.is_whitespace()).filter(|w| !w.is_empty()).count();
                 let line = self.t.text[..self.t.cursor].iter().filter(|c| **c == '\n').count() + 1;
-                ui.text(b, 8, y, pal::SHADE, pal::FACE, &format!("Line {line}   {words} words   F1: keys").chars().take(room).collect::<String>());
+                ui.text(b, 8, y, pal::SHADE, pal::FACE, &dtui::Ui::cut(&format!("Line {line}   {words} words   F1: keys"), room));
             }
         }
         if self.help {

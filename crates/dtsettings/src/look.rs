@@ -84,7 +84,7 @@ impl App {
             self.mini(x + 4, y + 4, PIC.0, PIC.1, &Theme::of(c));
         }
         self.words(M, OWN_Y - 20, "Your own");
-        self.ui.button(self.buf, W - M - 210, OWN_Y - 28, 210, 24, "Change these colours...", false);
+        self.ui.button(self.buf, W - M - 222, OWN_Y - 28, 222, 24, "Change these colours...", false);
         let first = self.first(self.own.len());
         for (k, n) in self.own.iter().skip(first).take(6).enumerate() {
             let (x, y) = at(k, OWN_Y);
@@ -102,7 +102,7 @@ impl App {
         self.top.min(n.div_ceil(6).saturating_sub(1)) * 6
     }
     pub fn click_themes(&mut self, x: i32, y: i32) {
-        if (OWN_Y - 28..OWN_Y - 4).contains(&y) && x >= W - M - 210 {
+        if (OWN_Y - 28..OWN_Y - 4).contains(&y) && x >= W - M - 222 {
             self.page = Page::Colours;
             return;
         }
@@ -189,7 +189,7 @@ impl App {
         if let Some((p, fit)) = pic {
             ui.button(b, x + 196, y + 20, 130, 28, if on { "In use" } else { "Use this one" }, on);
             let room = ((W - x - M) / ui.cw as i32) as usize;
-            ui.text(b, x, y + 58, pal::BLACK, pal::FACE, &name(&p).chars().take(room).collect::<String>());
+            ui.text(b, x, y + 58, pal::BLACK, pal::FACE, &dtui::Ui::cut(&name(&p), room));
             let i = FITS.iter().position(|f| f.2 == fit).unwrap_or(0);
             self.row(x, y + 80, 84, &FITS.map(|f| f.1), i);
         }

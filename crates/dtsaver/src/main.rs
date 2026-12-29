@@ -139,8 +139,14 @@ fn main() -> Res<()> {
                 s.begin(&which, lock);
             }
             if s.on.is_none() {
-                std::thread::sleep(Duration::from_millis(1000));
                 // hearing at once when somebody asks for the lock
+                for _ in 0..12 {
+                    std::thread::sleep(Duration::from_millis(80));
+                    if let Some(ev) = s.ui.conn.poll_for_event()? {
+                        s.event(ev, &keys, here);
+                        break;
+                    }
+                }
                 continue;
             }
         }
@@ -173,6 +179,7 @@ impl Saver {
         let _ = c.map_window(self.win);
         // everything that is pressed comes here, or it isn't shown at all
         let mut held = false;
+        self.ui.close_menus();
         for _ in 0..40 {
             let k = c.grab_keyboard(true, self.win, x11rb::CURRENT_TIME, GrabMode::ASYNC, GrabMode::ASYNC).ok().and_then(|r| r.reply().ok()).is_some_and(|r| r.status == GrabStatus::SUCCESS);
             let m = c.grab_pointer(true, self.win, EventMask::BUTTON_PRESS | EventMask::POINTER_MOTION, GrabMode::ASYNC, GrabMode::ASYNC, self.win, x11rb::NONE, x11rb::CURRENT_TIME).ok().and_then(|r| r.reply().ok()).is_some_and(|r| r.status == GrabStatus::SUCCESS);
@@ -520,7 +527,7 @@ impl Saver {
         ui.fill(b, ui.theme.title, x + 3, y + 3, bw - 6, 22);
         ui.text(b, x + 12, y + 7, pal::WHITE, ui.theme.title, "Locked");
         let who = std::env::var("USER").unwrap_or_default();
-        ui.text(b, x + 16, y + 38, pal::BLACK, pal::FACE, &format!("Passphrase{}", if who.is_empty() { String::new() } else { format!(" of {who}") }).chars().take(36).collect::<String>());
+        ui.text(b, x + 16, y + 38, pal::BLACK, pal::FACE, &dtui::Ui::cut(&format!("Passphrase{}", if who.is_empty() { String::new() } else { format!(" of {who}") }), 36));
         ui.bevel(b, x + 16, y + 58, bw - 32, 28, false, pal::FIELD);
         let n = self.typed.chars().count().min(30) as i32;
         for i in 0..n {
@@ -528,6 +535,6 @@ impl Saver {
         }
         ui.text(b, x + 24 + n * 10, y + 64, pal::BLACK, pal::FIELD, "_");
         let caps = "Enter: open   Esc: hide this";
-        ui.text(b, x + 16, y + 100, if self.said.is_empty() { pal::SHADE } else { pal::HOT }, pal::FACE, &(if self.said.is_empty() { caps } else { self.said }).chars().take(((bw - 32) / ui.cw as i32) as usize).collect::<String>());
+        ui.text(b, x + 16, y + 100, if self.said.is_empty() { pal::SHADE } else { pal::HOT }, pal::FACE, &dtui::Ui::cut(&(if self.said.is_empty() { caps } else { self.said }), ((bw - 32) / ui.cw as i32) as usize));
     }
 }

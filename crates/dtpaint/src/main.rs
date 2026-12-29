@@ -14,7 +14,7 @@ use x11rb::protocol::Event;
 
 const BAR: i32 = 34;
 const SIDE: i32 = 78;
-const FOOT: i32 = 62;
+const FOOT: i32 = 68;
 const BUTTONS: [&str; 8] = ["New", "Open", "Save", "Save as", "Undo", "Redo", "Picture", "Background"];
 const TOOLS: [(&str, Tool, char); 12] = [("Pencil", Tool::Pencil, 'p'), ("Brush", Tool::Brush, 'b'), ("Rubber", Tool::Rubber, 'e'), ("Spray", Tool::Spray, 'a'), ("Fill", Tool::Fill, 'f'), ("Pick", Tool::Pick, 'i'), ("Line", Tool::Line, 'l'), ("Box", Tool::Box, 'r'), ("Block", Tool::FullBox, 'g'), ("Oval", Tool::Oval, 'o'), ("Disc", Tool::FullOval, 'v'), ("Text", Tool::Text, 't')];
 const SIZES: [i32; 5] = [1, 2, 4, 8, 16];
@@ -697,7 +697,7 @@ impl Paint {
         if self.c.get(at).is_some() {
             ui.text(b, 412, fy + 20, pal::SHADE, pal::FACE, &format!("{}, {}", at.0, at.1));
         }
-        let y = h - ch - 3;
+        let y = h - ch - 6;
         let room = ((w - 16) / cw).max(8) as usize;
         let foot = match &self.ask {
             Some(Ask::Drop(_)) => "It isn't saved.  Enter: save   D: throw it away   Esc: go back".into(),
@@ -706,9 +706,9 @@ impl Paint {
             _ if self.words.is_some() => "Type, then Enter. A thicker brush makes bigger letters.".into(),
             _ => dtui::hints(&["Right button: other colour", "Shift: even", "Wheel: closer", "1-5: size", "X: swap colours"], room),
         };
-        ui.text(b, 8, y, if self.ask.is_some() { pal::HOT } else { pal::SHADE }, pal::FACE, &foot.chars().take(room).collect::<String>());
+        ui.text(b, 8, y, if self.ask.is_some() { pal::HOT } else { pal::SHADE }, pal::FACE, &dtui::Ui::cut(&foot, room));
         if self.ask == Some(Ask::Name) && !self.said.is_empty() {
-            ui.text(b, 8, y - ch - 4, pal::HOT, pal::FACE, &self.said.chars().take(room).collect::<String>());
+            ui.text(b, 8, y - ch - 4, pal::HOT, pal::FACE, &dtui::Ui::cut(&self.said, room));
         }
         if let Some(Ask::Sheets(new)) = self.ask {
             let (x, y, bw) = self.sheets();

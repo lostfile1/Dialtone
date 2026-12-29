@@ -237,15 +237,20 @@ impl Wm {
             return;
         }
         let Some(g) = c.get_geometry(win).ok().and_then(|r| r.reply().ok()) else { return };
-        let (w, h) = (g.width as i32, g.height as i32);
+        let (mut w, mut h) = (g.width as i32, g.height as i32);
         let (top, sh) = self.ui.theme.room(self.ui.sh as i32);
         let sw = self.ui.sw as i32;
+        // no larger than the screen has room for
+        if w > sw - 2 * B || h > sh - T - 2 * B {
+            (w, h) = (w.min(sw - 2 * B).max(80), h.min(sh - T - 2 * B).max(60));
+            let _ = c.configure_window(win, &ConfigureWindowAux::new().width(w as u32).height(h as u32));
+        }
         let (mut x, mut y) = (g.x as i32, g.y as i32);
         if x <= 0 && y <= 0 {
             // centre big windows, cascade the rest
             let off = 24 * (self.cascade % 8);
             self.cascade += 1;
-            x = ((sw - w - 2 * B) / 2).max(0).min(40 + off);
+            x = ((sw - w - 2 * B) / 2).max(0).min(104 + off); // clear of the icons
             y = top + ((sh - h - T - 2 * B) / 2).max(0).min(30 + off);
             if w > sw * 2 / 3 {
                 x = ((sw - w - 2 * B) / 2).max(0);
@@ -581,7 +586,7 @@ impl Wm {
         }
         let last = match ui.theme.bars { Bars::Stripes | Bars::Dots | Bars::Plain => sx0, _ => end - 24 };
         let max_chars = ((last - t0 - 12) / ui.cw as i32).max(0) as usize;
-        let title: String = c.title.chars().take(max_chars).collect();
+        let title = dtui::Ui::cut(&c.title, max_chars);
         ui.text(f, t0 + 6, ty + (th - ui.ch as i32) / 2, pal::WHITE, main, &title);
         // buttons
         let by = B + (T - 2 - BTN) / 2;

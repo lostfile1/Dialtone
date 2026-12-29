@@ -177,7 +177,7 @@ impl App {
         let face = if on { pal::PAPER } else { pal::FACE };
         ui.bevel(self.buf, x, y, w, h, !on, face);
         let room = ((w - 6) / ui.cw as i32) as usize;
-        let n: String = name.chars().take(room).collect();
+        let n = dtui::Ui::cut(&name, room);
         ui.text(self.buf, x + (w - ui.text_w(&n)) / 2, y + h - ui.ch as i32 - 4, pal::BLACK, face, &n);
         if on {
             ui.fill(self.buf, pal::ACCENT, x + 4, y + h - 3, w - 8, 2);
@@ -223,7 +223,7 @@ impl App {
             Page::General => self.draw_general(),
         }
         if !self.said.is_empty() && self.page != Page::General {
-            ui.text(b, M, H - 28, pal::HOT, pal::FACE, &self.said.chars().take(((W - 2 * M) / ui.cw as i32) as usize).collect::<String>());
+            ui.text(b, M, H - 28, pal::HOT, pal::FACE, &dtui::Ui::cut(&self.said, ((W - 2 * M) / ui.cw as i32) as usize));
         }
     }
     fn turn_to(&mut self, i: usize) {

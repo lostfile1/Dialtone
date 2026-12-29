@@ -69,7 +69,7 @@ impl App {
         ui.text(b, 16, 12, pal::WHITE, th.title, "D I A L T O N E");
         ui.text(b, 16, 14 + ch, th.accent, th.title, "worlds without a centre");
         ui.text(b, 16, 72, pal::BLACK, pal::FACE, &format!("You are {}#{}", self.nick, tag(&self.me)));
-        ui.text(b, 16, 74 + ch, pal::SHADE, pal::FACE, &self.me.chars().take(((w - 32) / ui.cw as i32).max(8) as usize).collect::<String>());
+        ui.text(b, 16, 74 + ch, pal::SHADE, pal::FACE, &dtui::Ui::cut(&self.me, ((w - 32) / ui.cw as i32).max(8) as usize));
         for (i, (label, _)) in MENU_BUTTONS.iter().enumerate() {
             let (x, bw) = self.menu_button(i);
             ui.button(b, x, 110, bw, 24, label, false);
@@ -83,7 +83,7 @@ impl App {
             if on {
                 ui.fill(b, bg, 14, y, w - 28, row_h);
             }
-            let n: String = name.chars().take(28).collect();
+            let n = dtui::Ui::cut(&name, 28);
             ui.text(b, 22, y + 5, fg, bg, &n);
             // friends who let us see they are there
             let who: Vec<&str> = self.whereabouts.iter().filter(|(_, a)| a == addr).filter_map(|(k, _)| self.friends.iter().find(|f| f.key == *k)).map(|f| f.name.split('#').next().unwrap_or("")).collect();
@@ -108,7 +108,7 @@ impl App {
         }
         if let Some(v) = &self.newer {
             let t = format!("Dialtone {v} is out: {}", dtnet::news::PAGE);
-            ui.text(b, 16, self.h - ch - 8, th.title, pal::FACE, &t.chars().take(per).collect::<String>());
+            ui.text(b, 16, self.h - ch - 8, th.title, pal::FACE, &dtui::Ui::cut(&t, per));
         }
         for (i, line) in dtui::wrap(&self.msg, per).iter().take(3).enumerate() {
             ui.text(b, 16, y + 2 * ch + 28 + i as i32 * (ch + 2), pal::HOT, pal::FACE, line);
@@ -450,14 +450,14 @@ impl App {
         }
         ui.text(b, x + 14, y + 9 * rh + 14, pal::SHADE, pal::FACE, "Up/Down: choose  Left/Right: change  Esc: done");
         let note = if self.picture_error.is_empty() { "Own picture: a 16x16 ~/Dialtone/avatar.png".to_string() } else { self.picture_error.clone() };
-        ui.text(b, x + 14, y + 7 * rh + 16 + ch, pal::SHADE, pal::FACE, &note.chars().take((442 / ui.cw as i32) as usize).collect::<String>());
+        ui.text(b, x + 14, y + 7 * rh + 16 + ch, pal::SHADE, pal::FACE, &dtui::Ui::cut(&note, (442 / ui.cw as i32) as usize));
     }
 
     fn draw_list(&self) {
         let l = self.list();
         let g = self.list_box(&l);
         let (ui, b) = (&self.ui, self.buf);
-        let title: String = l.title.chars().take((g.w / ui.cw as i32 - 4).max(8) as usize).collect();
+        let title = dtui::Ui::cut(&l.title, (g.w / ui.cw as i32 - 4).max(8) as usize);
         self.dialog(g.w, g.full_h, &title);
         ui.bevel(b, g.x + 10, g.y - 3, g.w - 20, g.rows * g.row_h + 6, false, pal::PAPER);
         if l.rows.is_empty() {
@@ -498,7 +498,7 @@ impl App {
             }
             let rw = ui.text_w(&r.right);
             let room = ((g.x + g.w - 26 - rw - tx) / ui.cw as i32).max(4) as usize;
-            ui.text(b, tx, y + 5, fg, bg, &r.left.chars().take(room).collect::<String>());
+            ui.text(b, tx, y + 5, fg, bg, &dtui::Ui::cut(&r.left, room));
             ui.text(b, g.x + g.w - 18 - rw, y + 5, if on { ui.theme.accent } else { pal::SHADE }, bg, &r.right);
         }
         for (i, line) in self.list_foot(&l, g.w).iter().enumerate() {
@@ -546,7 +546,9 @@ impl App {
             ui.fill(b, 0x8a5a2c, x + 6, y + 3, TS - 12, TS - 3);
             ui.fill(b, 0x5e3a1a, x + TS / 2 - 1, y + 3, 2, TS - 3);
             ui.fill(b, ui.theme.accent, x + TS / 2 + 3, y + 17, 3, 3);
-            ui.text(b, x + TS / 2 - ui.text_w(&d.label) / 2, y - ch - 1, pal::BLACK, pal::FACE, &d.label);
+            // where people come up to it from above, the name goes below
+            let ly = if s.tile(d.x, d.y - 1).is_some_and(|t| t != T_WALL) { y + TS + 2 } else { y - ch - 1 };
+            ui.text(b, x + TS / 2 - ui.text_w(&d.label) / 2, ly, pal::BLACK, pal::FACE, &d.label);
         }
         for p in s.portals.iter().filter(|p| seen(p.x, p.y)) {
             let (x, y) = (p.x * TS - cx, p.y * TS - cy);
@@ -592,7 +594,7 @@ impl App {
             if let Some(hd) = &p.held {
                 self.draw_icon(hd.kind, x + 21, y + 13);
                 if hd.kind == KIND_FILE {
-                    ui.text(b, x + 36, y + 12, pal::BLACK, pal::WHITE, &hd.name.chars().take(24).collect::<String>());
+                    ui.text(b, x + 36, y + 12, pal::BLACK, pal::WHITE, &dtui::Ui::cut(&hd.name, 24));
                 }
             }
         }
@@ -677,7 +679,7 @@ impl App {
         let all: Vec<&str> = near.into_iter().chain(all.iter().copied()).collect();
         let hint = &dtui::hints(&all, per);
         match self.log.last().filter(|_| self.heard.1.elapsed() < FRESH) {
-            Some((col, text)) => ui.text(b, 10, mh + 5, *col, pal::FACE, &text.chars().take(per).collect::<String>()),
+            Some((col, text)) => ui.text(b, 10, mh + 5, *col, pal::FACE, &dtui::Ui::cut(&text, per)),
             None => ui.text(b, 10, mh + 5, pal::SHADE, pal::FACE, hint),
         }
         self.draw_mic();

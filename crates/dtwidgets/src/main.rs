@@ -664,7 +664,7 @@ impl App {
     fn draw(&self, i: usize) {
         let (ui, a) = (&self.ui, &self.all[i]);
         let (b, w, h, ch, cw) = (a.buf, a.w, a.h, ui.ch as i32, ui.cw as i32);
-        let fit = |s: &str, px: i32| s.chars().take((px / cw).max(1) as usize).collect::<String>();
+        let fit = |s: &str, px: i32| Ui::cut(s, (px / cw).max(1) as usize);
         if a.kind == Kind::Note {
             let (paper, strip) = PAPERS[a.paper as usize % PAPERS.len()];
             ui.fill(b, 0x8a8468, 0, 0, w, h);
@@ -725,8 +725,9 @@ impl App {
                             ui.text(b, 60, HEAD + 14 + ch, pal::SHADE, pal::FACE, &fit(weather::words(x.code), w - 66));
                             for (k, (d, code, hi, lo)) in x.days.iter().enumerate() {
                                 let dx = 8 + k as i32 * (w - 16) / 3;
-                                ui.text(b, dx, HEAD + 48, pal::SHADE, pal::FACE, &if k == 0 { "Today".into() } else { d.clone() });
-                                self.sky(b, dx + 47, HEAD + 46, *code, true, 1);
+                                let day = if k == 0 { "Today".into() } else { d.clone() };
+                                ui.text(b, dx, HEAD + 48, pal::SHADE, pal::FACE, &day);
+                                self.sky(b, dx + ui.text_w(&day) + 2, HEAD + 46, *code, true, 1);
                                 ui.text(b, dx, HEAD + 64, pal::BLACK, pal::FACE, &format!("{hi}/{lo}"));
                             }
                         }

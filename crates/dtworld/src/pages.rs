@@ -374,7 +374,7 @@ impl App {
         ui.bevel(b, 60, 5, w - 68, 26, false, pal::FIELD);
         let world = match &self.screen { Screen::World(s) => proto::homes::slug(&s.name), _ => String::new() };
         let addr = format!("dialtone://{world}/{}   by {}", v.home, v.by.split('#').next().unwrap_or(""));
-        ui.text(b, 68, 10, pal::BLACK, pal::FIELD, &addr.chars().take(((w - 84) / cw).max(4) as usize).collect::<String>());
+        ui.text(b, 68, 10, pal::BLACK, pal::FIELD, &dtui::Ui::cut(&addr, ((w - 84) / cw).max(4) as usize));
         ui.bevel(b, 0, bottom, w, FOOT, true, pal::FACE);
         for (i, (_, l)) in self.pages.buttons().iter().enumerate() {
             let (x, bw) = self.page_button(i);

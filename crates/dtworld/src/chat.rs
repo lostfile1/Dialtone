@@ -42,6 +42,9 @@ impl App {
             if !self.chat.placed {
                 // beside the world if there is room, else over its corner
                 self.chat.placed = true;
+                if let Some(r) = self.ui.conn.translate_coordinates(self.win, self.ui.root, 0, 0).ok().and_then(|c| c.reply().ok()) {
+                    self.pos = (r.dst_x as i32, r.dst_y as i32);
+                }
                 let (top, room) = self.ui.theme.room(self.ui.sh as i32);
                 let (sw, sh) = (self.ui.sw as i32, top + room);
                 let x = self.pos.0 + self.w + 8;

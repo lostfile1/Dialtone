@@ -833,8 +833,8 @@ impl App {
             if on {
                 ui.fill(b, bg, w - SIDE + 2, y, SIDE - 12, row_h);
             }
-            ui.text(b, w - SIDE + 10, y + 3, fg, bg, &format!("{}, {}", dtnet::ago(v.time), count(v.size, if board { "mark" } else { "letter" })).chars().take(room).collect::<String>());
-            ui.text(b, w - SIDE + 10, y + 4 + ch, if on { ui.theme.accent } else { pal::SHADE }, bg, &format!("by {}", clean_text(&v.by, 60)).chars().take(room).collect::<String>());
+            ui.text(b, w - SIDE + 10, y + 3, fg, bg, &dtui::Ui::cut(&format!("{}, {}", dtnet::ago(v.time), count(v.size, if board { "mark" } else { "letter" })), room));
+            ui.text(b, w - SIDE + 10, y + 4 + ch, if on { ui.theme.accent } else { pal::SHADE }, bg, &dtui::Ui::cut(&format!("by {}", clean_text(&v.by, 60)), room));
         }
     }
 
@@ -947,7 +947,7 @@ impl App {
         }
         let names: Vec<&str> = o.people.iter().map(|p| p.1.split('#').next().unwrap_or("")).collect();
         let foot = if !self.desk.note.is_empty() { self.desk.note.clone() } else { format!("{}Here: {}", if o.can_edit { "" } else { "Read only.  " }, names.join(", ")) };
-        ui.text(b, 12, h - FOOT + 3, pal::BLACK, pal::FACE, &foot.chars().take(((w - 24) / cw).max(4) as usize).collect::<String>());
+        ui.text(b, 12, h - FOOT + 3, pal::BLACK, pal::FACE, &dtui::Ui::cut(&foot, ((w - 24) / cw).max(4) as usize));
         let _ = ui.conn.copy_area(b, self.desk.win, ui.gc, 0, 0, 0, 0, w.max(1) as u16, h.max(1) as u16);
     }
 }

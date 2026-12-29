@@ -594,7 +594,7 @@ impl App {
             let bg = if on { pal::PAPER } else { pal::FACE };
             ui.bevel(d, SIDE, y - 2, 186, 38, !on, bg);
             let name = seats[i].as_deref().map(short).unwrap_or_else(|| "Free seat".into());
-            ui.text(d, SIDE + 8, y + 2, if seats[i].is_some() { pal::BLACK } else { pal::SHADE }, bg, &format!("{name}{}", if you == &Some(i as u8) { " (you)" } else { "" }).chars().take((170 / ui.cw as i32) as usize).collect::<String>());
+            ui.text(d, SIDE + 8, y + 2, if seats[i].is_some() { pal::BLACK } else { pal::SHADE }, bg, &dtui::Ui::cut(&format!("{name}{}", if you == &Some(i as u8) { " (you)" } else { "" }), (170 / ui.cw as i32) as usize));
             if seats[i].is_some() {
                 ui.text(d, SIDE + 8, y + 3 + ch, pal::SHADE, bg, &format!("won {}", wins[i]));
             }

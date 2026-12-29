@@ -577,7 +577,7 @@ impl App {
         ui.bevel(b, x0 - 8, y0 - ch - 14, w + 16, h + 2 * ch + 30, true, pal::FACE);
         ui.fill(b, ui.theme.title, x0 - 4, y0 - ch - 10, w + 8, ch + 6);
         let me = s.me();
-        ui.text(b, x0 + 4, y0 - ch - 7, pal::WHITE, ui.theme.title, &format!("{}   you are at {} {}", s.name, me.0, me.1).chars().take((w / ui.cw as i32) as usize).collect::<String>());
+        ui.text(b, x0 + 4, y0 - ch - 7, pal::WHITE, ui.theme.title, &dtui::Ui::cut(&format!("{}   you are at {} {}", s.name, me.0, me.1), (w / ui.cw as i32) as usize));
         let hints = dtui::hints(&["+ and -: nearer, further", "Click: walk there", "Home: back to the start", "Esc: close"], (w / ui.cw as i32) as usize);
         ui.text(b, x0, y0 + h + 7, pal::SHADE, pal::FACE, &hints);
         ui.fill(b, 0x1e2a3a, x0, y0, w, h);

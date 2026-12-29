@@ -20,6 +20,8 @@ pub use pets::*;
 pub use text::{row_of, rows, Clip, Text};
 pub use theme::*;
 
+/// changes on the root window when menus should close
+pub const CLOSE_MENUS: &str = "_DT_CLOSE_MENUS";
 pub const PANEL_H: u16 = 30;
 pub const PANEL_SELECTION: &str = "_DT_PANEL";
 /// Held while the screensaver or the lock is up.
@@ -286,9 +288,34 @@ impl Ui {
 
     /// A push button with centred text.
     pub fn button(&self, d: Drawable, x: i32, y: i32, w: i32, h: i32, label: &str, down: bool) {
-        self.bevel(d, x, y, w, h, !down, pal::FACE);
+        let face = if down { pal::PAPER } else { pal::FACE };
+        self.bevel(d, x, y, w, h, !down, face);
         let o = down as i32;
-        self.text(d, x + (w - self.text_w(label)) / 2 + o, y + (h - self.ch as i32) / 2 + o, pal::BLACK, pal::FACE, label);
+        self.text(d, x + (w - self.text_w(label)) / 2 + o, y + (h - self.ch as i32) / 2 + o, pal::BLACK, face, label);
+    }
+
+    /// As much of a line as fits in so many letters. Two dots stand for the rest.
+    pub fn cut(s: &str, n: usize) -> String {
+        if s.chars().count() <= n {
+            return s.into();
+        }
+        let t: String = s.chars().take(n.saturating_sub(2)).collect();
+        format!("{}..", t.trim_end())
+    }
+
+    /// Keep the keys for a menu that is open, so Esc and the arrows work.
+    pub fn hold_keys(&self, win: Window, on: bool) {
+        if on {
+            let _ = self.conn.grab_keyboard(true, win, x11rb::CURRENT_TIME, GrabMode::ASYNC, GrabMode::ASYNC);
+        } else {
+            let _ = self.conn.ungrab_keyboard(x11rb::CURRENT_TIME);
+        }
+    }
+
+    /// Ask our own menus to let go of the mouse and the keys.
+    pub fn close_menus(&self) {
+        let _ = self.conn.change_property8(PropMode::REPLACE, self.root, self.atom(CLOSE_MENUS), AtomEnum::STRING, b"1");
+        let _ = self.conn.sync();
     }
 
     /// Can we send pictures as plain 32-bit pixels?

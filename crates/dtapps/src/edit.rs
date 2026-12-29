@@ -124,7 +124,7 @@ impl Edit {
         ui.button(b, w - 114, h - 40, 100, 28, "Save", false);
         ui.button(b, w - 220, h - 40, 100, 28, "Cancel", false);
         let foot = if self.note.is_empty() { "Tab: name or command" } else { &self.note };
-        ui.text(b, 14, h - 26 - ch / 2, if self.note.is_empty() { pal::SHADE } else { pal::HOT }, pal::FACE, &foot.chars().take(((w - 244) / ui.cw as i32).max(4) as usize).collect::<String>());
+        ui.text(b, 14, h - 26 - ch / 2, if self.note.is_empty() { pal::SHADE } else { pal::HOT }, pal::FACE, &dtui::Ui::cut(&foot, ((w - 244) / ui.cw as i32).max(4) as usize));
     }
 
     /// True when it is finished with.

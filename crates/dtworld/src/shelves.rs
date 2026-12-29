@@ -9,6 +9,8 @@ const HOLE: (i32, i32, i32, i32) = (6, 8, 52, 38);
 
 #[derive(Default)]
 pub struct Shelves {
+    /// we are at one; what comes after leaving it is not for us
+    at: Option<u32>,
     view: Option<View>,
     /// what of ours could go there
     mine: Vec<(PathBuf, Kind)>,
@@ -77,6 +79,7 @@ impl App {
     }
     pub fn open_shelf(&mut self, piece: u32) {
         self.shelves.view = None;
+        self.shelves.at = Some(piece);
         self.send(C2S::Shelf { piece, act: Act::Look });
     }
     pub fn shelf_is_frame(&self) -> bool {
@@ -87,11 +90,13 @@ impl App {
             self.send(C2S::Shelf { piece: v.piece, act: Act::Leave });
         }
         self.shelves.big = None;
+        self.shelves.at = None;
         self.overlay = Overlay::None;
     }
     pub fn shelves_moved_on(&mut self) {
         self.shelves.hung.clear();
         self.shelves.asked = None;
+        self.shelves.at = None;
         (self.shelves.view, self.shelves.big) = (None, None);
         if matches!(self.overlay, Overlay::Shelf(_) | Overlay::ShelfPut(_) | Overlay::Picture) {
             self.overlay = Overlay::None;
@@ -101,6 +106,9 @@ impl App {
     pub fn shelf_msg(&mut self, m: S2C) {
         match m {
             S2C::Shelf { mut view } => {
+                if self.shelves.at != Some(view.piece) {
+                    return;
+                }
                 for t in &mut view.things {
                     (t.name, t.by) = (clean_text(&t.name, 60), clean_text(&t.by, 40));
                 }
@@ -295,6 +303,7 @@ impl App {
                 self.overlay = if frame { Overlay::None } else { Overlay::Shelf(0) };
                 if frame {
                     self.shelves.view = None;
+                    self.shelves.at = None;
                     self.send(C2S::Shelf { piece, act: Act::Leave });
                 }
             }
@@ -335,14 +344,14 @@ impl App {
         let Some(t) = v.things.first() else { return };
         let (ui, b) = (&self.ui, self.buf);
         let title = format!("{}, by {}", stem(&t.name), t.by.split('#').next().unwrap_or(""));
-        let bw = (w + 28).max(300);
+        let bw = (w + 28).max(46 * ui.cw as i32 + 28);
         let bh = h + 2 * ui.ch as i32 + 56;
-        let (x, y) = self.dialog(bw, bh, &title.chars().take(((bw - 20) / ui.cw as i32) as usize).collect::<String>());
+        let (x, y) = self.dialog(bw, bh, &dtui::Ui::cut(&title, ((bw - 20) / ui.cw as i32) as usize));
         ui.fill(b, 0x3a2412, x + (bw - w) / 2 - 5, y + 5, w + 10, h + 10);
         ui.fill(b, 0xc89438, x + (bw - w) / 2 - 3, y + 7, w + 6, h + 6);
         ui.picture(b, x + (bw - w) / 2, y + 10, *w as usize, px);
         let foot = if v.can { "S: save a copy   P: another   X: take it down" } else { "S: save a copy   Esc: close" };
-        ui.text(b, x + 12, y + h + 24, pal::SHADE, pal::FACE, &foot.chars().take(((bw - 20) / ui.cw as i32) as usize).collect::<String>());
+        ui.text(b, x + 12, y + h + 24, pal::SHADE, pal::FACE, &dtui::Ui::cut(&foot, ((bw - 20) / ui.cw as i32) as usize));
     }
     /// Pictures in their frames, and asking for those we don't have.
     pub fn prepare_pictures(&mut self) {

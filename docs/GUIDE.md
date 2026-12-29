@@ -546,8 +546,8 @@ restart the computer or reach another console of it. Forgotten it? Log in on a c
 
 In Look & Settings > Sounds: five themes, and which sounds you want. For your own, make a
 folder in `Dialtone/Sounds` with files called `login`, `logout`, `notice`, `mail`, `open`,
-`close` and `join`, as `.wav`, `.ogg`, `.flac` or `.mp3`. Those you leave out are from the
-Dialtone theme.
+`close` and `join`, as `.wav`, `.ogg`, `.flac` or `.mp3`. Those you leave out stay
+silent.
 
 ### Shortcuts to your other programs
 

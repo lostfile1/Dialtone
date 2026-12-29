@@ -392,7 +392,7 @@ impl App {
             format!("{n}{is}{}", if by.is_empty() { String::new() } else { format!(" - by {by}") })
         });
         let line = if self.furnish.note.is_empty() { what.unwrap_or_default() } else { self.furnish.note.clone() };
-        ui.text(b, x + 14, fy, pal::BLACK, pal::FACE, &line.chars().take(((w - 28) / ui.cw as i32) as usize).collect::<String>());
+        ui.text(b, x + 14, fy, pal::BLACK, pal::FACE, &dtui::Ui::cut(&line, ((w - 28) / ui.cw as i32) as usize));
         let hint = match self.furnish.tab {
             Tab::World => dtui::hints(&["Enter: take it", "Tab: next page", "X: remove from world", "Esc: close"], ((w - 28) / ui.cw as i32) as usize),
             _ => "Click or Enter: take it   Tab: next page   Esc: close".into(),

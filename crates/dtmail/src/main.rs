@@ -386,7 +386,7 @@ impl Mail {
                 ui.text(b, 28, y + 4, fg, bg, &who);
                 let sx = 28 + 32 * ui.cw as i32;
                 let room = ((w - 30 - ui.text_w(&when) - sx) / ui.cw as i32).max(0) as usize;
-                ui.text(b, sx, y + 4, fg, bg, &l.text.replace('\n', " ").chars().take(room).collect::<String>());
+                ui.text(b, sx, y + 4, fg, bg, &dtui::Ui::cut(&l.text.replace('\n', " "), room));
                 ui.text(b, w - 18 - ui.text_w(&when), y + 4, if i == self.sel { ui.theme.accent } else { pal::SHADE }, bg, &when);
             }
             let y = BAR + rows as i32 * row_h + 16;

@@ -215,7 +215,7 @@ impl App {
         ui.bevel(b, bx, y0 - ch - 14, bw, h + 2 * ch + 30, true, pal::FACE);
         ui.fill(b, ui.theme.title, bx + 4, y0 - ch - 10, bw - 8, ch + 6);
         let title = if s.room == "main" { s.name.clone() } else { format!("{}: {}", s.name, clean_text(&s.room, 30)) };
-        ui.text(b, bx + 10, y0 - ch - 7, pal::WHITE, ui.theme.title, &title.chars().take(((bw - 20) / ui.cw as i32) as usize).collect::<String>());
+        ui.text(b, bx + 10, y0 - ch - 7, pal::WHITE, ui.theme.title, &dtui::Ui::cut(&title, ((bw - 20) / ui.cw as i32) as usize));
         let mut runs: Vec<Vec<Rectangle>> = vec![vec![]; TILE_COUNT as usize];
         for y in 0..s.h {
             let mut x = 0;

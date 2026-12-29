@@ -124,7 +124,7 @@ impl Choose {
                 ui.fill(b, pal::HOT, x0 + 14, y + 7, 5, 5);
             }
             let room = ((w - 60) / ui.cw as i32) as usize;
-            ui.text(b, x0 + 32, y + (ROW - ui.ch as i32) / 2, fg, bg, &n.chars().take(room).collect::<String>());
+            ui.text(b, x0 + 32, y + (ROW - ui.ch as i32) / 2, fg, bg, &crate::Ui::cut(&n, room));
         }
         if c.all.iter().all(|e| e.1) {
             ui.text(b, x0 + 32, list + 14 + c.all.len().min(rows - 1) as i32 * ROW, pal::SHADE, pal::PAPER, "Nothing here that can be used.");

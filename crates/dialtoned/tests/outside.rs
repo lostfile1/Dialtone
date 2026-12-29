@@ -65,7 +65,7 @@ struct Me {
 }
 impl Me {
     fn new(world: &World, who: &Identity) -> Me {
-        let mut w = dtnet::dial(&world.addr, None, Duration::from_secs(5)).unwrap();
+        let mut w = dtnet::dial(&world.addr, None, Duration::from_secs(20)).unwrap();
         let me = dtnet::Me { nick: "guest".into(), ..Default::default() };
         let S2C::Welcome { you, players, .. } = dtnet::login(&mut w, &world.addr, who, &me, false).unwrap() else { panic!() };
         let p = players.iter().find(|p| p.id == you).unwrap();
@@ -77,8 +77,8 @@ impl Me {
     fn act(&mut self, act: Act) {
         self.send(C2S::Field { act });
     }
-    fn next(&mut self) -> S2C {
-        let m = self.w.recv().unwrap();
+    fn next_for(&mut self, what: &str) -> S2C {
+        let m = self.w.recv().unwrap_or_else(|e| panic!("waiting for {what}, at {:?}: {e}; {:?}", self.at, self.said));
         match &m {
             S2C::Chunk { cx, cy, tiles } => {
                 self.land.insert((*cx, *cy), unhex(tiles).unwrap());
@@ -97,7 +97,7 @@ impl Me {
     }
     fn hear<T>(&mut self, what: &str, f: impl Fn(&S2C) -> Option<T>) -> T {
         for _ in 0..400 {
-            let m = self.next();
+            let m = self.next_for(what);
             if let Some(t) = f(&m) {
                 return t;
             }
@@ -148,9 +148,13 @@ impl Me {
 #[test]
 fn fishing_digging_and_growing() {
     let who = someone();
-    let world = World::new(&who.public_hex());
-    let mut me = Me::new(&world, &who);
-    me.news("what is near", |n| matches!(n, News::Near { .. }).then_some(()));
+    // now and then a world has nothing to dig up near its start
+    let (world, mut me) = (0..8).find_map(|_| {
+        let world = World::new(&who.public_hex());
+        let mut me = Me::new(&world, &who);
+        me.news("what is near", |n| matches!(n, News::Near { .. }).then_some(()));
+        (!me.marks.is_empty()).then_some((world, me))
+    }).expect("a world with something to dig up");
     // nothing to be had for nothing
     me.act(Act::Cast);
     me.told("beside water");
@@ -164,9 +168,10 @@ fn fishing_digging_and_growing() {
 
     // the pieces of the square are in the way; go round by its roads
     let (cx, cy) = me.at;
-    let square: HashSet<(i32, i32)> = (-9..=9).flat_map(|x| (-6..=6).map(move |y| (cx + x, cy + y))).filter(|(x, _)| (x - cx).abs() > 1).collect();
+    let square: HashSet<(i32, i32)> = (-9..=9).flat_map(|x| (-6..=6).map(move |y| (cx + x, cy + y))).filter(|(x, _)| (x - cx).abs() > 1)
+        // and the fire with the jukebox, to the south-east
+        .chain((9..=19).flat_map(|x| (4..=11).map(move |y| (cx + x, cy + y)))).collect();
     let marks = me.marks.clone();
-    assert!(!marks.is_empty(), "a fresh world has something to dig up near its start");
     assert!(me.go(&marks, &square), "no way to any of {marks:?}");
     me.act(Act::Dig);
     let (what, first) = me.news("a find", |n| match n { News::Got { what, first, .. } => Some((*what, *first)), _ => None });

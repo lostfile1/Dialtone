@@ -12,9 +12,9 @@ use x11rb::protocol::xproto::*;
 use x11rb::protocol::Event;
 
 const W: i32 = 700;
-const H: i32 = 560;
+const H: i32 = 536;
 /// the drawing area
-const AREA: (i32, i32, i32, i32) = (12, 44, 400, 470);
+const AREA: (i32, i32, i32, i32) = (12, 44, 400, 446);
 /// where the right-hand column starts
 const SIDE: i32 = 428;
 const PAL_Y: i32 = 262;
@@ -479,20 +479,21 @@ impl Maker {
         let vy = PAL_Y + 4 * SW + 8;
         let vh = AREA.1 + AREA.3 - vy;
         ui.bevel(b, SIDE, vy, W - SIDE - 14, vh, false, 0xcaa46c);
-        let (bx, by) = (SIDE + 20, vy + vh - h * 2 - 6);
+        // the largest pieces are shown at half the size
+        let k = if h * 2 + 12 > vh { 1 } else { 2 };
+        let (bx, by) = (SIDE + 20, vy + vh - h * k - 6);
         for y in 0..h {
             for x in 0..w {
                 let c = self.px[(y * w + x) as usize];
                 if c != CLEAR {
-                    ui.fill(b, (c[0] as u32) << 16 | (c[1] as u32) << 8 | c[2] as u32, bx + x * 2, by + y * 2, 2, 2);
+                    ui.fill(b, (c[0] as u32) << 16 | (c[1] as u32) << 8 | c[2] as u32, bx + x * k, by + y * k, k, k);
                 }
             }
         }
-        let (mx, my) = (SIDE + 40 + w * 2 + 12, vy + vh - 38);
-        ui.fill(b, 0xa9844f, mx + 9, my, 14, 13);
-        ui.fill(b, 0xa9844f, mx + 8, my + 12, 16, 12);
-        ui.fill(b, 0xa9844f, mx + 10, my + 24, 5, 8);
-        ui.fill(b, 0xa9844f, mx + 17, my + 24, 5, 8);
+        let (mx, my) = (SIDE + 40 + w * k + 6 * k, vy + vh - 6 - 16 * k);
+        for (x, y, pw, ph) in [(9, 0, 14, 13), (8, 12, 16, 12), (10, 24, 5, 8), (17, 24, 5, 8)] {
+            ui.fill(b, 0xa9844f, mx + x * k / 2, my + y * k / 2, (pw * k + 1) / 2, (ph * k + 1) / 2);
+        }
 
         if let Some((l, sel)) = &self.list {
             let row_h = ch + 8;

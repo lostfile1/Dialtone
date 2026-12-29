@@ -492,7 +492,7 @@ impl App {
                 }
                 ui.fill(b, COLOURS[it.cal % 8], x + 4, ly + 1, 4, ch - 2);
                 let e = self.event(it);
-                ui.text(b, x + 11, ly, if inside { pal::BLACK } else { pal::SHADE }, face, &clean_text(&e.title, 60).chars().take(cols).collect::<String>());
+                ui.text(b, x + 11, ly, if inside { pal::BLACK } else { pal::SHADE }, face, &dtui::Ui::cut(&clean_text(&e.title, 60), cols));
             }
         }
         // the day
@@ -515,7 +515,7 @@ impl App {
                 ui.fill(b, bg, sx + 3, y, SIDE - 18, row - 2);
             }
             ui.fill(b, COLOURS[it.cal % 8], sx + 6, y + 3, 5, row - 8);
-            ui.text(b, sx + 17, y + 3, fg, bg, &clean_text(&e.title, 80).chars().take(cols).collect::<String>());
+            ui.text(b, sx + 17, y + 3, fg, bg, &dtui::Ui::cut(&clean_text(&e.title, 80), cols));
             let when = if it.at.all_day {
                 "all day".to_string()
             } else if it.at.end > it.at.start {
@@ -525,7 +525,7 @@ impl App {
                 clock(&it.at.start, h24)
             };
             let more = [if e.repeat.is_some() { "repeats" } else { "" }, &clean_text(&e.place, 40)].iter().filter(|s| !s.is_empty()).map(|s| format!(", {s}")).collect::<String>();
-            ui.text(b, sx + 17, y + 4 + ch, if on { ui.theme.accent } else { pal::SHADE }, bg, &format!("{when}{more}").chars().take(cols).collect::<String>());
+            ui.text(b, sx + 17, y + 4 + ch, if on { ui.theme.accent } else { pal::SHADE }, bg, &dtui::Ui::cut(&format!("{when}{more}"), cols));
         }
         if day.len() > rows {
             let t = format!("{} more", day.len() - rows);
@@ -539,14 +539,14 @@ impl App {
             let off = self.hidden.contains(&c.id);
             ui.bevel(b, sx, y + 1, ch, ch, false, if off { pal::FACE } else { COLOURS[i % 8] });
             let n = if c.world.is_empty() { c.name.clone() } else { format!("{}, {}", c.name, c.world) };
-            ui.text(b, sx + ch + 6, y + 2, if off { pal::SHADE } else { pal::BLACK }, pal::FACE, &n.chars().take(((SIDE - 124 - ch) / cw) as usize).collect::<String>());
+            ui.text(b, sx + ch + 6, y + 2, if off { pal::SHADE } else { pal::BLACK }, pal::FACE, &dtui::Ui::cut(&n, ((SIDE - 124 - ch) / cw) as usize));
             ui.button(b, w - 96, y - 1, 84, ch + 5, if self.quiet.contains(&c.id) { "off" } else { "on" }, !self.quiet.contains(&c.id));
         }
         // how things are
         let trouble = self.cals.iter().filter(|c| !c.world.is_empty()).find_map(|c| shared::status(&c.id).filter(|s| !s.ok).map(|s| format!("{}: {}", c.name, s.text)));
         let bad: usize = self.cals.iter().map(|c| self.books[&c.id].bad).sum();
         let s = if !self.status.is_empty() { self.status.clone() } else if let Some(t) = trouble { t } else if bad > 0 { format!("{bad} files can't be read") } else { String::new() };
-        ui.text(b, sx, h - ch - 6, pal::SHADE, pal::FACE, &s.chars().take(((SIDE - 12) / cw) as usize).collect::<String>());
+        ui.text(b, sx, h - ch - 6, pal::SHADE, pal::FACE, &dtui::Ui::cut(&s, ((SIDE - 12) / cw) as usize));
         if self.form.is_some() {
             self.draw_form();
         }

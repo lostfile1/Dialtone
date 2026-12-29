@@ -39,7 +39,8 @@ fn icon_of(command: &str) -> String {
 fn menu_items(sh: i32) -> Vec<Shortcut> {
     let own = |v: &[(&str, &str)]| v.iter().map(|(a, b)| Shortcut { name: a.to_string(), command: b.to_string(), icon: icon_of(b), ..Shortcut::default() }).collect::<Vec<_>>();
     let mut m = own(&BEFORE);
-    let room = ((sh - PANEL_H as i32 - 8 - 3 * 8) / ITEM_H - 10).max(0) as usize;
+    let ours = BEFORE.iter().chain(&AFTER).filter(|x| !x.0.is_empty()).count() as i32;
+    let room = ((sh - PANEL_H as i32 - 8 - 3 * 8) / ITEM_H - ours).max(0) as usize;
     m.extend(dtlaunch::load().into_iter().filter(|s| s.menu).take(room));
     m.extend(own(&AFTER));
     m
@@ -72,6 +73,8 @@ struct Panel {
     win: Window,
     menu: Window,
     menu_open: bool,
+    /// the row under the mouse, or reached with the arrows
+    hot: Option<usize>,
     items: Vec<Shortcut>,
     /// pictures read so far
     pics: HashMap<String, Picture>,
@@ -117,7 +120,9 @@ fn main() -> Res<()> {
     let win = ui.window(0, if ui.theme.top { 0 } else { (sh - PANEL_H) as i16 }, sw, PANEL_H, pal::FACE, mask, true)?;
     let items = menu_items(sh as i32);
     let mh = menu_h(&items);
-    let menu = ui.window(0, menu_y(&ui, mh) as i16, MENU_W as u16, mh as u16, pal::FACE, EventMask::EXPOSURE | EventMask::BUTTON_PRESS, true)?;
+    let menu = ui.window(0, menu_y(&ui, mh) as i16, MENU_W as u16, mh as u16, pal::FACE, EventMask::EXPOSURE | EventMask::BUTTON_PRESS | EventMask::POINTER_MOTION | EventMask::KEY_PRESS, true)?;
+    let keys = ui.keymap()?;
+    let close = ui.atom(dtui::CLOSE_MENUS);
     ui.conn.change_window_attributes(ui.root, &ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE))?;
     ui.conn.map_window(win)?;
     // this is how programs know there is someone to take notices
@@ -139,6 +144,7 @@ fn main() -> Res<()> {
         win,
         menu,
         menu_open: false,
+        hot: None,
         tasks: vec![],
         active: 0,
         hidden: vec![],
@@ -173,6 +179,11 @@ fn main() -> Res<()> {
                     p.draw_menu();
                     dirty = true;
                 }
+                Event::PropertyNotify(e) if e.atom == close => {
+                    p.set_menu(false);
+                    p.show_list(false);
+                    dirty = true;
+                }
                 Event::PropertyNotify(e) if e.atom == p.a_notices && e.state == Property::NEW_VALUE => {
                     p.collect_notices();
                     dirty = true;
@@ -187,6 +198,33 @@ fn main() -> Res<()> {
                 Event::ButtonPress(e) => {
                     if !p.click(e) {
                         return Ok(());
+                    }
+                    dirty = true;
+                }
+                Event::MotionNotify(e) if e.event == p.menu => {
+                    let row = p.row_at(e.event_x as i32, e.event_y as i32);
+                    p.point_at(row);
+                }
+                Event::KeyPress(e) => {
+                    match keys.lookup(e.detail, e.state.into()) {
+                        dtui::Key::Escape if p.menu_open => p.set_menu(false),
+                        dtui::Key::Escape if p.notices.list_open => p.show_list(false),
+                        dtui::Key::Down if p.menu_open => p.point_at(p.step(1)),
+                        dtui::Key::Up if p.menu_open => p.point_at(p.step(-1)),
+                        dtui::Key::Enter if p.menu_open => {
+                            if let Some(i) = p.hot {
+                                if !p.pick(i, false) {
+                                    return Ok(());
+                                }
+                            }
+                        }
+                        // the window manager doesn't hear keys while a menu has them
+                        dtui::Key::Char('l' | 'L') if u16::from(e.state) & 0xc == 0xc => {
+                            p.set_menu(false);
+                            p.show_list(false);
+                            dtui::spawn("dtsaver --lock");
+                        }
+                        _ => {}
                     }
                     dirty = true;
                 }
@@ -222,8 +260,10 @@ impl Panel {
             .into_iter()
             .map(|win| {
                 let raw = get(win, self.a_net_name, self.a_utf8).or_else(|| get(win, AtomEnum::WM_NAME.into(), AtomEnum::ANY.into())).unwrap_or_default();
-                let had = old.iter_mut().find(|t| t.win == win).and_then(|t| t.icon.take());
-                Task { win, title: String::from_utf8_lossy(&raw).into_owned(), icon: had.or_else(|| Picture::of_window(&self.ui, win)) }
+                let title = String::from_utf8_lossy(&raw).into_owned();
+                // a new window can get the number of one that has gone
+                let had = old.iter_mut().find(|t| t.win == win && t.title == title).and_then(|t| t.icon.take());
+                Task { win, title, icon: had.or_else(|| Picture::of_window(&self.ui, win)) }
             })
             .collect();
         self.active = self.prop32(self.ui.root, self.a_active).first().copied().unwrap_or(0);
@@ -265,7 +305,7 @@ impl Panel {
             }
             let dx = if pic.is_some() { 27 } else { 6 };
             let n = ((tw - 10 - dx) / ui.cw as i32).max(0) as usize;
-            let s: String = t.title.chars().take(n).collect();
+            let s = Ui::cut(&t.title, n);
             let fg = if self.hidden.contains(&t.win) { pal::SHADE } else { pal::BLACK };
             ui.text(self.win, x + dx, (h - ui.ch as i32) / 2, fg, face, &s);
         }
@@ -274,9 +314,9 @@ impl Panel {
         let n = self.notices.unseen;
         let face = if n > 0 { ui.theme.accent } else { pal::FACE };
         ui.bevel(self.win, bx, 3, BELL_W, h - 6, !self.notices.list_open, face);
-        let ink = if n > 0 { pal::BLACK } else { pal::SHADE };
+        let ink = ui.theme.words(if n > 0 { pal::BLACK } else { pal::SHADE }, face).0;
         for (dx, dy, bw, bh) in [(5, 0, 2, 2), (3, 2, 6, 2), (2, 4, 8, 5), (0, 9, 12, 2), (5, 11, 2, 2)] {
-            ui.fill(self.win, ink, bx + 7 + dx, 9 + dy, bw, bh);
+            ui.fill(self.win, ink, bx + if n > 0 { 7 } else { (BELL_W - 12) / 2 } + dx, 9 + dy, bw, bh);
         }
         if n > 0 {
             ui.text(self.win, bx + 23, (h - ui.ch as i32) / 2, pal::BLACK, face, &if n > 9 { "9+".to_string() } else { n.to_string() });
@@ -284,6 +324,37 @@ impl Panel {
         // clock
         ui.bevel(self.win, w - self.clock_w() - 4, 3, self.clock_w(), h - 6, false, pal::FACE);
         ui.text(self.win, w - self.clock_w() - 4 + (self.clock_w() - ui.text_w(&self.clock)) / 2, (h - ui.ch as i32) / 2, pal::BLACK, pal::FACE, &self.clock);
+    }
+
+    /// The row of the menu at some height.
+    fn row_at(&self, x: i32, y: i32) -> Option<usize> {
+        let mut top = 4;
+        for (i, s) in self.items.iter().enumerate() {
+            let h = if s.name.is_empty() { 8 } else { ITEM_H };
+            if (0..MENU_W).contains(&x) && y >= top && y < top + h {
+                return (!s.name.is_empty()).then_some(i);
+            }
+            top += h;
+        }
+        None
+    }
+    fn point_at(&mut self, row: Option<usize>) {
+        if self.menu_open && row != self.hot {
+            self.hot = row;
+            self.draw_menu();
+        }
+    }
+    /// The next row that is not a line between two groups.
+    fn step(&self, by: isize) -> Option<usize> {
+        let n = self.items.len() as isize;
+        let mut i = self.hot.map_or(if by > 0 { -1 } else { n }, |i| i as isize);
+        for _ in 0..n {
+            i = (i + by).rem_euclid(n);
+            if !self.items[i as usize].name.is_empty() {
+                return Some(i as usize);
+            }
+        }
+        None
     }
 
     fn draw_menu(&mut self) {
@@ -301,17 +372,19 @@ impl Panel {
         ui.fill(self.menu, ui.theme.accent, 4, mh - 18, 22, 6);
         ui.fill(self.menu, pal::HOT, 4, mh - 10, 22, 6);
         let mut y = 4;
-        for s in &self.items {
+        for (i, s) in self.items.iter().enumerate() {
             let label = &s.name;
             if label.is_empty() {
                 ui.fill(self.menu, pal::SHADE, 32, y + 3, MENU_W - 38, 1);
                 ui.fill(self.menu, pal::LIGHT, 32, y + 4, MENU_W - 38, 1);
                 y += 8;
             } else {
+                let (fg, bg) = if self.hot == Some(i) { (pal::WHITE, pal::TITLE) } else { (pal::BLACK, pal::FACE) };
+                ui.fill(self.menu, bg, 28, y, MENU_W - 31, ITEM_H);
                 if let Some(p) = self.pics.get(&s.icon) {
-                    p.draw_small(ui, self.menu, 34, y + (ITEM_H - 16) / 2, pal::FACE, s);
+                    p.draw_small(ui, self.menu, 34, y + (ITEM_H - 16) / 2, bg, s);
                 }
-                ui.text(self.menu, 58, y + (ITEM_H - ui.ch as i32) / 2, pal::BLACK, pal::FACE, &label.chars().take(cols).collect::<String>());
+                ui.text(self.menu, 58, y + (ITEM_H - ui.ch as i32) / 2, fg, bg, &Ui::cut(label, cols));
                 y += ITEM_H;
             }
         }
@@ -319,11 +392,14 @@ impl Panel {
 
     fn set_menu(&mut self, open: bool) {
         self.menu_open = open;
+        self.hot = None;
         if open {
             let _ = self.ui.conn.map_window(self.menu);
             let _ = self.ui.conn.configure_window(self.menu, &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE));
             self.hold_mouse(self.menu);
+            self.ui.hold_keys(self.menu, true);
         } else {
+            self.ui.hold_keys(self.menu, false);
             let _ = self.ui.conn.ungrab_pointer(x11rb::CURRENT_TIME);
             let _ = self.ui.conn.unmap_window(self.menu);
         }
@@ -332,7 +408,7 @@ impl Panel {
     /// While a pop-up is open, clicks anywhere else come to it too, so it
     /// can close.
     fn hold_mouse(&self, win: Window) {
-        let _ = self.ui.conn.grab_pointer(true, win, EventMask::BUTTON_PRESS, GrabMode::ASYNC, GrabMode::ASYNC, x11rb::NONE, x11rb::NONE, x11rb::CURRENT_TIME);
+        let _ = self.ui.conn.grab_pointer(true, win, EventMask::BUTTON_PRESS | EventMask::POINTER_MOTION, GrabMode::ASYNC, GrabMode::ASYNC, x11rb::NONE, x11rb::NONE, x11rb::CURRENT_TIME);
     }
 
     fn activate(&self, win: Window) {
@@ -342,6 +418,22 @@ impl Panel {
     fn ask_wm(&self, win: Window, kind: Atom, time: u32) {
         let ev = ClientMessageEvent::new(32, win, kind, [2, time, 0, 0, 0]);
         let _ = self.ui.conn.send_event(false, self.ui.root, EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY, ev);
+    }
+
+    /// Do what a row of the menu says. False when the session should end.
+    fn pick(&mut self, i: usize, right: bool) -> bool {
+        self.set_menu(false);
+        let s = &self.items[i];
+        // the right button changes a shortcut of one's own
+        if right && s.menu {
+            dtui::spawn(&format!("dtapps --edit {}", dtlaunch::quote(&s.command)));
+        } else if s.command == "!quit" {
+            dtchime::play(dtchime::On::Logout);
+            return false;
+        } else {
+            dtui::spawn(&if s.command == "!terminal" { self.ui.theme.terminal() } else { s.command.clone() });
+        }
+        true
     }
 
     /// Returns false when the session should end.
@@ -355,25 +447,8 @@ impl Panel {
                 self.set_menu(false);
                 return true;
             }
-            let mut top = 4;
-            for s in self.items.clone() {
-                let (label, cmd) = (s.name, s.command);
-                let hgt = if label.is_empty() { 8 } else { ITEM_H };
-                if y >= top && y < top + hgt && !label.is_empty() {
-                    self.set_menu(false);
-                    // the right button changes a shortcut of one's own
-                    if e.detail == 3 && s.menu {
-                        dtui::spawn(&format!("dtapps --edit {}", dtlaunch::quote(&cmd)));
-                        break;
-                    }
-                    if cmd == "!quit" {
-                        dtchime::play(dtchime::On::Logout);
-                        return false;
-                    }
-                    dtui::spawn(&if cmd == "!terminal" { self.ui.theme.terminal() } else { cmd });
-                    break;
-                }
-                top += hgt;
+            if let Some(i) = self.row_at(x, y) {
+                return self.pick(i, e.detail == 3);
             }
             return true;
         }

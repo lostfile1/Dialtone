@@ -239,8 +239,8 @@ impl Apps {
                 p.draw(ui, b, 18, y + 4, bg, s);
             }
             let name = if last_is_typed && i + 1 == hits.len() { format!("Use \"{}\" as a command", s.command) } else { s.name.clone() };
-            ui.text(b, 60, y + 4, fg, bg, &name.chars().take(cols).collect::<String>());
-            ui.text(b, 60, y + 5 + ch, if i == self.sel { ui.theme.accent } else { pal::SHADE }, bg, &s.command.chars().take(cols).collect::<String>());
+            ui.text(b, 60, y + 4, fg, bg, &dtui::Ui::cut(&name, cols));
+            ui.text(b, 60, y + 5 + ch, if i == self.sel { ui.theme.accent } else { pal::SHADE }, bg, &dtui::Ui::cut(&s.command, cols));
         }
         for (i, l) in BUTTONS.iter().enumerate() {
             let (x, bw) = self.button_x(i);

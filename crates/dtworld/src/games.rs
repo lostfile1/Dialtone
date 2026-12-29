@@ -422,7 +422,7 @@ impl App {
             self.disc(SIDE + 10, y + 10, 14, if i == 0 { 0xc04038 } else { 0xf4eee0 });
             let who = b.seats[i].clone().unwrap_or_else(|| format!("{label}: free seat"));
             let you = if b.you == Some(i as u8) { " (you)" } else { "" };
-            ui.text(d, SIDE + 34, y + (34 - ch) / 2, pal::BLACK, if on { pal::PAPER } else { pal::FACE }, &format!("{who}{you}").chars().take((200 / ui.cw as i32) as usize).collect::<String>());
+            ui.text(d, SIDE + 34, y + (34 - ch) / 2, pal::BLACK, if on { pal::PAPER } else { pal::FACE }, &dtui::Ui::cut(&format!("{who}{you}"), (200 / ui.cw as i32) as usize));
         }
         for (y, t) in Self::table_buttons(b) {
             ui.button(d, SIDE, y, 230, 26, t, false);
@@ -553,7 +553,7 @@ impl App {
             let y = 46 + i as i32 * (ch * 2 + 3);
             let me = s.key == self.me;
             let nick = s.name.split('#').next().unwrap_or("").to_string();
-            ui.text(d, sx + 8, y, if me { pal::HOT } else { pal::BLACK }, pal::PAPER, &format!("{}. {}", i + 1, nick).chars().take(18).collect::<String>());
+            ui.text(d, sx + 8, y, if me { pal::HOT } else { pal::BLACK }, pal::PAPER, &dtui::Ui::cut(&format!("{}. {}", i + 1, nick), 18));
             ui.text(d, sx + 26, y + ch, if me { pal::HOT } else { pal::SHADE }, pal::PAPER, &s.score.to_string());
         }
     }

@@ -627,11 +627,18 @@ fn walking_far_and_to_the_very_end() {
     let edge = proto::land::EDGE;
     let mut g = Ground::default();
     for x in [1_000_000, -30_000_000, 49_999_900] {
-        say(&mut b, &format!("/warp {x} -{x}").replace("--", ""));
+        let mut x: i32 = x;
+        let y = -x;
+        say(&mut b, &format!("/warp {x} {y}"));
         let mut at = None;
         for _ in 0..200 {
             match b.recv().unwrap() {
                 S2C::Room { players, .. } => at = players.iter().find(|p| p.id == you).map(|p| (p.x, p.y)),
+                // open sea: a little nearer to the middle there will be land
+                S2C::Info { text } if text.contains("only water") => {
+                    x -= x.signum() * 700;
+                    say(&mut b, &format!("/warp {x} {y}"));
+                }
                 m @ S2C::Chunk { .. } => {
                     g.take(&m);
                     if at.is_some_and(|(x, y)| g.at(x + 60, y + 60).is_some() && g.at(x - 60, y - 60).is_some()) {

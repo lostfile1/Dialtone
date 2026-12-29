@@ -1,5 +1,26 @@
 # What's new
 
+## 0.5.1
+
+**Easier on the eye**
+
+- The Dial menu shows which row you are on. The arrow keys, Enter and Esc work in it, and in
+  the menu of the desktop.
+- What is chosen stands out from what isn't, above all in dark themes.
+- Windows open beside the desktop icons, not on top of them, and the chat next to the world.
+- Names too long for their place end in two dots. Files says `Home` and `~/Pictures`
+  where it gave the whole path.
+- The way out of a room has its sign below the door, where nobody stands in front of it.
+
+**Fixed**
+
+- The screen can be locked while a menu is open, and Ctrl+Alt+L is answered at once.
+- With many shortcuts, the Dial menu could be taller than a small screen.
+- Paint and the Furniture Maker fit on a screen of 800 by 600.
+- In the Furniture Maker, a large piece was drawn over the colours.
+- After you hung a picture, it could open again by itself.
+- A window button could show the icon of a program that had been closed.
+
 ## 0.5.0
 
 **On the desktop**
