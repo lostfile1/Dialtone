@@ -9,6 +9,20 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+/// A port that no world here has been on: a visitor remembers the key at an
+/// address, and rightly refuses another one there.
+fn fresh_port() -> u16 {
+    static USED: std::sync::Mutex<Vec<u16>> = std::sync::Mutex::new(vec![]);
+    loop {
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let mut used = USED.lock().unwrap();
+        if !used.contains(&port) {
+            used.push(port);
+            return port;
+        }
+    }
+}
+
 struct World {
     child: Child,
     dir: PathBuf,
@@ -17,7 +31,7 @@ struct World {
 }
 impl World {
     fn start(dir: PathBuf, owner: &str) -> World {
-        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let port = fresh_port();
         std::fs::create_dir_all(&dir).unwrap();
         let addr = format!("127.0.0.1:{port}");
         let child = Command::new(env!("CARGO_BIN_EXE_dialtoned")).current_dir(&dir).args(["--listen", &addr, "--name", "field", "--no-backups", "--owner", owner]).stdout(Stdio::null()).spawn().unwrap();
