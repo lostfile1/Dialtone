@@ -279,6 +279,8 @@ fn nobody_sees_what_is_hidden_in_a_game() {
     for w in [&mut a, &mut b] {
         ask(w, Ask::Look { piece: easel });
         ask(w, Ask::Sit { seat: 0 });
+        // one after the other, as the first to sit down draws first
+        view(w, &|v| matches!(v, View::Sketch { you: Some(_), .. }));
     }
     view(&mut a, &|v| matches!(v, View::Sketch { people, .. } if people.len() == 2));
     ask(&mut a, Ask::Again);
