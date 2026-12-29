@@ -783,7 +783,13 @@ fn boards_that_do_something() {
     pin(&mut b, on, Act::Add { text: "chess".into(), when: now() + 2 });
     pin(&mut b, on, Act::Add { text: "tea".into(), when: at });
     pin(&mut s, on, Act::Look);
-    let v = board(&mut s);
+    // both may not be up yet when we look
+    let v = loop {
+        let v = board(&mut s);
+        if v.lines.len() == 2 {
+            break v;
+        }
+    };
     assert_eq!(v.lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(), ["chess", "tea"]);
     pin(&mut s, on, Act::Mark { id: v.lines[1].id });
     let v = board(&mut s);
