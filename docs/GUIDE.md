@@ -573,6 +573,27 @@ With several screens, the main one has the panel, the icons and the widgets. You
 decides which that is; `xrandr --output NAME --primary` changes it. The size is the same on
 all of them.
 
+### In a window, for testing
+
+`dialtone-window` opens the whole desktop in a window of the one you have. "Dialtone in a
+Window" in its menu does the same. It needs Xephyr: `xserver-xephyr` on Debian and Ubuntu,
+`xorg-server-xephyr` on Arch, `xorg-x11-server-Xephyr` on Fedora.
+
+    dialtone-window                 as "tester"
+    dialtone-window --as anna       as someone else, also beside the first
+    dialtone-window --fresh         forget all about tester first, and be new here
+    dialtone-window --mine          as yourself, with your own key and files
+    dialtone-window --size 1024x768
+    dialtone-window --fullscreen
+
+A test person has a key, settings and a home folder of their own, in
+`~/.local/share/dialtone-window`. Open two with different names to try letters, games and
+locked doors by yourself. With `--mine`, what you change is changed for real; don't use it
+while you are logged in to Dialtone as well.
+
+Dial > Log Out ends it, and so does closing the window. Ctrl+Shift gives the window all the
+keys, such as Alt+Tab, and pressing it again gives them back.
+
 ### Shortcuts to your other programs
 
 Right-click the desktop, or Dial > Add a Shortcut (Ctrl+Alt+A). It lists

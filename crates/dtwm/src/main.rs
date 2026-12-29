@@ -167,6 +167,7 @@ impl Wm {
             if self.ui.other_size() {
                 dtui::begin_again(&[]);
             }
+            self.ui.fill_the_window();
             return self.screens_moved();
         }
         match ev {

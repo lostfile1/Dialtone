@@ -1,5 +1,17 @@
 # What's new
 
+## 0.8.0
+
+**The whole desktop in a window**
+
+- `dialtone-window`, or "Dialtone in a Window" in the menu of the desktop you have, opens
+  all of Dialtone without logging out. It needs Xephyr.
+- It is a test person with a key, settings and files of their own, so nothing of yours is
+  touched. `--as anna` opens one for someone else: two of them can meet in a world.
+  `--fresh` starts over, and `--mine` is you.
+- The window can be resized and maximised.
+- The menu of the desktop no longer goes behind the panel near the bottom.
+
 ## 0.7.0
 
 **For every screen**

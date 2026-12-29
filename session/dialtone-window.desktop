@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=Dialtone in a Window
+Comment=Try the Dialtone desktop as a test person, without logging out
+Exec=/usr/local/bin/dialtone-window
+Terminal=false
+Type=Application
+Categories=System;

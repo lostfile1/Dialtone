@@ -267,7 +267,7 @@ impl Desk {
             None => vec!["Add a shortcut...".into(), "New sticky note".into(), "Widgets and pets...".into(), "Line up icons".into(), "Change background...".into(), "Look & Settings".into()],
         };
         let h = items.len() as i32 * self.row_h() + 8;
-        let (x, y) = self.ui.screen_at(x, y).hold(x, y, MENU_W, h);
+        let (x, y) = self.ui.free(self.ui.screen_at(x, y)).hold(x, y, MENU_W, h);
         let mask = EventMask::EXPOSURE | EventMask::BUTTON_PRESS | EventMask::POINTER_MOTION | EventMask::KEY_PRESS;
         let Ok(win) = self.ui.window(x as i16, y as i16, MENU_W as u16, h as u16, pal::FACE, mask, true) else { return };
         let c = &self.ui.conn;

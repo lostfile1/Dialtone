@@ -5,13 +5,14 @@ all:
 	cargo build --release
 
 install: all
-	install -d $(DESTDIR)$(PREFIX)/bin $(DESTDIR)/usr/share/xsessions
+	install -d $(DESTDIR)$(PREFIX)/bin $(DESTDIR)/usr/share/xsessions $(DESTDIR)/usr/share/applications
 	cd target/release && install -m755 $(BINS) $(DESTDIR)$(PREFIX)/bin/
-	install -m755 session/dialtone-session $(DESTDIR)$(PREFIX)/bin/
+	install -m755 session/dialtone-session session/dialtone-window $(DESTDIR)$(PREFIX)/bin/
 	install -m644 session/dialtone.desktop $(DESTDIR)/usr/share/xsessions/
+	install -m644 session/dialtone-window.desktop $(DESTDIR)/usr/share/applications/
 
-# Try the whole desktop in a window without logging out (needs Xephyr)
+# Try the whole desktop in a window without logging out (needs Xephyr).
+# make try ARGS="--as anna --size 1024x768"
 try: all
-	Xephyr :9 -screen 1024x768 & X=$$!; sleep 1; \
-	cp session/dialtone-session target/release/; \
-	DISPLAY=:9 target/release/dialtone-session; kill $$X
+	cp session/dialtone-session session/dialtone-window target/release/
+	target/release/dialtone-window $(ARGS)

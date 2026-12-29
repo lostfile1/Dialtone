@@ -8,8 +8,8 @@ mkdir -p "dist/$NAME/bin"
 for b in dtwm dtpanel dtdesk dtapps dtworld dtfiles dtsettings dtmail dtfurn dtnote dtpaint dtwidgets dtsaver dtsync dtcal dtbot; do
     cp "target/release/$b" "dist/$NAME/bin/"
 done
-cp session/dialtone-session "dist/$NAME/bin/"
-cp session/install.sh session/dialtone.desktop README.md LICENSE CHANGELOG.md "dist/$NAME/"
+cp session/dialtone-session session/dialtone-window "dist/$NAME/bin/"
+cp session/install.sh session/dialtone.desktop session/dialtone-window.desktop README.md LICENSE CHANGELOG.md "dist/$NAME/"
 cp -r docs examples "dist/$NAME/"
 tar -C dist -czf "dist/$NAME.tar.gz" "$NAME"
 rm -rf "dist/$NAME"

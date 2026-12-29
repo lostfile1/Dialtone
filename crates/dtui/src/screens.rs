@@ -64,6 +64,45 @@ fn tidy(mut v: Vec<(bool, Area)>) -> Vec<Area> {
     out
 }
 
+fn root_size(c: &x11rb::rust_connection::RustConnection, root: Window) -> Option<(u16, u16)> {
+    let g = c.get_geometry(root).ok()?.reply().ok()?;
+    Some((g.width, g.height))
+}
+/// Give its one screen the size that the desktop has.
+fn tell_xephyr(c: &x11rb::rust_connection::RustConnection, root: Window, size: (u16, u16)) -> Option<()> {
+    if root_size(c, root)? != size {
+        return None; // still changing
+    }
+    let (w, h) = size;
+    let r = c.randr_get_screen_resources_current(root).ok()?.reply().ok()?;
+    let (crtc, out) = (*r.crtcs.first()?, *r.outputs.first()?);
+    let now = c.randr_get_crtc_info(crtc, r.config_timestamp).ok()?.reply().ok()?;
+    if (now.width, now.height) == size {
+        return None;
+    }
+    let mode = match r.modes.iter().find(|m| (m.width, m.height) == size) {
+        Some(m) => m.id,
+        None => {
+            let name = format!("window-{w}x{h}"); // the plain name may be taken by the size it began with
+            let m = randr::ModeInfo { width: w, height: h, htotal: w, vtotal: h, dot_clock: w as u32 * h as u32 * 60, name_len: name.len() as u16, ..Default::default() };
+            c.randr_create_mode(root, m, name.as_bytes()).ok()?.reply().ok()?.mode
+        }
+    };
+    let _ = c.randr_add_output_mode(out, mode).ok()?.check(); // it may have it already
+    c.randr_set_crtc_config(crtc, x11rb::CURRENT_TIME, r.config_timestamp, 0, 0, mode, randr::Rotation::ROTATE0, &[out]).ok()?.reply().ok()?;
+    Some(())
+}
+/// "default" is what a server calls a screen of which it knows no more than
+/// that it is there.
+fn in_a_window(ui: &Ui) -> bool {
+    let ask = || {
+        let m = ui.conn.randr_get_monitors(ui.root, true).ok()?.reply().ok()?.monitors;
+        let [m] = &m[..] else { return Some(false) };
+        Some(m.x == 0 && m.y == 0 && ui.conn.get_atom_name(m.name).ok()?.reply().ok()?.name == b"default")
+    };
+    ask().unwrap_or(false)
+}
+
 impl Ui {
     /// Look again at how large the desktop is and which screens it is on.
     pub fn look_at_screens(&mut self) {
@@ -78,7 +117,23 @@ impl Ui {
         };
         let known = self.conn.extension_information("RANDR").ok().flatten().and_then(|_| self.conn.randr_query_version(1, 5).ok()?.reply().ok()).is_some_and(|v| (v.major_version, v.minor_version) >= (1, 5));
         let v = if known { self.conn.randr_get_monitors(self.root, true).ok().and_then(|r| r.reply().ok()).map(|r| tidy(r.monitors.iter().map(of).collect())) } else { None };
+        // Xephyr, which the desktop in a window is on, goes on telling of the
+        // size it began with. Its one screen is always all there is.
+        let v = v.filter(|_| !in_a_window(self));
         self.screens = v.filter(|v| !v.is_empty()).unwrap_or_else(|| vec![Area { x: 0, y: 0, w: self.sw as i32, h: self.sh as i32 }]);
+    }
+    /// In a window whose size was changed, the mouse can't leave the part
+    /// that Xephyr thinks is its screen until it is told. Once the size has
+    /// settled, that is: being told also sets the size of the window. For
+    /// the window manager to do.
+    pub fn fill_the_window(&self) {
+        let (true, Some(size)) = (in_a_window(self), root_size(self.conn.raw(), self.root)) else { return };
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            if let Ok((c, n)) = x11rb::rust_connection::RustConnection::connect(None) {
+                let _ = tell_xephyr(&c, c.setup().roots[n].root, size);
+            }
+        });
     }
     /// The one with the panel and the icons.
     pub fn main(&self) -> Area {

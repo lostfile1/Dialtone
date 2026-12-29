@@ -1,0 +1,120 @@
+#!/bin/sh
+# The whole Dialtone desktop in a window of the desktop you have, for testing.
+# Needs Xephyr. It is someone else than you, with a home folder of their own,
+# unless you say --mine.
+set -u
+usage() {
+    cat <<'T'
+Usage: dialtone-window [options]
+  --as NAME      be this test person (made the first time; "tester" if not said).
+                 Each has a key, settings and files of their own, so two windows
+                 with two names can meet in a world.
+  --mine         be yourself: your own key, settings and files
+  --fresh        forget all about this test person first
+  --size WxH     how large the window begins (1280x800)
+  --fullscreen   fill the screen
+Close the window or choose Dial > Log Out to end it.
+T
+}
+say() {
+    echo "dialtone-window: $1" >&2
+    # started from a menu, there is nowhere else to say it
+    [ -t 2 ] || { command -v notify-send >/dev/null 2>&1 && notify-send "Dialtone in a window" "$1"; }
+    exit 1
+}
+
+WHO=tester MINE= FRESH= SIZE=1280x800 FULL= NAMED=
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --as) [ $# -gt 1 ] || say "--as needs a name"; WHO=$2 NAMED=1; shift ;;
+        --mine) MINE=1 ;;
+        --fresh) FRESH=1 ;;
+        --size) [ $# -gt 1 ] || say "--size needs a size, such as 1280x800"; SIZE=$2; shift ;;
+        --fullscreen) FULL=1 ;;
+        -h|--help) usage; exit 0 ;;
+        *) usage >&2; exit 2 ;;
+    esac
+    shift
+done
+case "$WHO" in ''|*[!A-Za-z0-9_-]*) say "a name has only letters, digits, - and _" ;; esac
+[ "${#WHO}" -le 20 ] || say "a name has 20 letters at most"
+[ -z "$MINE" ] || [ -z "$FRESH$NAMED" ] || say "--mine is you, so --as and --fresh don't go with it"
+W=${SIZE%%x*} H=${SIZE#*x}
+case "$W$H" in *[!0-9]*) W=0 ;; esac
+{ [ "${W:-0}" -ge 800 ] && [ "${H:-0}" -ge 600 ] && [ "$W" -le 16000 ] && [ "$H" -le 16000 ]; } 2>/dev/null ||
+    say "the size is like 1280x800, and 800x600 at least"
+[ -n "${DISPLAY:-}" ] || say "this opens a window, so start it from a desktop"
+command -v Xephyr >/dev/null 2>&1 ||
+    say "Xephyr is needed: install xserver-xephyr (Debian, Ubuntu), xorg-server-xephyr (Arch, Alpine) or xorg-x11-server-Xephyr (Fedora)"
+
+DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+SESSION="$DIR/dialtone-session"
+[ -x "$SESSION" ] || say "dialtone-session is not beside this program"
+
+if [ -z "$MINE" ]; then
+    PEOPLE="${XDG_DATA_HOME:-$HOME/.local/share}/dialtone-window"
+    THEIRS="$PEOPLE/$WHO"
+    mkdir -p "$PEOPLE" && chmod 700 "$PEOPLE" || exit 1
+    exec 9>"$PEOPLE/$WHO.open"
+    flock -n 9 || say "$WHO already has a window open; --as NAME opens one for someone else"
+    [ -z "$FRESH" ] || rm -rf "$THEIRS"
+    if [ ! -d "$THEIRS" ]; then
+        mkdir -p "$THEIRS/.config/dialtone" "$THEIRS/Documents" "$THEIRS/Pictures" "$THEIRS/Music" || exit 1
+        echo "$WHO" > "$THEIRS/.config/dialtone/nick"
+    fi
+fi
+
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/dialtone-window.XXXXXX")" || exit 1
+X= S=
+finish() {
+    trap - EXIT INT TERM HUP
+    [ -z "$S" ] || kill "$S" 2>/dev/null
+    [ -z "$X" ] || { kill "$X" 2>/dev/null; wait "$X" 2>/dev/null; }
+    rm -rf "$TMP"
+}
+trap finish EXIT
+trap 'exit 1' INT TERM HUP
+
+if [ -n "$MINE" ]; then TITLE="Dialtone"; else TITLE="Dialtone - $WHO"; fi
+set -- -screen "${W}x$H" -resizeable
+[ -z "$FULL" ] || set -- -fullscreen
+# only you can reach what is in the window
+if command -v xauth >/dev/null 2>&1; then
+    COOKIE="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+    : > "$TMP/auth"
+    xauth -f "$TMP/auth" add :0 . "$COOKIE" 2>/dev/null
+    set -- "$@" -auth "$TMP/auth"
+fi
+Xephyr -displayfd 3 -noreset -nolisten tcp -name dialtone-window -title "$TITLE" "$@" \
+    3>"$TMP/display" >"$TMP/log" 2>&1 9>&- &
+X=$!
+n=0
+until [ -s "$TMP/display" ]; do
+    kill -0 "$X" 2>/dev/null || { X=; say "the window did not open: $(tail -n 3 "$TMP/log")"; }
+    n=$((n + 1)); [ $n -lt 100 ] || say "the window did not open"
+    sleep 0.1
+done
+DISPLAY=":$(tr -d '\n' < "$TMP/display")"
+if [ -s "$TMP/auth" ]; then
+    xauth -f "$TMP/auth" add "$DISPLAY" . "$COOKIE" 2>/dev/null
+    XAUTHORITY="$TMP/auth"; export XAUTHORITY
+fi
+export DISPLAY
+
+# programs started in there should open in there
+unset WAYLAND_DISPLAY WAYLAND_SOCKET GDK_BACKEND QT_QPA_PLATFORM SESSION_MANAGER DESKTOP_STARTUP_ID XDG_ACTIVATION_TOKEN WINDOWID GDK_SCALE QT_SCALE_FACTOR
+XDG_SESSION_TYPE=x11 XDG_CURRENT_DESKTOP=Dialtone; export XDG_SESSION_TYPE XDG_CURRENT_DESKTOP
+if [ -z "$MINE" ]; then
+    unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_STATE_HOME
+    HOME=$THEIRS; export HOME
+fi
+cd "$HOME" || exit 1
+if command -v dbus-run-session >/dev/null 2>&1; then
+    dbus-run-session -- "$SESSION" 9>&- &
+else
+    "$SESSION" 9>&- &
+fi
+S=$!
+# it ends by Log Out, or by closing the window: then the panel has no screen
+wait "$S"
+S=

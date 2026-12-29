@@ -28,6 +28,9 @@ You need Linux with X11.
 3. Log out and choose "Dialtone" at the login screen, or run `dtworld` in the
    desktop you already use.
 
+To see the whole desktop without logging out, run `dialtone-window`. It opens in a window,
+as a test person who has nothing to do with your own key and files (needs Xephyr).
+
 Then paste the address of a world, or run one yourself as below. A short guide
 shows you round the first time. If text is missing or odd, install the standard X
 fonts (`xfonts-base` on Debian and Ubuntu).
@@ -91,6 +94,7 @@ talking out loud to those near you, daily backups, and tools to keep order.
 | `dialtoned`  | World server, also by itself on a machine without a screen |
 | `dtworld`    | World browser, with a separate chat window |
 | `dtmail`     | Mail: sealed letters, collected from every world you visit |
+| `dialtone-window` | The whole desktop in a window, for testing |
 | `dtwm`       | Window manager |
 | `dtpanel`    | Panel: Dial menu, window buttons, notices, clock |
 | `dtdesk`     | Desktop icons |
@@ -114,6 +118,7 @@ there is no toolkit to install.
     make                      # cargo build --release
     sudo make install         # then choose "Dialtone" at your login screen
     make try                  # or try it inside a window (needs Xephyr)
+    make try ARGS="--as anna" # as someone else, for two at once
     cargo test
 
 ## Taking part
