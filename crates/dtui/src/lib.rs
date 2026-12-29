@@ -11,9 +11,11 @@ pub use x11rb;
 
 mod choose;
 mod icons;
+mod text;
 mod theme;
 pub use choose::*;
 pub use icons::*;
+pub use text::{row_of, rows, Clip, Text};
 pub use theme::*;
 
 pub const PANEL_H: u16 = 30;

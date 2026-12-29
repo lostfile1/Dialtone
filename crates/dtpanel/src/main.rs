@@ -12,30 +12,32 @@ use x11rb::connection::Connection;
 use x11rb::protocol::xproto::*;
 use x11rb::protocol::Event;
 
-const BEFORE: [(&str, &str); 7] = [
+const BEFORE: [(&str, &str); 9] = [
     ("World Browser", "dtworld"),
     ("Mail", "dtmail"),
     ("Calendar", "dtcal"),
     ("Files", "dtfiles"),
+    ("Notepad", "dtnote"),
+    ("Paint", "dtpaint"),
     ("Furniture Maker", "dtfurn"),
     ("Terminal", "!terminal"),
     ("", ""),
 ];
 const AFTER: [(&str, &str); 6] = [("Add a Shortcut...", "dtapps"), ("", ""), ("Look & Settings", "dtsettings"), ("Welcome Tour", "dtworld --tour"), ("", ""), ("Log Out", "!quit")];
 
-fn icon_of(command: &str) -> &'static str {
+fn icon_of(command: &str) -> String {
     match command {
-        "dtworld --tour" => "@book",
-        "!terminal" => "@terminal",
-        "!quit" => "@key",
-        _ => dtui::OURS.iter().position(|o| o.0 == command).map_or("", |i| ["@globe", "@mail", "@calendar", "@folder", "@sofa", "@gear", "@star", "@terminal"][i]),
+        "dtworld --tour" => "@book".into(),
+        "!terminal" => "@terminal".into(),
+        "!quit" => "@key".into(),
+        _ => dtui::OURS.iter().find(|o| o.0 == command).map_or(String::new(), |o| format!("@{}", o.1)),
     }
 }
 
 /// The Dial menu: our own programs, then the user's shortcuts, as many as
 /// fit on the screen.
 fn menu_items(sh: i32) -> Vec<Shortcut> {
-    let own = |v: &[(&str, &str)]| v.iter().map(|(a, b)| Shortcut { name: a.to_string(), command: b.to_string(), icon: icon_of(b).into(), ..Shortcut::default() }).collect::<Vec<_>>();
+    let own = |v: &[(&str, &str)]| v.iter().map(|(a, b)| Shortcut { name: a.to_string(), command: b.to_string(), icon: icon_of(b), ..Shortcut::default() }).collect::<Vec<_>>();
     let mut m = own(&BEFORE);
     let room = ((sh - PANEL_H as i32 - 8 - 3 * 8) / ITEM_H - 10).max(0) as usize;
     m.extend(dtlaunch::load().into_iter().filter(|s| s.menu).take(room));

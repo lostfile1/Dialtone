@@ -328,6 +328,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "dtnote"
+version = "0.4.1"
+dependencies = [
+ "dtui",
+ "x11rb",
+]
+
+[[package]]
+name = "dtpaint"
+version = "0.4.1"
+dependencies = [
+ "dtui",
+ "dtwall",
+ "png 0.17.16",
+ "x11rb",
+]
+
+[[package]]
 name = "dtpanel"
 version = "0.4.1"
 dependencies = [

@@ -35,7 +35,7 @@ pub const ICONS: [(&str, [&str; 16]); 24] = [
 ];
 
 /// Our own programs and their icons.
-pub const OURS: [(&str, &str); 8] = [("dtworld", "globe"), ("dtmail", "mail"), ("dtcal", "calendar"), ("dtfiles", "folder"), ("dtfurn", "sofa"), ("dtsettings", "gear"), ("dtapps", "star"), ("xterm", "terminal")];
+pub const OURS: [(&str, &str); 10] = [("dtworld", "globe"), ("dtmail", "mail"), ("dtcal", "calendar"), ("dtfiles", "folder"), ("dtfurn", "sofa"), ("dtsettings", "gear"), ("dtapps", "star"), ("dtnote", "file"), ("dtpaint", "paint"), ("xterm", "terminal")];
 
 /// Its points, with how solid each is in the top byte.
 pub fn icon(name: &str, t: &Theme) -> Option<[u32; 256]> {
