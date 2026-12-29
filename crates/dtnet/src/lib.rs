@@ -109,6 +109,13 @@ pub fn known_key(addr: &str) -> Option<String> {
     text.lines().filter_map(|l| l.split_once(' ')).find(|(a, _)| *a == addr).map(|(_, k)| k.trim().to_string())
 }
 
+/// Expect this key at an address we haven't been to.
+pub fn expect_key(addr: &str, key: &str) {
+    if known_key(addr).is_none() {
+        remember_key(addr, key);
+    }
+}
+
 fn remember_key(addr: &str, key: &str) {
     if known_key(addr).is_none() {
         let p = config_dir().join("known_worlds");

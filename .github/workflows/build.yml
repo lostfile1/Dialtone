@@ -41,7 +41,8 @@ jobs:
           mkdir try && tar xzf dist/dialtone-server-*.tar.gz -C try && cd try/*/
           sudo ./install.sh
           sudo dialtone-world new main --owner "$(printf 'a%.0s' $(seq 64))" --title "Test Place"
-          sudo dialtone-world new second --owner "$(printf 'b%.0s' $(seq 64))"
+          sudo dialtone-world new second --owner "$(printf 'b%.0s' $(seq 64))" --title "To show" --demo
+          sudo dialtone-world tell second homelist | grep "^library: Dialtone"
           sudo dialtone-world list | tee ../list
           test "$(grep -c ' active$' ../list)" = 2 && grep -q 4041 ../list
           key=$(sudo dialtone-world invite main | cut -d/ -f2)

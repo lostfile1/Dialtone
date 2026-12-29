@@ -82,6 +82,10 @@ fn gift(s: &str) -> Option<Gift> {
 }
 
 impl Bot {
+    /// One that greets, and answers to some words.
+    pub fn host(name: &str, room: &str, at: (i32, i32), look: Look, greet: &str, says: &[(&str, &str)]) -> Bot {
+        Bot { id: FIRST, name: name.into(), by: String::new(), room: room.into(), x: at.0, y: at.1, look, greet: greet.into(), says: says.iter().map(|(w, t)| (w.split(' ').map(String::from).collect(), t.to_string())).collect(), gives: vec![], swaps: vec![], quiz: vec![], prize: None, idle: vec![], wander: false }
+    }
     fn title(&self) -> String {
         format!("{} (bot)", self.name)
     }

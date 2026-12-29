@@ -89,6 +89,18 @@ In `/etc/dialtone/main.conf`; restart the world after a change.
 | `--through ADDR:PORT` | be reached through another world that passes calls on |
 | `--tiles SHEET.png` | the world's own tiles: 128x16, eight 16x16 tiles in the order grass, water, wall, floor, path, tree, sand, flowers. `--tiles none` goes back. See `examples/night-tiles.png` |
 
+### A world to show people
+
+    sudo dialtone-world new demo --owner YOUR_KEY --title "Greenwood" --demo
+
+makes a world for people who have never seen Dialtone: a bot that explains things,
+sample homes of every kind, boards in use, and everyone may make a home. It is a world like
+any other, so all of it can be changed.
+
+To have it in the list of everyone who is new, put its address and key in
+[`worlds.txt`](../worlds.txt) in the project. Programs look at that file once a day, so
+it needs no new release.
+
 ### How many homes and rooms
 
 Rooms are loaded when someone goes in and put away a minute after the last one

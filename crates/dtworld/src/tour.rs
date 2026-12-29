@@ -17,7 +17,7 @@ const STEPS: [(&str, &str); 8] = [
     ("Read a note", "Step on the yellow note in the square. Anything on the ground tells you what it is when you stand on it."),
     ("Say something", "Press Enter, type, and press Enter again. Esc takes you back to walking."),
     ("Go to a home", "Click the board with the list, or press H, and pick one. A door does it too. /home makes one of your own."),
-    ("Try something", "Click the arcade cabinet, a game table, the easel or the jukebox. The calendar and filing cabinet are for sharing with others."),
+    ("Try something", "Click a game table, the easel, the jukebox or one of the boards. In homes there are also arcade games, calendars and shared folders."),
     ("Make it yours", "Press U, choose a piece of furniture, and click where it should go. B lets you paint the ground too."),
     ("Dress up", "Press Tab and change how you look."),
     ("Bring a friend", "Type /invite in the chat. It copies the address of the world you are in, to send to someone."),
@@ -117,7 +117,7 @@ impl App {
         match i {
             NOTE => !s.items.iter().any(|i| i.note.is_some()),
             DOOR => s.doors.is_empty() && !s.can_build,
-            PLAY => !s.furniture.iter().any(|f| matches!(f.kind.as_str(), "arcade" | "checkers" | "chess" | "cards" | "easel" | "jukebox" | "calendar" | "cabinet")),
+            PLAY => !s.furniture.iter().any(|f| matches!(f.kind.as_str(), "arcade" | "checkers" | "chess" | "cards" | "easel" | "jukebox" | "calendar" | "cabinet" | "todo" | "poll" | "noticeboard" | "eventboard")),
             BUILD => !s.can_build,
             _ => false,
         }
@@ -215,7 +215,11 @@ impl App {
         let ch = self.ui.ch as i32;
         let w = 500.min(self.w - 20);
         let cols = ((w - 40) / self.ui.cw as i32) as usize;
-        let lines = dtui::wrap("Dialtone is a desktop and a set of small worlds that people run themselves. There is no company behind it and nothing to sign up for: who you are is a key that was just made on this computer.\n\nEach world is on a server that somebody looks after. If someone sent you an address, have it ready: that is where you'll start.", cols);
+        let start = match self.bookmarks.first() {
+            None => "If someone sent you an address, have it ready: that is where you'll start.".to_string(),
+            Some(b) => format!("If someone sent you an address, start there. If not, {} is open to anyone.", b.1),
+        };
+        let lines = dtui::wrap(&format!("Dialtone is a desktop and a set of small worlds that people run themselves. There is no company behind it and nothing to sign up for: who you are is a key that was just made on this computer.\n\nEach world is on a server that somebody looks after. {start}"), cols);
         let h = ch + 24 + lines.len() as i32 * (ch + 2) + ch + 90;
         ((self.w - w) / 2, (self.h - h) / 2, w, h, lines)
     }

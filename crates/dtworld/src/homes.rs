@@ -4,7 +4,7 @@
 use super::draw::hash;
 use super::lists::{Icon, List, Row};
 use super::*;
-use proto::homes::{slug, Card, House, Plan, Who, ABOUT_MAX, HOUSE_DOOR, HOUSE_H, HOUSE_W, NAME_MAX, ROOFS, WALLS};
+use proto::homes::{slug, STARTS, Card, House, Plan, Who, ABOUT_MAX, HOUSE_DOOR, HOUSE_H, HOUSE_W, NAME_MAX, ROOFS, WALLS};
 use proto::land::{CHUNK, FAR_H, FAR_STEPS, FAR_W, REACH};
 
 const SORTS: [&str; 4] = ["who is in", "name", "newest", "lately used"];
@@ -178,7 +178,7 @@ impl App {
         let name = match &self.screen { Screen::World(s) => s.name.clone(), Screen::Menu => String::new() };
         let title = if self.homes.search.is_empty() { format!("Homes in {name}, by {}", SORTS[self.homes.sort]) } else { format!("Homes with \"{}\"", self.homes.search) };
         let auto = if dtui::setting("directory").as_deref() == Some("off") { "F5: show on arrival" } else { "F5: don't show on arrival" };
-        List { title, rows: self.directory().into_iter().map(|r| r.1).collect(), sel, empty: "Nothing here is called that.", foot: vec!["Type to search   Enter: go there   Left, Right: its rooms   Tab: sort   Esc: close", auto, if self.homes.all.iter().any(|h| h.mine) { "F2: change your home" } else if self.homes.can_make { "F2: make a home here" } else { "Builders can make a home here." }] }
+        List { title, rows: self.directory().into_iter().map(|r| r.1).collect(), sel, empty: "Nothing here is called that.", foot: vec!["Type to search   Enter: go there   Left, Right: its rooms   Tab: sort   Esc: close", "F3: about it, its bell and guestbook", auto, if self.homes.all.iter().any(|h| h.mine) { "F2: change your home" } else if self.homes.can_make { "F2: make a home here" } else { "Builders can make a home here." }] }
     }
     /// True if the key was for the list of homes.
     pub fn homes_key(&mut self, k: Key, sel: usize) -> bool {
@@ -202,6 +202,11 @@ impl App {
             Key::F(2) => {
                 self.overlay = Overlay::None;
                 self.send(C2S::Chat { text: "/home".into() });
+            }
+            Key::F(3) => {
+                if let Some(h) = self.directory().get(sel).map(|r| r.0.split('/').next().unwrap_or("").to_string()).filter(|h| self.homes.all.iter().any(|c| c.name == *h && !c.by.is_empty())) {
+                    self.look_at_home(&h);
+                }
             }
             Key::F(5) => {
                 let off = dtui::setting("directory").as_deref() == Some("off");
@@ -238,6 +243,9 @@ impl App {
         let p = &h.plan;
         let map = matches!(&self.screen, Screen::World(s) if s.land.is_some()) || p.house || !h.new;
         let mut v = vec![("Name", p.name.clone()), ("About it", p.about.clone()), ("Who can come", who_words(p.who).into()), ("House on the map", if p.house { "yes" } else { "no" }.into())];
+        if h.new {
+            v.insert(3, ("Starts as", STARTS[p.like as usize % STARTS.len()].into()));
+        }
         if p.house && map {
             v.push(("Walls", WALLS[p.walls as usize % WALLS.len()].0.into()));
             v.push(("Roof", ROOFS[p.roof as usize % ROOFS.len()].0.into()));
@@ -275,6 +283,7 @@ impl App {
                 match what {
                     "Who can come" => p.who = [Who::Public, Who::Friends, Who::Hidden][step(p.who as u8, 3) as usize],
                     "House on the map" => p.house = !p.house,
+                    "Starts as" => p.like = step(p.like, STARTS.len()),
                     "Walls" => p.walls = step(p.walls, WALLS.len()),
                     "Roof" => p.roof = step(p.roof, ROOFS.len()),
                     "Where" => self.homes.choose = !self.homes.choose,
@@ -310,6 +319,7 @@ impl App {
         let rows = self.plan_rows();
         let sel = sel.min(rows.len() - 1);
         let vx = x + 14 + 19 * cw;
+        let pic = rows.iter().position(|r| r.0 == "House on the map").unwrap_or(3);
         for (i, (name, val)) in rows.iter().enumerate() {
             let ry = y + 2 + i as i32 * rh;
             if i + 1 == rows.len() {
@@ -317,7 +327,7 @@ impl App {
                 continue;
             }
             // the picture of the house stands beside the last lines
-            let rw = if i >= 3 { w - 24 - 190 } else { w - 24 };
+            let rw = if i >= pic { w - 24 - 190 } else { w - 24 };
             let (fg, bg) = if i == sel { (pal::WHITE, ui.theme.title) } else { (pal::BLACK, pal::FACE) };
             ui.fill(b, bg, x + 12, ry, rw, rh - 2);
             ui.text(b, x + 18, ry + 4, fg, bg, name);
@@ -329,7 +339,7 @@ impl App {
         }
         if self.homes.plan.house {
             let p = &self.homes.plan;
-            let (hx, hy) = (x + w - 190, y + 3 * rh);
+            let (hx, hy) = (x + w - 190, y + pic as i32 * rh);
             ui.bevel(b, hx, hy, 176, 5 * rh, false, 0x3c9a44);
             // at three quarters of its size it wouldn't be crisp, so only
             // its front is shown
@@ -502,6 +512,12 @@ impl App {
                 ui.fill(b, glass, wx + a, wy + e, 11, 9);
             }
         }
+        // a letterbox on a post
+        let (px, py) = (x + (h.door - 1) * TS + 14, y + d - 8);
+        ui.fill(b, 0x1c1a18, px + 5, py - 8, 4, 18);
+        ui.fill(b, 0x1c1a18, px, py - 18, 15, 11);
+        ui.fill(b, 0xc8402c, px + 2, py - 16, 11, 7);
+        ui.fill(b, 0xf0ead8, px + 4, py - 14, 7, 2);
         // the door, a step, and whose it is
         let dx = x + h.door * TS;
         let dy = y + d - 46;

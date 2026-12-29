@@ -1,0 +1,7 @@
+# Dialtone: worlds for people who know none yet.
+#
+# One a line: the address with its key, a space, and a name. They are put in
+# the list of someone new, who can take them out again. Nothing depends on this
+# file; every world is as good as any other.
+#
+#   host.example:4040/64-DIGITS-OF-THE-KEY  Greenwood

@@ -10,7 +10,7 @@ themselves.** No accounts, no company, no central server.
 ![A world, its chat and the desktop around it](docs/screenshot.png)
 
 You are a key made on your own computer. Walk about in worlds your friends
-host, make a home there with a house on the map, build and furnish rooms, play checkers, talk out loud, and share
+host, make a home there with a house on the map, ring at your neighbours', build and furnish rooms, play checkers, talk out loud, and share
 folders, documents and calendars. It is a place to be and a tool to use.
 
 ## Try it
@@ -52,7 +52,7 @@ settings and backups. See [running a server](server/README.md).
 | ![Night and rain](docs/screenshot-night.png) | ![The map of a village](docs/screenshot-map.png) |
 | **Day, night and weather**, with bots to talk to | **A village that grows** on land 100 million tiles across |
 | ![The homes in a world](docs/screenshot-homes.png) | ![Locked cabinet](docs/screenshot-locked.png) |
-| **Homes** for everyone or only for friends, with rooms and stairs | **Locks** that even the host can't open |
+| **Homes** for everyone or only for friends, with rooms, stairs, a bell and a guestbook | **Locks** that even the host can't open |
 
 Also: your real files as your inventory, sealed letters and private messages,
 talking out loud to those near you, daily backups, and tools to keep order.

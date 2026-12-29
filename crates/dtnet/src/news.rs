@@ -9,6 +9,31 @@ const ASK: &str = "https://api.github.com/repos/lostfile1/Dialtone/releases/late
 pub const PAGE: &str = "github.com/lostfile1/Dialtone/releases";
 pub const HERE: &str = env!("CARGO_PKG_VERSION");
 const DAY: u64 = 86_400;
+/// Worlds anyone may drop in on, for people who know none yet. The list is a
+/// suggestion that comes with the program, and is looked at anew once a day.
+const LIST: &str = "https://raw.githubusercontent.com/lostfile1/Dialtone/main/worlds.txt";
+const CAME_WITH: &str = include_str!("../../../worlds.txt");
+
+pub struct Starter {
+    pub addr: String,
+    /// so that nobody else can answer for it
+    pub key: String,
+    pub name: String,
+}
+
+fn read_starters(text: &str) -> Vec<Starter> {
+    text.lines().filter(|l| !l.starts_with('#')).filter_map(|l| {
+        let (a, n) = l.split_once(char::is_whitespace)?;
+        let (host, key) = a.split_once('/')?;
+        let ok = key.len() == 64 && key.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) && !host.is_empty() && host.bytes().all(|b| b.is_ascii_alphanumeric() || b".-:[]@".contains(&b));
+        let name = clean_text(n.trim(), 40);
+        (ok && !name.is_empty()).then(|| Starter { addr: parse_addr(host).0, key: key.into(), name })
+    }).take(8).collect()
+}
+/// The worlds suggested to newcomers.
+pub fn starters() -> Vec<Starter> {
+    std::fs::read_to_string(config_dir().join("starters")).ok().map(|s| read_starters(&s)).unwrap_or_else(|| read_starters(CAME_WITH))
+}
 
 fn file() -> PathBuf {
     config_dir().join("newest")
@@ -42,6 +67,9 @@ pub fn check() -> Option<String> {
     // a failure counts too, so that a machine without a network isn't busy
     let v = out.unwrap_or(last);
     let _ = write_file(&file(), &format!("{}\n{v}\n", now()));
+    if let Some(l) = fetch(&std::env::var("DIALTONE_WORLDS").unwrap_or_else(|_| LIST.into())).filter(|l| l.starts_with("# Dialtone")) {
+        let _ = write_file(&config_dir().join("starters"), &l);
+    }
     newer(&v)
 }
 
@@ -58,6 +86,15 @@ fn fetch(url: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_list_to_begin_with() {
+        assert!(CAME_WITH.starts_with("# Dialtone"));
+        // whatever is in the one we ship can be read
+        assert_eq!(read_starters(CAME_WITH).len(), CAME_WITH.lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty()).count());
+        let k = "ab".repeat(32);
+        let l = read_starters(&format!("# Dialtone\nhost.example:4040/{k}  Greenwood\nhost:1/short x\nho st/{k} y\nh;x/{k} z\nh:1/{k}\n"));
+        assert_eq!(l.iter().map(|s| (s.addr.as_str(), s.name.as_str())).collect::<Vec<_>>(), [("host.example:4040", "Greenwood")]);
+    }
     #[test]
     fn which_is_newer() {
         assert_eq!(newer("v99.0.1"), Some("99.0.1".into()));

@@ -27,6 +27,7 @@ together:
   hangs up instead, so check `ver` before sending it something new.
 - 3 added the sky, bots, chess, cards and sketching.
 - 4 added homes and land without end.
+- 5 added boards, guestbooks and doorbells.
 - A saved world has a `format`. A server refuses to open one newer than it
   knows, rather than lose part of it.
 
@@ -42,6 +43,14 @@ checksums of it.
 goes to `home` or `home/room`, or with an empty place to the start. `Houses` and
 `HouseLit` say what stands on the map, and `Far { step }` brings the land as seen from
 above. See [`homes.rs`](../crates/proto/src/homes.rs).
+
+## Boards and doors
+
+`Pin { piece, act }` does something with a board in this room; after `Look` its `View`
+comes each time it changes, until `Leave`. `Door { home, ask }` looks at a home from
+outside, signs its book, rings, or answers a ring. The owner gets `Ring`, or `Missed` when
+they next arrive. `Soon` says that something begins. See
+[`pins.rs`](../crates/proto/src/pins.rs).
 
 ## Reaching a world behind a router
 

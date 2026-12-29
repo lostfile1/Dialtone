@@ -1,8 +1,20 @@
 # What's new
 
-## 0.2.1
+## 0.3.0
 
-What a last check of 0.2.0 found. Whoever runs a server should take this one.
+- **A bell at every door.** Ring at a home that is only for friends, and its owner
+  gets a notice and can let you in. If nobody is in, they hear of it later.
+- **A guestbook in every home**, and a letterbox outside. Click a house to see whose
+  it is, ring, write in the book or leave a letter.
+- **Boards that do something**: things to do, a poll, notices, and what's on. Say you'll
+  come to something and it goes into your own calendar, which reminds you.
+- **Homes can start as** a shop, a library, an arcade, an office or a studio.
+- **A world to show**: `dialtone-world new NAME --owner KEY --demo` makes one with a guide,
+  sample homes and boards already in use.
+- Someone new can find a world to begin with in their list, once there is one in
+  [worlds.txt](worlds.txt).
+
+Whoever runs a server with 0.2.0 should take this one, for what a last check found:
 
 - Laying `/square` in an older world stopped the server if someone was in the old
   house, and could take the walls off a house that stood on the lawn.

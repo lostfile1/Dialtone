@@ -345,6 +345,47 @@ for y in (13, 20):
     d.line((3, y, 12, y), fill=RED2)
 d.line((4, 8, 4, 12), fill=WHT); d.rectangle((2, 29, 13, 30), fill=RED2)
 
+
+def board(w=2):
+    """A window on two posts, as the boards of the square are."""
+    im, d = piece(w, 2)
+    r = w * 16 - 1
+    box(d, 4 if w > 1 else 2, 20, 6 if w > 1 else 4, 31, WOOD2); box(d, r - 6 if w > 1 else r - 4, 20, r - 4 if w > 1 else r - 2, 31, WOOD2)
+    box(d, 0, 2, r, 23, GRY3, lo=GRY); d.rectangle((2, 4, r - 2, 8), fill=VIO2); d.rectangle((r - 5, 5, r - 3, 7), fill=GRY3); d.rectangle((4, 6, 9, 6), fill=WHT)
+    d.rectangle((2, 10, r - 2, 21), fill=WHT)
+    return im, d
+
+
+# to-do board
+im, d = board()
+for i, on in enumerate((1, 1, 0)):
+    y = 11 + i * 4
+    d.rectangle((4, y, 6, y + 2), outline=K)
+    d.line((10, y + 1, 27 - i * 4, y + 1), fill=GRY if on else GRY2)
+    if on:
+        dots(im, GRN, (4, y + 1), (5, y + 2), (6, y), (7, y - 1))
+# poll
+im, d = board(1)
+for x, h, c in ((3, 4, RED), (6, 9, TEAL), (9, 6, YEL2), (12, 3, VIO)):
+    d.rectangle((x, 21 - h, x + 1, 21), fill=c)
+# noticeboard: cork, with papers pinned to it
+im, d = board()
+d.rectangle((2, 10, 29, 21), fill=WOOD3)
+for x, y, c in ((4, 11, WHT), (12, 12, YEL), (20, 11, BLU3)):
+    d.rectangle((x, y, x + 5, y + 7), fill=c); d.line((x + 1, y + 3, x + 4, y + 3), fill=GRY2); d.line((x + 1, y + 5, x + 3, y + 5), fill=GRY2); dots(im, RED, (x + 2, y), (x + 3, y))
+# what's on: a page of a calendar and a clock
+im, d = board()
+for r in range(3):
+    for c in range(4):
+        d.rectangle((4 + c * 3, 11 + r * 4, 5 + c * 3, 12 + r * 4), fill=PNK if (r, c) == (1, 2) else GRY)
+d.ellipse((18, 11, 27, 20), fill=CRM, outline=K); d.line((22, 16, 22, 13), fill=K); d.line((22, 16, 25, 16), fill=K)
+# guestbook on a stand
+im, d = piece(1, 1)
+d.line((7, 9, 7, 14), fill=WOOD2); d.line((8, 9, 8, 14), fill=K); box(d, 4, 13, 11, 15, WOOD2)
+d.polygon([(0, 3), (7, 5), (8, 5), (15, 3), (15, 9), (8, 11), (7, 11), (0, 9)], fill=RED2, outline=K)
+d.polygon([(1, 2), (7, 4), (7, 9), (1, 7)], fill=WHT, outline=K); d.polygon([(8, 4), (14, 2), (14, 7), (8, 9)], fill=WHT, outline=K)
+d.line((3, 4, 5, 5), fill=GRY2); d.line((3, 6, 5, 7), fill=GRY2); d.line((10, 5, 12, 4), fill=GRY2)
+
 ROWS = (len(cells) + 7) // 8
 sheet = Image.new("RGBA", (8 * 48, ROWS * 64), (0, 0, 0, 0))
 for i, c in enumerate(cells):

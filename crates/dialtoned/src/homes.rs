@@ -28,6 +28,11 @@ pub struct Home {
     pub mates: Vec<(String, String)>,
     pub made: u64,
     pub seen: u64,
+    /// its guestbook, and what its owner hasn't heard yet
+    #[serde(default)]
+    pub book: Vec<pins::Note>,
+    #[serde(default)]
+    pub news: Vec<(u64, String)>,
     /// all its rooms, the first one under the name of the home itself
     pub rooms: BTreeMap<String, Kept>,
 }
@@ -85,7 +90,15 @@ impl State {
 
     /// May someone go into this room?
     pub fn may_enter(&self, key: &str, room: &str) -> bool {
-        self.home_of(room).is_none_or(|(_, h)| h.who != Who::Friends || h.owner == key || self.rank(key) > 0 || h.guests.iter().chain(&h.mates).any(|g| g.0 == key))
+        self.home_of(room).is_none_or(|(_, h)| h.who != Who::Friends || h.owner == key || self.rank(key) > 0 || h.guests.iter().chain(&h.mates).any(|g| g.0 == key) || self.let_in(key, first(room)))
+    }
+    /// Say that a door stays shut, and show the bell.
+    pub fn shut_out(&self, id: u32, room: &str) {
+        let n = first(room);
+        self.info(id, &format!("That home is only open to people its owner chose. /knock {n} rings the bell."));
+        if self.clients[&id].ver >= 5 {
+            self.show_porch(id, n);
+        }
     }
     /// How a room of a home is listed: with who made it, if a guest did.
     fn titles(h: &Home) -> Vec<String> {
@@ -216,11 +229,24 @@ impl State {
     fn new_home(&mut self, name: &str, owner: &str, by: &str, mut r: Room) {
         r.at_home = true;
         let kept = Kept { file: fresh_id(), ..Kept::default() };
-        self.world.places.insert(name.into(), Home { id: fresh_id(), owner: owner.into(), by: by.into(), about: String::new(), who: Who::Public, guests: vec![], mates: vec![], made: now(), seen: now(), rooms: BTreeMap::from([(name.to_string(), kept)]) });
+        self.world.places.insert(name.into(), Home { id: fresh_id(), owner: owner.into(), by: by.into(), about: String::new(), who: Who::Public, guests: vec![], mates: vec![], made: now(), seen: now(), book: vec![], news: vec![], rooms: BTreeMap::from([(name.to_string(), kept)]) });
         self.world.rooms.insert(name.into(), r);
         self.homes.written.insert(name.into(), String::new());
         self.homes.changed = true;
         self.settle(name);
+    }
+
+    /// A home that belongs to nobody who can come, to show what one can be.
+    pub fn sample_home(&mut self, name: &str, about: &str, like: u8, walls: u8, roof: u8) {
+        let key = sha256_hex(format!("dialtone-sample|{name}").as_bytes());
+        self.new_home(name, &key, "Dialtone", first_room(name, &key, like));
+        self.world.places.get_mut(name).unwrap().about = about.into();
+        if let Some(r) = self.world.rooms.get_mut(name) {
+            r.items.retain(|i| i.kind != KIND_NOTE);
+        }
+        if let Err(e) = self.build_house(name, None, walls, roof) {
+            println!("{name}: {e}");
+        }
     }
 
     /// Put away rooms that nobody is in.
@@ -285,7 +311,7 @@ impl State {
             return self.info(id, &format!("There is no {} here. H lists the homes and places there are.", clean_text(place, 60)));
         };
         if !self.may_enter(&key, &room) {
-            return self.info(id, "That home is only open to people its owner chose.");
+            return self.shut_out(id, &room);
         }
         if !self.have(&room) {
             return self.info(id, "That room can't be opened just now. Its owner should tell whoever runs this world.");
@@ -326,7 +352,7 @@ impl State {
     fn plan_of(&self, name: &str) -> Plan {
         let h = &self.world.places[name];
         let b = self.world.houses.iter().find(|b| b.house.room == name);
-        Plan { name: name.into(), about: h.about.clone(), who: h.who, house: b.is_some(), walls: b.map_or(0, |b| b.house.walls), roof: b.map_or(0, |b| b.house.roof) }
+        Plan { name: name.into(), about: h.about.clone(), who: h.who, house: b.is_some(), walls: b.map_or(0, |b| b.house.walls), roof: b.map_or(0, |b| b.house.roof), like: 0 }
     }
     pub fn show_plan(&self, id: u32) {
         let c = &self.clients[&id];
@@ -377,14 +403,7 @@ impl State {
             }
         }
         if new {
-            let (mut r, (dx, dy)) = behind((0, -1));
-            r.set_tile(dx, dy, T_FLOOR);
-            r.doors.push(DoorDef { x: dx, y: dy, to: MAIN.into(), tx: 0, ty: 0, stairs: 0, wall: true });
-            r.keepers.push(key.clone());
-            for (i, (kind, x, y)) in [("rug", 6, 4), ("armchair", 6, 4), ("lamp", 9, 3), ("bookshelf", 2, 1), ("plant", 14, 1)].into_iter().enumerate() {
-                r.furniture.push(Furn { id: i as u32 + 1, kind: kind.into(), x, y, flip: false });
-            }
-            r.items.push(WorldItem { x: 10, y: 7, kind: KIND_NOTE, name: "Dialtone".into(), file: None, note: Some(format!("This is your home. U furnishes it and B changes the walls and floor. Beside a wall, /room NAME puts a door in it to a new room. /stairs up adds another level. /home changes who may come in. People find it in the list (H), or at this world's address with /{name} after it. /pickup clears this note away.")), thing: None, by: key.clone() });
+            let r = first_room(&name, &key, plan.like);
             self.new_home(&name, &key, &by, r);
         }
         let h = self.world.places.get_mut(&name).unwrap();
@@ -666,6 +685,19 @@ impl State {
         v.truncate(300);
         serde_json::json!(v)
     }
+}
+
+/// The first room of a new home.
+fn first_room(name: &str, key: &str, like: u8) -> Room {
+    let (mut r, (dx, dy)) = behind((0, -1));
+    r.set_tile(dx, dy, T_FLOOR);
+    r.doors.push(DoorDef { x: dx, y: dy, to: MAIN.into(), tx: 0, ty: 0, stairs: 0, wall: true });
+    r.keepers.push(key.into());
+    for (i, (kind, x, y)) in pins::furnished(like).into_iter().enumerate() {
+        r.furniture.push(Furn { id: i as u32 + 1, kind: kind.into(), x, y, flip: false });
+    }
+    r.items.push(WorldItem { x: 10, y: 7, kind: KIND_NOTE, name: "Dialtone".into(), file: None, note: Some(format!("This is your home. U furnishes it and B changes the walls and floor. Beside a wall, /room NAME puts a door in it to a new room. /stairs up adds another level. /home changes who may come in. Visitors can write in the guestbook. People find it in the list (H), or at this world's address with /{name} after it. /pickup clears this note away.")), thing: None, by: key.into() });
+    r
 }
 
 fn days(secs: u64) -> String {

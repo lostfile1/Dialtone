@@ -6,7 +6,8 @@ CONF=/etc/dialtone
 
 usage() {
     cat <<'U'
-dialtone-world new NAME --owner KEY [--title "What it's called"] [--port N]
+dialtone-world new NAME --owner KEY [--title "What it's called"] [--port N] [--demo]
+                                --demo fills it with samples, for newcomers
 dialtone-world list             every world here, and whether it runs
 dialtone-world invite NAME      the line to send people
 dialtone-world log NAME         what it has said; Ctrl+C to stop looking
@@ -80,8 +81,12 @@ new)
     root; [ $# -gt 0 ] || usage
     n=$1; shift; named "$n"
     [ ! -e "$CONF/$n.conf" ] && [ ! -e "$DATA/$n" ] || fail "there is a world called $n already"
-    title=$n owner= port=
-    while [ $# -gt 1 ]; do
+    title=$n owner= port= demo=
+    while [ $# -gt 0 ]; do
+        case "$1" in
+        --demo) demo=--demo; shift; continue ;;
+        esac
+        [ $# -gt 1 ] || usage
         case "$1" in
         --owner) owner=$2 ;; --title) title=$2 ;; --port) port=$2 ;; *) usage ;;
         esac
@@ -92,7 +97,7 @@ new)
     [ ${#owner} = 64 ] || fail "say whose it is with --owner KEY, the 64 digits that \`dtworld --whoami\` prints"
     choose_port
     install -d -o dialtone -g dialtone -m 700 "$DATA/$n"
-    as_it "$n" --name "$title" --owner "$owner" --init >/dev/null
+    as_it "$n" --name "$title" --owner "$owner" --init $demo >/dev/null
     settle "$n" "$title"
     ;;
 adopt)

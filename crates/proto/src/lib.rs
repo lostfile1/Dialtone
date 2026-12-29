@@ -24,6 +24,7 @@ pub mod doc;
 pub mod furniture;
 pub mod homes;
 pub mod jukebox;
+pub mod pins;
 pub mod sky;
 use furniture::{Furn, FurnDef, Made};
 
@@ -254,7 +255,8 @@ pub struct Portal {
 /// 1: Dialtone 0.1. 2: passes calls on, and skips what it doesn't know.
 /// 3: the sky, bots, chess, cards and sketching.
 /// 4: land without end, homes and houses.
-pub const PROTO: u32 = 4;
+/// 5: boards, guestbooks and doorbells.
+pub const PROTO: u32 = 5;
 fn first() -> u32 {
     1
 }
@@ -341,6 +343,10 @@ pub enum C2S {
     HomeSet { plan: homes::Plan, at: Option<(i32, i32)> },
     /// Go straight to a home or room: `mira/cellar`. Empty for the start.
     Visit { place: String },
+    /// Something with a board that stands in this room.
+    Pin { piece: u32, act: pins::Act },
+    /// Something at the door of a home.
+    Door { home: String, ask: pins::Ask },
     /// Look at the land from above, every so many tiles.
     Far { step: i32 },
     /// At a chess table, card table or easel.
@@ -419,6 +425,14 @@ pub enum S2C {
     Homes { homes: Vec<homes::Card>, can_make: bool },
     /// Our own home as it is, or how a new one could be.
     HomePlan { plan: homes::Plan, new: bool, guests: Vec<String>, rooms: Vec<String> },
+    Pin { view: pins::View },
+    Porch { porch: pins::Porch },
+    /// Someone rings at our door.
+    Ring { home: String, key: String, name: String },
+    /// What happened at our home while we were out: when, and what.
+    Missed { news: Vec<(u64, String)> },
+    /// Something is about to begin, or beginning.
+    Soon { text: String, when: u64, room: String },
     /// Someone is calling. `from` is a made-up address, the same each time
     /// for the same place, so the real one stays between them and us.
     Call { ticket: String, from: std::net::Ipv6Addr },

@@ -411,7 +411,7 @@ fn homes(w: &mut dtnet::Wire) -> Vec<proto::homes::Card> {
     panic!("no list");
 }
 fn plan(name: &str, who: proto::homes::Who) -> C2S {
-    C2S::HomeSet { plan: proto::homes::Plan { name: name.into(), about: "A place".into(), who, house: true, walls: 1, roof: 2 }, at: None }
+    C2S::HomeSet { plan: proto::homes::Plan { name: name.into(), about: "A place".into(), who, house: true, walls: 1, roof: 2, like: 0 }, at: None }
 }
 
 #[test]
@@ -703,6 +703,9 @@ fn nonsense() {
         send(places().map(|(x, y)| C2S::SetTile { x, y, tile: (x & 15) as u8 }).collect());
         send(places().map(|(x, y)| C2S::Move { x, y }).collect());
         send(places().map(|(x, y)| C2S::Place { kind: if x & 1 == 0 { "dial" } else { "nothing" }.into(), x, y, flip: true }).collect());
+        send((0..40).map(|p| C2S::Pin { piece: p, act: proto::pins::Act::Add { text: "x".repeat(999), when: if p & 1 == 0 { u64::MAX } else { now() + 60 } } }).collect());
+        send((0..60).map(|p| C2S::Pin { piece: p, act: proto::pins::Act::Mark { id: p.wrapping_sub(1) } }).collect());
+        send(odd.iter().map(|o| C2S::Door { home: o.to_string(), ask: proto::pins::Ask::Answer { key: o.to_string(), yes: true } }).collect());
         for part in far.chunks(4) {
             send(part.iter().map(|s| C2S::Far { step: *s }).chain([C2S::Homes]).collect());
             send(part.iter().map(|x| C2S::HomeSet { plan: proto::homes::Plan { name: "x-y".into(), about: "z".repeat(900), house: true, walls: 255, roof: 255, ..Default::default() }, at: Some((*x, *x)) }).collect());
@@ -716,4 +719,220 @@ fn nonsense() {
     let mut c = enter(&w.addr, &someone()).unwrap();
     c.send(&C2S::Homes).unwrap();
     hear(&mut c, |m| matches!(m, S2C::Homes { .. }));
+}
+
+fn pin(w: &mut dtnet::Wire, piece: u32, act: proto::pins::Act) {
+    w.send(&C2S::Pin { piece, act }).unwrap();
+}
+/// The next state of the board we are looking at.
+fn board(w: &mut dtnet::Wire) -> proto::pins::View {
+    loop {
+        if let S2C::Pin { view } = w.recv().unwrap() {
+            return view;
+        }
+    }
+}
+fn porch(w: &mut dtnet::Wire) -> proto::pins::Porch {
+    loop {
+        if let S2C::Porch { porch } = w.recv().unwrap() {
+            return porch;
+        }
+    }
+}
+
+#[test]
+fn boards_that_do_something() {
+    use proto::pins::{Act, Kind};
+    let (boss, sam) = (someone(), someone());
+    let mut w = World::new("boards", &["--owner", &boss.public_hex()]);
+    let (mut b, ..) = named(&w, &boss, "boss");
+    let mut s = dtnet::dial(&w.addr, None, Duration::from_secs(5)).unwrap();
+    let S2C::Welcome { furniture, .. } = dtnet::login(&mut s, &w.addr, &sam, &dtnet::Me { nick: "sam".into(), ..Default::default() }, false).unwrap() else { panic!() };
+    let id = |k: &str| furniture.iter().find(|f| f.kind == k).unwrap().id;
+    let (on, notes) = (id("eventboard"), id("noticeboard"));
+
+    // anyone can put up a notice, and take down only their own
+    pin(&mut b, notes, Act::Look);
+    assert_eq!((board(&mut b).kind, on == notes), (Kind::Notices, false));
+    pin(&mut s, notes, Act::Look);
+    assert!(board(&mut s).can);
+    pin(&mut s, notes, Act::Add { text: "lost: one cat".into(), when: 0 });
+    let v = board(&mut b);
+    assert_eq!((v.lines[0].text.as_str(), v.lines[0].mine), ("lost: one cat", true));
+    assert!(v.lines[0].by.starts_with("sam#"));
+    board(&mut s);
+    pin(&mut b, notes, Act::Add { text: "found him".into(), when: 0 });
+    let v = board(&mut s);
+    assert_eq!((v.lines[0].text.as_str(), v.lines[0].mine, v.lines[1].mine), ("found him", false, true));
+    pin(&mut s, notes, Act::Remove { id: v.lines[0].id });
+    news(&mut s, "Only who wrote it");
+    pin(&mut s, notes, Act::Open { on: false });
+    news(&mut s, "Only those who build here");
+    // closed to all but builders
+    pin(&mut b, notes, Act::Open { on: false });
+    assert!(!board(&mut s).can);
+    pin(&mut s, notes, Act::Add { text: "more".into(), when: 0 });
+    news(&mut s, "can write on this one");
+
+    // what is on: only for builders to put up, for anyone to come to
+    let at = now() + 300;
+    pin(&mut s, on, Act::Add { text: "party".into(), when: at });
+    news(&mut s, "can write on this one");
+    pin(&mut b, on, Act::Look);
+    board(&mut b);
+    pin(&mut b, on, Act::Add { text: "long gone".into(), when: 5 });
+    news(&mut b, "still to come");
+    pin(&mut b, on, Act::Add { text: "chess".into(), when: now() + 2 });
+    pin(&mut b, on, Act::Add { text: "tea".into(), when: at });
+    pin(&mut s, on, Act::Look);
+    let v = board(&mut s);
+    assert_eq!(v.lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(), ["chess", "tea"]);
+    pin(&mut s, on, Act::Mark { id: v.lines[1].id });
+    let v = board(&mut s);
+    assert_eq!((v.lines[1].n, v.lines[1].me), (2, true));
+    // it begins, and everyone here is told
+    hear(&mut s, |m| matches!(m, S2C::Soon { text, .. } if text == "chess"));
+
+    // a poll: one vote each, which can be moved
+    b.send(&C2S::Place { kind: "poll".into(), x: 5, y: 20, flip: false }).unwrap();
+    let mut poll = 0;
+    while poll == 0 {
+        if let S2C::Placed { piece } = b.recv().unwrap() {
+            poll = piece.id;
+        }
+    }
+    pin(&mut b, poll, Act::Look);
+    pin(&mut b, poll, Act::Title { text: "Tea or coffee?".into() });
+    pin(&mut b, poll, Act::Add { text: "tea".into(), when: 0 });
+    pin(&mut b, poll, Act::Add { text: "coffee".into(), when: 0 });
+    pin(&mut s, poll, Act::Look);
+    let v = loop {
+        let v = board(&mut s);
+        if v.piece == poll && v.lines.len() == 2 {
+            break v;
+        }
+    };
+    assert_eq!(v.title, "Tea or coffee?");
+    pin(&mut s, poll, Act::Mark { id: v.lines[0].id });
+    assert_eq!(board(&mut s).lines.iter().map(|l| l.n).collect::<Vec<_>>(), [1, 0]);
+    pin(&mut s, poll, Act::Mark { id: v.lines[1].id });
+    assert_eq!(board(&mut s).lines.iter().map(|l| l.n).collect::<Vec<_>>(), [0, 1]);
+
+    // carried elsewhere with all that is on it
+    b.send(&C2S::Unplace { id: poll }).unwrap();
+    b.send(&C2S::Place { kind: "poll".into(), x: 8, y: 20, flip: false }).unwrap();
+    let mut moved = 0;
+    while moved == 0 {
+        if let S2C::Placed { piece } = b.recv().unwrap() {
+            moved = piece.id;
+        }
+    }
+    pin(&mut b, moved, Act::Look);
+    let v = loop {
+        let v = board(&mut b);
+        if v.piece == moved {
+            break v;
+        }
+    };
+    assert_eq!((v.title.as_str(), v.lines[1].n), ("Tea or coffee?", 1));
+
+    // and still there after a restart
+    std::thread::sleep(Duration::from_millis(3300));
+    let port: u16 = w.addr.rsplit(':').next().unwrap().parse().unwrap();
+    w.stop();
+    let w2 = World::at(w.dir.clone(), port, "boards", &["--owner", &boss.public_hex()]);
+    let (mut s, ..) = named(&w2, &sam, "sam");
+    pin(&mut s, moved, Act::Look);
+    assert_eq!(board(&mut s).lines[1].n, 1);
+}
+
+#[test]
+fn ring_and_write_in_the_book() {
+    use proto::homes::Who;
+    use proto::pins::Ask;
+    let (mira, sam) = (someone(), someone());
+    let w = World::new("bell", &["--owner", &mira.public_hex()]);
+    let (mut m, ..) = named(&w, &mira, "mira");
+    m.send(&plan("mira", Who::Friends)).unwrap();
+    assert_eq!(room_of(&mut m), "mira");
+    let (mut s, ..) = named(&w, &sam, "sam");
+    let door = |c: &mut dtnet::Wire, ask| c.send(&C2S::Door { home: "mira".into(), ask }).unwrap();
+
+    // the door stays shut, but there is a bell
+    s.send(&C2S::Visit { place: "mira".into() }).unwrap();
+    let p = porch(&mut s);
+    assert!(!p.open && !p.reads && p.answers && !p.mine);
+    door(&mut s, Ask::Ring);
+    let mut key = String::new();
+    while key.is_empty() {
+        if let S2C::Ring { key: k, home, .. } = m.recv().unwrap() {
+            assert_eq!(home, "mira");
+            key = k;
+        }
+    }
+    assert_eq!(key, sam.public_hex());
+    door(&mut s, Ask::Ring);
+    news(&mut s, "You rang a moment ago");
+    // nobody opens a door that isn't theirs
+    door(&mut s, Ask::Answer { key: key.clone(), yes: true });
+    door(&mut m, Ask::Answer { key: key.clone(), yes: true });
+    assert_eq!(room_of(&mut s), "mira");
+    // it was answered, so it can't be again
+    door(&mut m, Ask::Answer { key, yes: true });
+    news(&mut m, "Nobody is at the door");
+
+    // when nobody is in, what happened waits for them
+    drop(m);
+    std::thread::sleep(Duration::from_millis(400));
+    door(&mut s, Ask::Sign { text: "  nice rug\u{7}  ".into() });
+    let p = porch(&mut s);
+    assert_eq!((p.book[0].text.trim(), p.book[0].mine, p.answers), ("nice rug", true, false));
+    let eve = someone();
+    let (mut e, ..) = named(&w, &eve, "eve");
+    door(&mut e, Ask::Look);
+    // outsiders can write in it, and see only that
+    assert!(porch(&mut e).book.is_empty());
+    door(&mut e, Ask::Sign { text: "hello?".into() });
+    assert_eq!(porch(&mut e).book.len(), 1);
+    door(&mut e, Ask::Ring);
+    news(&mut e, "Nobody is in");
+    door(&mut e, Ask::Remove { id: 1 });
+    porch(&mut e);
+    let (mut m, ..) = named(&w, &mira, "mira");
+    let mut news_of = vec![];
+    while news_of.is_empty() {
+        if let S2C::Missed { news } = m.recv().unwrap() {
+            news_of = news.into_iter().map(|n| n.1).collect();
+        }
+    }
+    assert_eq!(news_of.len(), 3, "{news_of:?}");
+    assert!(news_of[2].starts_with("eve#") && news_of[2].ends_with("rang the bell."));
+    door(&mut m, Ask::Look);
+    let p = porch(&mut m);
+    assert_eq!(p.book.len(), 2);
+    door(&mut m, Ask::Remove { id: p.book[0].id });
+    assert_eq!(porch(&mut m).book.len(), 1);
+}
+
+#[test]
+fn a_world_to_show() {
+    let boss = someone();
+    let w = World::new("demo", &["--owner", &boss.public_hex(), "--demo"]);
+    // the very first to come is greeted, and not mistaken for the guide
+    let (mut c, you, _) = named(&w, &someone(), "new");
+    assert!(hear_from(&mut c, "Pip").contains("Hello new"));
+    let (mut d, ..) = named(&w, &someone(), "next");
+    assert!(hear_from(&mut d, "Pip").contains("Hello next"));
+    c.send(&C2S::Visit { place: String::new() }).unwrap();
+    hear(&mut c, |m| matches!(m, S2C::Room { players, .. } if players.len() == 3 && players.iter().filter(|p| p.id == you).count() == 1));
+    let h = homes(&mut c);
+    assert_eq!(h.len(), 6);
+    assert!(h.iter().all(|h| h.by == "Dialtone"));
+    for (n, piece) in [("arcade", "arcade"), ("office", "todo"), ("library", "bookshelf")] {
+        c.send(&C2S::Visit { place: n.into() }).unwrap();
+        hear(&mut c, |m| matches!(m, S2C::Room { room, furniture, .. } if room == n && furniture.iter().any(|f| f.kind == piece)));
+    }
+    // newcomers make their own there, as whatever they like
+    c.send(&C2S::HomeSet { plan: proto::homes::Plan { name: "mine".into(), house: true, like: 3, ..Default::default() }, at: None }).unwrap();
+    hear(&mut c, |m| matches!(m, S2C::Room { room, furniture, .. } if room == "mine" && furniture.iter().filter(|f| f.kind == "bookshelf").count() == 7));
 }

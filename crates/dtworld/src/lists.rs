@@ -21,6 +21,10 @@ pub enum Overlay {
     /// the directory of homes, and the settings of our own
     Homes(usize),
     Plan(usize),
+    /// a board, a home from outside, and who rings at ours
+    Pin(usize),
+    House(usize),
+    Bell(usize),
     /// a filing cabinet; the earlier versions of a file in it; who shares
     /// it; and choosing whom to add
     Cabinet(usize),
@@ -210,6 +214,9 @@ impl App {
             },
             Overlay::Jukebox(sel) => self.jukebox_list(*sel),
             Overlay::Homes(sel) => self.homes_list(*sel),
+            Overlay::Pin(sel) => self.board_list(*sel),
+            Overlay::House(sel) => self.porch_list(*sel),
+            Overlay::Bell(sel) => self.bell_list(*sel),
             Overlay::Cabinet(sel) => self.cabinet_list(*sel),
             Overlay::CabOld(path, sel) => self.cab_old_list(path, *sel),
             Overlay::CabPeople(sel) => self.cab_people_list(*sel),
@@ -298,7 +305,7 @@ impl App {
     fn set_sel(&mut self, i: usize) {
         match &mut self.overlay {
             Overlay::Bag => self.bag.sel = i,
-            Overlay::GiveTo(s) | Overlay::Person(_, s) | Overlay::Friends(s) | Overlay::Explore(s) | Overlay::Jukebox(s) | Overlay::Homes(s) | Overlay::Cabinet(s) | Overlay::CabOld(_, s) | Overlay::CabPeople(s) | Overlay::CabAdd(s) => *s = i,
+            Overlay::GiveTo(s) | Overlay::Person(_, s) | Overlay::Friends(s) | Overlay::Explore(s) | Overlay::Jukebox(s) | Overlay::Homes(s) | Overlay::Pin(s) | Overlay::House(s) | Overlay::Bell(s) | Overlay::Cabinet(s) | Overlay::CabOld(_, s) | Overlay::CabPeople(s) | Overlay::CabAdd(s) => *s = i,
             Overlay::None | Overlay::Wardrobe(_) | Overlay::Furnish | Overlay::Welcome | Overlay::Map | Overlay::Plan(_) => {}
         }
     }
@@ -308,6 +315,9 @@ impl App {
         let g = self.list_box(&l);
         let top_y = g.y - self.ui.ch as i32 - 14;
         if x < g.x || x >= g.x + g.w || y < top_y || y >= top_y + g.full_h {
+            if matches!(self.overlay, Overlay::Pin(_)) {
+                return self.close_board();
+            }
             self.overlay = Overlay::None;
             return;
         }
@@ -315,7 +325,7 @@ impl App {
         if y >= g.y && y < g.y + g.rows * g.row_h && i < l.rows.len() {
             // first click selects, a click on the selection does it; short
             // menus of actions do it straight away
-            if i == l.sel || matches!(self.overlay, Overlay::Person(..) | Overlay::GiveTo(_) | Overlay::CabAdd(_)) {
+            if i == l.sel || matches!(self.overlay, Overlay::Person(..) | Overlay::Bell(_) | Overlay::GiveTo(_) | Overlay::CabAdd(_)) {
                 self.set_sel(i);
                 self.choose();
             } else {
@@ -476,6 +486,9 @@ impl App {
             }
             Overlay::Jukebox(sel) => self.jukebox_choose(sel),
             Overlay::Homes(sel) => self.homes_choose(sel),
+            Overlay::Pin(sel) => self.board_choose(sel),
+            Overlay::House(sel) => self.porch_choose(sel),
+            Overlay::Bell(sel) => self.bell_choose(sel),
             Overlay::Cabinet(_) | Overlay::CabOld(..) | Overlay::CabPeople(_) | Overlay::CabAdd(_) => self.cabinet_choose(),
             Overlay::Explore(sel) => {
                 if let Some(f) = self.found.get(sel).cloned() {

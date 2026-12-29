@@ -24,7 +24,7 @@ from inside a home copies such an address.
 
 You arrive on the dial in the middle of a paved square. The board on the left
 lists the homes here, the one on the right is a map, and the phone boxes call
-other worlds. Roads lead out to all sides, and the paths of people's houses join
+other worlds. Behind them are what's on, and a noticeboard for everyone. Roads lead out to all sides, and the paths of people's houses join
 them. **Home** on the keyboard, or `/start`, brings you back from anywhere.
 
 A world made with an older version gets the square when its owner types `/square`.
@@ -54,7 +54,8 @@ On the start screen the same things are on F2-F6.
 Anyone: `/who`, `/msg NAME TEXT`, `/r TEXT` (answer the last message),
 `/mail NAME TEXT`, `/friend NAME`, `/send NAME FILE`, `/accept`, `/decline`,
 `/pickup` (clear away something you put down), `/invite` (copy this world's
-address), `/home`, `/start`, `/go HOME`.
+address), `/home`, `/start`, `/go HOME`,
+`/knock HOME`, `/letin NAME`.
 
 At home: `/room NAME`, `/stairs up` or `down`, `/undoor`, `/guest NAME`,
 `/roommate NAME`.
@@ -87,6 +88,8 @@ there. The list also comes up when you arrive; F5 in it turns that off.
 `/home` makes one of your own, or changes it. You choose
 
 - its **name**, and a line about it for the list,
+- what it **starts as**: a living room, an empty room, a shop, a library, an arcade, an
+  office or a studio. All of it can be changed later,
 - **who can come**: everyone, friends only (those you add with `/guest NAME`), or
   not in the list, for people who have its address,
 - **a house on the map**, with its walls and roof. It goes to a free plot in the
@@ -96,6 +99,18 @@ there. The list also comes up when you arrive; F5 in it turns that off.
 Inside, `/room Cellar` makes a room behind the wall you stand beside, and
 `/stairs up` another level. `/roommate NAME` lets a guest make rooms in your home
 too, up to a quarter of what it holds. `/undoor` beside a door takes a room away.
+
+#### At the door
+
+Click a house (or F3 in the list) to see whose it is, go in, leave a letter, or write
+in the guestbook, which also lies inside.
+
+A home for friends only has a **bell**. Its owner, and guests who may make rooms there,
+get a notice with "Let them in". Whoever is let in goes straight inside, and can come
+and go for half an hour. If nobody is in, the owner is told when they are back. Ringing
+is not possible for people the world has muted, and nothing reaches you from those you
+ignore. Everybody can write in the guestbook, but only those who may go in can read
+it, and its owner can take lines out.
 
 In a new world, builders can make homes (`/builder NAME`). `/homes` lets everyone.
 A home holds 32 rooms unless the server says otherwise. All of it is kept on the
@@ -172,6 +187,29 @@ to 3 tiles each way, plus one more in height for tall things. You can use any
 paint program instead. A world keeps up to 400 made pieces, 60 from each
 person. Whoever made one can remove it when no room uses it; the owner can
 remove it at any time, from every room.
+
+### Boards
+
+![A board with things to do](screenshot-boards.png)
+
+Four pieces of furniture (U) that people use together. Click one; it changes
+for everybody who looks at it.
+
+| Piece | What it is for |
+|-------|----------------|
+| To-do board | add things, tick them off |
+| Poll | one vote each, which can be moved |
+| Noticeboard | the newest on top |
+| What's on | things with a day and time |
+
+Type and press Enter to add a line. Delete takes one of yours away. Those who build in
+the room can take away any, choose with F2 whether everyone may write, and give the
+board a title: type it and press F3. What is on a board goes along when you move it.
+
+Press Enter on something that is **on** to say you'll come. It goes into your own
+calendar, which reminds you ten minutes before, also when you are not in Dialtone.
+Press again and it is taken out. Everyone in the world is told when something on the
+square begins; at somebody's home, those who said they would come.
 
 ### Sound and the jukebox
 
@@ -465,6 +503,8 @@ Everything else about you is in `~/.config/dialtone/`.
 - A world remembers up to a million changed tiles of its endless land, and holds 500
   homes (`dialtoned --homes`) of 32 rooms (`--rooms`).
 - Someone with 0.1 can visit, but sees only the first map, without the boards.
+- A board holds 100 lines, a poll 12 answers and a guestbook 100 lines, 10 from one
+  person. Whoever runs the world can read them all.
 - A room holds 400 pieces of furniture. Furniture can be mirrored but not
   turned to face away.
 - Games on a table are forgotten when the world restarts; arcade scores are kept.

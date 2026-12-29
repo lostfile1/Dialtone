@@ -20,10 +20,12 @@ pub enum Fx {
     Crash,
     /// a little more than a second of rain
     Rain,
+    /// the bell at the door of a home: ding, dong
+    Bell,
 }
 
 #[cfg(test)]
-pub const ALL: [Fx; 13] = [Fx::StepSoft, Fx::StepHard, Fx::StepSand, Fx::Door, Fx::Portal, Fx::Thud, Fx::Lift, Fx::Take, Fx::Click, Fx::ToneLow, Fx::ToneHigh, Fx::Crash, Fx::Rain];
+pub const ALL: [Fx; 14] = [Fx::StepSoft, Fx::StepHard, Fx::StepSand, Fx::Door, Fx::Portal, Fx::Thud, Fx::Lift, Fx::Take, Fx::Click, Fx::ToneLow, Fx::ToneHigh, Fx::Crash, Fx::Rain, Fx::Bell];
 
 fn noise(i: usize, salt: u32) -> f32 {
     let mut h = (i as u32).wrapping_add(salt).wrapping_mul(0x9e3779b1);
@@ -48,6 +50,7 @@ pub fn render(fx: Fx) -> Vec<f32> {
         Fx::ToneLow | Fx::ToneHigh => 0.14,
         Fx::Crash => 0.4,
         Fx::Rain => 2.2,
+        Fx::Bell => 1.3,
     };
     let n = (secs * sr) as usize;
     let mut low = 0.0f32;
@@ -84,6 +87,10 @@ pub fn render(fx: Fx) -> Vec<f32> {
             Fx::Crash => hush(2400.0 - 2000.0 * x, 8) * 1.1 * (1.0 - x) + (110.0 * (1.0 - x * 0.5) * t * TAU).sin() * 0.3 * (1.0 - x),
             // fades in and out over half its length, so one runs into the next
             Fx::Rain => (hush(1800.0, 9) * 0.5 + noise(i, 10) * 0.03) * (x * std::f32::consts::PI).sin().powi(2),
+            Fx::Bell => {
+                let hit = |f: f32, u: f32| if u < 0.0 { 0.0 } else { ((f * u * TAU).sin() + (f * 2.76 * u * TAU).sin() * 0.25 * (-u * 6.0).exp()) * (-u * 4.5).exp() * 0.45 };
+                hit(659.0, t) + hit(523.0, t - 0.45)
+            }
             Fx::Lift => ((160.0 + 500.0 * x) * t * TAU).sin() * 0.35 * (x * std::f32::consts::PI).sin(),
             Fx::Take => {
                 let f = if t < 0.09 { 659.0 } else { 988.0 };

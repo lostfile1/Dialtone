@@ -13,6 +13,7 @@ mod draw;
 mod files;
 mod furnish;
 mod games;
+mod boards;
 mod homes;
 mod lists;
 mod music;
@@ -113,12 +114,14 @@ enum News {
     Peek(String, dtnet::Peek),
     PeekDone,
     Newer(String),
+    Starters,
 }
 
 struct App {
     voice: voice::Voice,
     sky: sky::Sky,
     homes: homes::Homes,
+    boards: boards::Boards,
     /// the version that is out, if it is newer than this
     newer: Option<String>,
     /// the last thing a world told us before hanging up
@@ -345,7 +348,7 @@ fn main() -> Res<()> {
     let furnish = furnish::Furnish::new(&ui, win)?;
     let (news_tx, news_rx) = channel();
     let mut app = App {
-        voice: voice::Voice::new(&keys), sky: sky::Sky::new(&ui, win)?, homes: Default::default(), newer: None, bye: None, leaving: None, tour: tour::Tour::default(), cab: cabinet::Cab::default(), addr: String::new(),
+        voice: voice::Voice::new(&keys), sky: sky::Sky::new(&ui, win)?, homes: Default::default(), boards: Default::default(), newer: None, bye: None, leaving: None, tour: tour::Tour::default(), cab: cabinet::Cab::default(), addr: String::new(),
         games: games::Games::new(&ui, &keys)?, sound: music::Sound::new(), a_reload: ui.atom("_DT_RELOAD"), chat, desk, furnish, log: vec![], alerts: vec![], heard: (0, Instant::now()), pos: (44, 58),
         ui, win, buf, w, h, ident, me, nick: dtnet::nick(), screen: Screen::Menu, bookmarks: dtnet::bookmarks(), friends: dtnet::friends(), whereabouts: vec![],
         share: dtui::setting("share").as_deref() == Some("on"), sel: 0, input: String::new(), msg: String::new(), frame: 0, look: Look::default(), sprite: None,
@@ -357,6 +360,7 @@ fn main() -> Res<()> {
         app.set_picture(true);
     }
     app.peek();
+    app.offer_starters();
     app.ask_news();
     app.tour.resume();
     app.old_world();
@@ -564,6 +568,7 @@ impl App {
                 self.voice_arrived();
                 self.furniture_moved_on();
                 self.homes_arrived(place);
+                self.boards_moved_on();
                 let h = self.holding.clone();
                 self.hold(h);
             }
@@ -681,6 +686,24 @@ impl App {
 
     // ---- background work ----
 
+    /// Worlds a newcomer can begin with go in the list once. Who takes one
+    /// out again doesn't get it back.
+    fn offer_starters(&mut self) {
+        let told = dtui::setting("offered").unwrap_or_default();
+        let new: Vec<_> = dtnet::news::starters().into_iter().filter(|s| !told.split(',').any(|k| k == &s.key[..16])).collect();
+        if new.is_empty() {
+            return;
+        }
+        for s in &new {
+            dtnet::expect_key(&s.addr, &s.key);
+            if !self.bookmarks.iter().any(|b| b.0 == s.addr) {
+                self.bookmarks.push((s.addr.clone(), s.name.clone()));
+            }
+        }
+        let all: Vec<String> = told.split(',').filter(|k| !k.is_empty()).map(String::from).chain(new.iter().map(|s| s.key[..16].to_string())).collect();
+        dtui::set_setting("offered", &all.join(","));
+        dtnet::save_bookmarks(&self.bookmarks);
+    }
     /// Has a newer Dialtone come out?
     fn ask_news(&mut self) {
         if dtui::setting("news").as_deref() == Some("off") {
@@ -691,6 +714,7 @@ impl App {
             if let Some(v) = dtnet::news::check() {
                 let _ = tx.send(News::Newer(v));
             }
+            let _ = tx.send(News::Starters);
         });
     }
     /// The first version kept a world of one's own on this computer. It is
@@ -759,6 +783,7 @@ impl App {
                 News::ExploreDone => self.exploring = false,
                 News::PeekDone => self.peeking = false,
                 News::Newer(v) => self.newer = Some(v),
+                News::Starters => self.offer_starters(),
                 News::Peek(addr, p) => {
                     // friends who have turned up since we last looked
                     for k in p.friends.iter().filter(|k| !self.whereabouts.iter().any(|(o, _)| o == *k)) {
@@ -871,6 +896,7 @@ impl App {
                     self.sound_here(dtsound::Fx::Door, 0.55);
                     self.games_left_behind();
                     self.cab.moved_on();
+                    self.boards_moved_on();
                 }
             }
             S2C::Chat { from, .. } if s.players.values().any(|p| p.name == from && self.voice.ignores(&p.key)) => {}
@@ -967,6 +993,7 @@ impl App {
             }
             m @ (S2C::Board { .. } | S2C::Drawn { .. } | S2C::Erased { .. } | S2C::Wiped { .. } | S2C::Doc { .. } | S2C::Edited { .. } | S2C::Cursor { .. } | S2C::Seats { .. } | S2C::ThingGone { .. } | S2C::History { .. } | S2C::Version { .. }) => self.desk_msg(m),
             m @ (S2C::Placed { .. } | S2C::Unplaced { .. } | S2C::Catalogue { .. } | S2C::Uploaded { .. } | S2C::Discarded { .. } | S2C::Made { .. }) => self.furn_msg(m),
+            m @ (S2C::Pin { .. } | S2C::Porch { .. } | S2C::Ring { .. } | S2C::Missed { .. } | S2C::Soon { .. }) => self.boards_msg(m),
             m @ (S2C::Land | S2C::Chunk { .. } | S2C::Far { .. } | S2C::Houses { .. } | S2C::HouseLit { .. } | S2C::Homes { .. } | S2C::HomePlan { .. }) => self.homes_msg(m),
             S2C::Sky { outdoors, minute, pace, weather } => self.sky_msg(outdoors, minute, pace, weather),
             m @ (S2C::Club { .. } | S2C::Table { .. } | S2C::TableGone | S2C::Coin { .. } | S2C::Scores { .. }) => self.game_msg(m),
@@ -1144,6 +1171,14 @@ impl App {
         }
         if let Overlay::Plan(row) = self.overlay {
             return self.plan_key(row, k);
+        }
+        let ours = match self.overlay {
+            Overlay::Pin(sel) => self.board_key(k, sel),
+            Overlay::House(sel) => self.porch_key(k, sel),
+            _ => false,
+        };
+        if ours {
+            return;
         }
         if let Overlay::Homes(sel) = self.overlay {
             if self.homes_key(k, sel) {
@@ -1420,6 +1455,14 @@ impl App {
                 s.path = path.into();
             }
             return self.open_cabinet(piece);
+        }
+        if let Some((piece, kind)) = self.board_at(tx, ty) {
+            return self.use_board(piece, &kind);
+        }
+        // a house, anywhere but its door
+        if let Some(h) = s.houses.iter().find(|h| h.covers(tx, ty) && (tx, ty) != (h.x + h.door, h.y + h.h - 1)) {
+            let n = h.room.clone();
+            return self.look_at_home(&n);
         }
         // the boards and phone boxes of the square
         if let Some(f) = s.furniture.iter().find(|f| matches!(f.kind.as_str(), "homeboard" | "mapboard" | "phonebox") && (f.x..f.x + if f.kind == "phonebox" { 1 } else { 2 }).contains(&tx) && (ty == f.y || ty == f.y - 1)) {

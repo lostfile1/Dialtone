@@ -62,7 +62,13 @@ pub struct Plan {
     pub house: bool,
     pub walls: u8,
     pub roof: u8,
+    /// what a new one starts as, of STARTS
+    #[serde(default)]
+    pub like: u8,
 }
+
+/// What a new home can start as.
+pub const STARTS: [&str; 7] = ["a living room", "an empty room", "a shop", "a library", "an arcade", "an office", "a studio"];
 
 /// A line of the directory.
 #[derive(Serialize, Deserialize, Clone, Debug)]

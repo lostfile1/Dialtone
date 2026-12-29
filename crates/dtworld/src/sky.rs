@@ -93,7 +93,7 @@ impl App {
                 "lamp" | "fireplace" => 8,
                 "phonebox" => 7,
                 "fountain" => 6,
-                "homeboard" | "mapboard" => 6,
+                "homeboard" | "mapboard" | "eventboard" | "noticeboard" => 6,
                 "jukebox" | "arcade" | "tv" | "computer" | "fishtank" => 4,
                 _ => return None,
             };
