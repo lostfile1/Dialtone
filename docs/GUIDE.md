@@ -231,6 +231,15 @@ paint program instead. A world keeps up to 400 made pieces, 60 from each
 person. Whoever made one can remove it when no room uses it; the owner can
 remove it at any time, from every room.
 
+#### For the seasons
+
+**Seasons** in the furniture window has 34 pieces for spring, summer, autumn and winter. They
+can be used all year. Lights, stockings and paper lanterns hang on a wall: put them down
+right in front of it. The tree, lanterns, pumpkin and candles give light at night. You can sit
+in the paddling pool.
+
+![A room for each season](screenshot-seasons.png)
+
 #### Swap shelves and picture frames
 
 A **swap shelf** holds themes, cursors and icons. Anyone can leave one of theirs (**P**) and
@@ -494,8 +503,9 @@ read it, and is collected the next time they check that world.
 
 Dial > Look & Settings, or right-click the desktop. Everything changes at once.
 
-- **Themes:** 18, light and dark. The arrow keys go through them.
-- **Background:** scenes and patterns in the colours of your theme, or a PNG or JPEG
+- **Themes:** 26, light and dark, 8 of them for a season. The arrow keys go through them.
+- **Background:** scenes and patterns in the colours of your theme, six for a time of the
+  year (press Seasons), or a PNG or JPEG
   of yours: filled, whole, stretched, centred or tiled. In Files, select a picture and
   press Background.
 - **Colours:** change any colour of the theme you have. The first change makes a
@@ -535,7 +545,7 @@ In Look & Settings > Extras. Drag one by its title.
 ### Screensaver and lock
 
 In Look & Settings > Screen: which one, and after how many minutes. "World" shows the
-world you are in as it goes on. **Ctrl+Alt+L** locks the screen once you have chosen a
+world you are in as it goes on; Petals, Fireflies, Leaves and Snow are for the seasons. **Ctrl+Alt+L** locks the screen once you have chosen a
 passphrase there, and the screensaver can lock it as well.
 
 The lock keeps out people who pass by. It doesn't protect your files from someone who can

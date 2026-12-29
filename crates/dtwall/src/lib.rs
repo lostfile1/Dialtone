@@ -39,7 +39,9 @@ pub const PATTERNS: [(&str, &str, [u8; 8]); 10] = [
     ("zigzag", "Zigzag", [0b10000001, 0b01000010, 0b00100100, 0b00011000, 0b00000000, 0b00000000, 0b00000000, 0b00000000]),
     ("plus", "Crosses", [0b00010000, 0b00111000, 0b00010000, 0b00000000, 0b00000001, 0b10000011, 0b00000001, 0b00000000]),
 ];
-pub const SCENES: [(&str, &str); 6] = [("horizon", "Horizon"), ("hills", "Hills"), ("city", "City"), ("dial", "Dial"), ("space", "Space"), ("clouds", "Clouds")];
+/// the first of those for a season
+const SEASONAL: usize = 6;
+pub const SCENES: [(&str, &str); 12] = [("horizon", "Horizon"), ("hills", "Hills"), ("city", "City"), ("dial", "Dial"), ("space", "Space"), ("clouds", "Clouds"), ("spring", "Spring"), ("beach", "Beach"), ("autumn", "Autumn"), ("haunted", "Haunted"), ("snow", "Snow"), ("fireworks", "New Year")];
 
 /// A picture bigger than this is not opened: points, and bytes on disk.
 const POINTS_MAX: usize = 80_000_000;
@@ -72,6 +74,10 @@ impl Wall {
             }
         };
         set_setting("wall", &kind);
+    }
+    /// Is it for one season only?
+    pub fn seasonal(&self) -> bool {
+        matches!(self, Wall::Scene(i) if *i >= SEASONAL)
     }
     /// Everything there is but pictures.
     pub fn all() -> Vec<(Wall, &'static str)> {
@@ -167,6 +173,277 @@ impl Canvas {
                 let d = dice(x, y);
                 if d % one_in == 0 {
                     self.set(x, y, c[(d >> 12) as usize % c.len()]);
+                }
+            }
+        }
+    }
+}
+
+/// One for each time of the year, in colours of its own with a little of the
+/// theme's.
+fn season(c: &mut Canvas, which: usize, t: &Theme) {
+    let (w, h) = (c.w, c.h);
+    let own = |x: u32| mix(x, t.desk, 0.1);
+    let hill = |c: &mut Canvas, at: f32, up: f32, by: f32, col: u32| {
+        for x in 0..w {
+            let f = x as f32 / h as f32;
+            let y = (h as f32 * (at + up * (f * 2.1 + by).sin() + up * 0.4 * (f * 5.3 + by * 3.0).sin())) as i32;
+            c.block(x, y, 1, h - y, col);
+        }
+    };
+    // a round tree: trunk, then heaps of leaves with the light from the left
+    let tree = |c: &mut Canvas, x: i32, y: i32, r: i32, cols: [u32; 3], n: i32| {
+        c.block(x - r / 7, y - r, (r / 4).max(2), r, own(0x5a3a26));
+        for (pass, col) in cols.iter().enumerate() {
+            for q in 0..8 {
+                let d = dice(n * 31 + q, 5);
+                let a = q as f32 * 0.9;
+                // seven round one in the middle
+                let out = if q == 7 { 0.0 } else { r as f32 };
+                let (dx, dy) = ((a.cos() * out * 0.55) as i32, (a.sin() * out * 0.38) as i32);
+                let s = r * (9 + (d % 4) as i32) / 24;
+                c.disc(x + dx - pass as i32 * r / 9, y - r * 3 / 2 + dy - pass as i32 * r / 9, s - pass as i32 * r / 9, |a, b| (pass == 0 || dice(a + q * 40, b + n) % 5 > pass as u32).then_some(*col));
+            }
+        }
+    };
+    let house = |c: &mut Canvas, x: i32, y: i32, s: i32, wall: u32, roof: u32, lit: u32, snow: bool| {
+        c.block(x, y - s, s * 3 / 2, s, wall);
+        for r in 0..s * 3 / 4 {
+            c.block(x - 2 + r, y - s - r, s * 3 / 2 + 4 - 2 * r, 1, if snow && r % (s * 3 / 4) > 1 { own(0xf4f8fc) } else { roof });
+        }
+        c.block(x + s / 5, y - s * 3 / 4, s / 3, s / 3, lit);
+        c.block(x + s * 7 / 8, y - s * 2 / 3, s / 3, s * 2 / 3, roof);
+    };
+    match which {
+        // spring: hills, and cherry trees in blossom
+        0 => {
+            c.sky(h * 7 / 10, own(0x7cc0ec), own(0xfce4ec));
+            for n in 0..5 {
+                let d = dice(n, 77);
+                let (x, y) = ((d % w.max(1) as u32) as i32, h * (8 + n * 7) / 100);
+                for q in 0..4 {
+                    c.disc(x + q * 7, y, 6 - (q - 1).abs() * 2, |_, b| (b < 2).then_some(0xffffff));
+                }
+            }
+            hill(c, 0.60, 0.05, 0.4, own(0x9ccc8c));
+            hill(c, 0.70, 0.04, 2.2, own(0x74b464));
+            let pink = [own(0xc86c98), own(0xf0a0c0), own(0xffd4e4)];
+            tree(c, w * 16 / 100, h * 82 / 100, h * 17 / 100, pink, 1);
+            tree(c, w * 34 / 100, h * 76 / 100, h * 9 / 100, pink, 2);
+            hill(c, 0.82, 0.03, 4.0, own(0x4c9848));
+            tree(c, w * 80 / 100, h * 94 / 100, h * 26 / 100, pink, 3);
+            for y in h * 84 / 100..h {
+                for x in 0..w {
+                    let d = dice(x, y);
+                    if d % 90 == 0 {
+                        c.block(x, y, 2, 2, [0xffffff, 0xf8d848, 0xf49cc0, 0xe85c78][(d >> 9) as usize % 4]);
+                    }
+                }
+            }
+            for n in 0..90 {
+                let d = dice(n, 3);
+                c.block((d % w.max(1) as u32) as i32, ((d >> 12) % h.max(1) as u32) as i32, 2, 1, pink[1 + n as usize % 2]);
+            }
+        }
+        // summer: the sea in the afternoon
+        1 => {
+            c.sky(h / 2, own(0x3c9ce0), own(0xd4f0f8));
+            c.disc(w * 78 / 100, h * 16 / 100, h * 8 / 100, |_, _| Some(0xfff0a0));
+            let line = h / 2;
+            for y in line..h * 76 / 100 {
+                for x in 0..w {
+                    let v = (y - line) as f32 / (h * 26 / 100).max(1) as f32;
+                    let p = dither(own(0x1c78b0), own(0x4cc4cc), v, x as usize, y as usize);
+                    c.set(x, y, if dice(x / 7, y) % 23 == 0 { 0xd8f4f8 } else { p });
+                }
+            }
+            for x in 0..w {
+                let f = x as f32 / h as f32;
+                let y = (h as f32 * (0.74 + 0.012 * (f * 6.0).sin() + 0.02 * (f * 1.7).cos())) as i32;
+                c.block(x, y, 1, 3, 0xf4fcfc);
+                c.block(x, y + 3, 1, 5, own(0xd0b478));
+                c.block(x, y + 8, 1, h, own(0xecd49c));
+            }
+            // a sail far out
+            let (x, y, s) = (w * 30 / 100, line + 5, h * 9 / 100);
+            for r in 0..s {
+                c.block(x - r / 2, y - s - 2 + r, r / 2, 1, 0xffffff);
+                c.block(x + 2, y - s - 2 + r, r / 3, 1, own(0xe85840));
+            }
+            c.block(x - s / 2, y, s, 3, own(0x7a3c20));
+            // an umbrella, and who was here left a towel
+            let (x, y, r) = (w * 22 / 100, h * 90 / 100, h * 14 / 100);
+            c.block(x, y - r, 2, r + 3, 0xf4f0e0);
+            c.disc(x + 1, y - r, r, |a, b| (b < 0).then_some([own(0xd83c34), 0xf8f4ea, own(0xf0b830), 0xf8f4ea, own(0xd83c34)][(((a + r) * 5 / (2 * r + 1)) as usize).min(4)]));
+            for q in 0..5 {
+                c.block(x + r / 2 + q * 5, y + 1, 5, h * 4 / 100, if q % 2 == 0 { own(0x2c8cc0) } else { 0xf8f4ea });
+            }
+            for n in 0..200 {
+                let d = dice(n, 12);
+                c.set((d % w.max(1) as u32) as i32, h * 80 / 100 + ((d >> 14) % (h as u32 / 5).max(1)) as i32, own(0xc8a868));
+            }
+        }
+        // autumn: a wood by a road
+        2 => {
+            c.sky(h * 7 / 10, own(0xe89858), own(0xfce8c0));
+            c.disc(w * 36 / 100, h * 44 / 100, h * 9 / 100, |_, _| Some(0xfff4c8));
+            hill(c, 0.58, 0.05, 1.0, own(0xb87848));
+            let kinds = [[0x8c3818, 0xd86828, 0xf49c40], [0x7c1c1c, 0xb83428, 0xe06038], [0xa87018, 0xe0a830, 0xf8d870], [0x6c4418, 0x9c6c28, 0xc89840]].map(|k| k.map(own));
+            for n in 0..(w * 14 / h.max(1)).min(60) {
+                let d = dice(n, 41);
+                tree(c, n * h / 13 + (d % 9) as i32, h * (69 + (d >> 8) as i32 % 5) / 100, h * (6 + (d >> 5) as i32 % 4) / 100, kinds[(d >> 13) as usize % 4], n);
+            }
+            hill(c, 0.72, 0.02, 3.0, own(0xa06830));
+            // the road goes back between the fields
+            for y in h * 73 / 100..h {
+                let v = (y - h * 73 / 100) as f32 / (h * 27 / 100).max(1) as f32;
+                let half = (h as f32 * (0.015 + 0.16 * v)) as i32;
+                let mid = w / 2 + ((v * 3.0).sin() * h as f32 * 0.10) as i32;
+                c.block(mid - half, y, 2 * half, 1, own(if y % 5 == 0 { 0xc49c68 } else { 0xd4b080 }));
+            }
+            tree(c, w * 12 / 100, h * 95 / 100, h * 25 / 100, kinds[0], 91);
+            tree(c, w * 88 / 100, h * 90 / 100, h * 21 / 100, kinds[2], 92);
+            for n in 0..500 {
+                let d = dice(n, 8);
+                let y = h * 74 / 100 + ((d >> 14) % (h as u32 / 4).max(1)) as i32;
+                c.block((d % w.max(1) as u32) as i32, y, 2, 1, kinds[(d >> 9) as usize % 4][1 + (d >> 20) as usize % 2]);
+            }
+        }
+        // a house on a hill, late in October
+        3 => {
+            c.sky(h, own(0x140a24), own(0x7c3018));
+            c.stars(h / 2, &[0xf4ecd8, 0xc8a0e0], 420);
+            c.disc(w * 64 / 100, h * 30 / 100, h * 15 / 100, |x, y| Some(if dice(x / 5, y / 4) % 9 == 0 { 0xecc070 } else { 0xf8d888 }));
+            hill(c, 0.80, 0.05, 2.6, 0x1c1024);
+            let (x, y, s) = (w * 60 / 100, h * 77 / 100, h * 15 / 100);
+            let dark = 0x0c0612;
+            c.block(x, y - s, s * 3 / 2, s * 3 / 2, dark);
+            c.block(x + s, y - s * 9 / 5, s / 2, s * 2, dark);
+            c.block(x - s / 3, y - s * 13 / 10, s / 2, s * 2, dark);
+            for r in 0..s / 2 {
+                c.block(x + s - 3 + r * (s / 2 + 6) / s, y - s * 9 / 5 - r, (s / 2 + 6) - 2 * r * (s / 2 + 6) / s, 1, dark);
+                c.block(x - s / 3 - 3 + r * (s / 2 + 6) / s, y - s * 13 / 10 - r, (s / 2 + 6) - 2 * r * (s / 2 + 6) / s, 1, dark);
+                c.block(x - 2 + r, y - s - r / 2, s * 3 / 2 + 4 - 2 * r, 1, dark);
+            }
+            for (a, b) in [(s * 6 / 5, -s * 3 / 2), (-s / 6, -s), (s / 3, -s * 3 / 5), (s * 4 / 5, -s * 3 / 5)] {
+                c.block(x + a, y + b, s / 8 + 1, s / 5 + 1, 0xf8a020);
+            }
+            hill(c, 0.845, 0.05, 2.6, 0x1c1024);
+            // a bare tree
+            let (x, y) = (w * 24 / 100, h * 88 / 100);
+            let mut twigs = vec![(x as f32, y as f32, -1.55f32, h as f32 * 0.17, 0)];
+            while let Some((x, y, a, len, deep)) = twigs.pop() {
+                let (nx, ny) = (x + a.cos() * len, y + a.sin() * len);
+                let n = (len * 2.0) as i32;
+                let thick = (6 - deep * 2).max(1);
+                for i in 0..=n {
+                    let v = i as f32 / n.max(1) as f32;
+                    c.block((x + (nx - x) * v) as i32, (y + (ny - y) * v) as i32, thick, thick.min(2), dark);
+                }
+                if deep < 4 {
+                    let d = dice(nx as i32, deep * 7 + 1) % 20;
+                    twigs.push((nx, ny, a - 0.35 - d as f32 * 0.02, len * 0.68, deep + 1));
+                    twigs.push((nx, ny, a + 0.55 - d as f32 * 0.015, len * 0.62, deep + 1));
+                }
+            }
+            hill(c, 0.90, 0.02, 5.0, 0x0a0510);
+            for (n, s) in [(8, 7), (15, 5), (38, 6), (46, 9), (84, 8), (91, 6)] {
+                let (x, y, s) = (w * n / 100, h * 90 / 100, h * s / 200);
+                c.disc(x, y, s, |a, _| Some(if a.abs() % (s / 2 + 2) == s / 3 { 0xb05010 } else { 0xe87820 }));
+                c.block(x - 1, y - s - 2, 3, 4, 0x2c6428);
+                c.block(x - s / 2, y - s / 3, s / 3, s / 3, 0xfff080);
+                c.block(x + s / 5, y - s / 3, s / 3, s / 3, 0xfff080);
+                c.block(x - s / 2, y + s / 4, s, s / 4, 0xfff080);
+            }
+            for n in 0..7 {
+                let d = dice(n, 55);
+                let (x, y) = (w * 38 / 100 + (d % (w as u32 / 2).max(1)) as i32, h * (10 + (d >> 9) as i32 % 40) / 100);
+                c.block(x - 1, y, 3, 2, dark);
+                for q in 0..5 {
+                    c.block(x - 2 - q, y - 2 + (q - 2).abs(), 1, 2, dark);
+                    c.block(x + 2 + q, y - 2 + (q - 2).abs(), 1, 2, dark);
+                }
+            }
+        }
+        // winter: a village under snow
+        4 => {
+            c.sky(h * 8 / 10, own(0x14204c), own(0x7c88b8));
+            c.stars(h / 2, &[0xffffff, 0xfff0c0], 380);
+            c.disc(w * 20 / 100, h * 18 / 100, h * 5 / 100, |_, _| Some(0xf8f4e0));
+            hill(c, 0.52, 0.09, 0.2, own(0x8c9cc8));
+            hill(c, 0.64, 0.05, 1.9, own(0xb0c0e0));
+            let fir = |c: &mut Canvas, x: i32, y: i32, s: i32| {
+                c.block(x - s / 14, y - s / 6, (s / 7).max(1), s / 6, 0x3c2818);
+                for k in 0..3 {
+                    for r in 0..s * 2 / 5 {
+                        let (yy, half) = (y - s + k * s / 4 + r, r * (3 + k) / 5);
+                        c.block(x - half, yy, 2 * half + 1, 1, own(0x1c4c40));
+                        c.block(x - half, yy, half * 2 / 3, 1, if r % 4 < 3 { 0xe8f0fa } else { own(0x1c4c40) });
+                    }
+                }
+            };
+            for n in 0..(w * 9 / h.max(1)).min(50) {
+                let d = dice(n, 23);
+                fir(c, n * h / 8 + (d % 11) as i32, h * (72 + (d >> 7) as i32 % 5) / 100, h * (12 + (d >> 11) as i32 % 9) / 100);
+            }
+            hill(c, 0.76, 0.02, 3.7, own(0xd4def0));
+            for (n, s, wall) in [(28, 9, 0x8c4434), (42, 11, 0x6c5438), (60, 10, 0x4c5c84), (74, 8, 0x8c6c34)] {
+                house(c, w * n / 100, h * (81 + n % 4) / 100, h * s / 100, own(wall), 0x3c2c30, 0xffd870, true);
+            }
+            hill(c, 0.86, 0.02, 0.9, 0xeef4fc);
+            fir(c, w * 9 / 100, h * 95 / 100, h * 34 / 100);
+            fir(c, w * 90 / 100, h * 97 / 100, h * 40 / 100);
+            for n in 0..w * h / 330 {
+                let d = dice(n, 19);
+                let s = 1 + (d >> 28) as i32 % 5 / 4;
+                c.block((d % w.max(1) as u32) as i32, (dice(n, 20) % h.max(1) as u32) as i32, s, s, 0xffffff);
+            }
+        }
+        // the last night of the year, over a town by the water
+        _ => {
+            c.sky(h * 78 / 100, own(0x080820), own(0x38285c));
+            c.stars(h / 2, &[0xc8c8e8], 700);
+            let line = h * 78 / 100;
+            let gold = [0xffd860, 0xff5c90, 0x60e0f0, 0xa0f070, 0xffffff, 0xff9c40];
+            for (n, (x, y, r)) in [(20, 26, 17), (44, 17, 12), (66, 30, 20), (86, 18, 13), (33, 46, 9), (54, 48, 8)].into_iter().enumerate() {
+                let (x, y, r) = (w * x / 100, h * y / 100, h * r / 100);
+                let col = gold[n];
+                for ray in 0..22 {
+                    let a = ray as f32 / 22.0 * std::f32::consts::TAU;
+                    for i in r / 4..r {
+                        let v = i as f32 / r as f32;
+                        if i % 3 != 0 || v > 0.8 {
+                            let fall = (v * v * r as f32 * 0.14) as i32;
+                            let s = if i > r - 3 { 2 } else { 1 };
+                            c.block(x + (a.cos() * i as f32) as i32, y + (a.sin() * i as f32) as i32 + fall, s, s, mix(0x181030, col, 0.25 + v * 0.75));
+                        }
+                    }
+                }
+                c.disc(x, y, r / 14, |_, _| Some(mix(col, 0xffffff, 0.6)));
+            }
+            let mut x = 0;
+            let mut n = 0;
+            while x < w {
+                let d = dice(n, 66);
+                let (bw, bh) = (9 + (d % 15) as i32, h * (5 + (d >> 8) as i32 % 15) / 100);
+                c.block(x, line - bh, bw, bh, 0x100c1c);
+                for wy in (line - bh + 3..line - 2).step_by(4) {
+                    for wx in (x + 2..x + bw - 2).step_by(3) {
+                        if dice(wx, wy) % 3 == 0 {
+                            c.block(wx, wy, 1, 2, 0xf8c860);
+                        }
+                    }
+                }
+                x += bw + (d >> 20) as i32 % 2;
+                n += 1;
+            }
+            // and all of it again in the water
+            for y in line..h {
+                for x in 0..w {
+                    let up = (line - 1 - (y - line) * 3).max(0);
+                    let xx = (x + (dice(y, 4) % 5) as i32 - 2).clamp(0, w - 1);
+                    let p = c.px[(up * w + xx) as usize];
+                    c.set(x, y, mix(p, 0x0c1030, 0.5));
                 }
             }
         }
@@ -334,6 +611,7 @@ fn scene(which: usize, w: usize, h: usize, t: &Theme) -> Vec<u32> {
             c.disc(px, py, r, |x, y| Some(dither(a, b, (x + y + 2 * r) as f32 / (3 * r) as f32 + 0.12 * (y as f32 * 9.0 / r as f32).sin(), (x + r) as usize, (y + r) as usize)));
             ring(&mut c, true);
         }
+        SEASONAL.. => season(&mut c, which - SEASONAL, t),
         // a fair day
         _ => {
             let blue = mix(t.desk, 0xffffff, if dtui::bright(t.desk) > 0.05 { 0.12 } else { 0.05 });

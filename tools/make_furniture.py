@@ -405,6 +405,263 @@ box(d, 1, 2, 30, 25, YEL2, hi=YEL); d.rectangle((3, 4, 28, 22), fill=CRM, outlin
 d.line((8, 17, 13, 11), fill=GRY3); d.line((13, 11, 17, 15), fill=GRY3); d.line((17, 15, 21, 9), fill=GRY3); d.line((21, 9, 25, 17), fill=GRY3)
 d.line((15, 0, 9, 2), fill=GRY2); d.line((16, 0, 22, 2), fill=GRY2)
 
+# ---- the seasons ----
+LEAF, LEAF2, LEAF3 = (232, 120, 40), (176, 70, 28), (246, 178, 64)
+BLO, BLO2, BLO3 = (244, 168, 196), (214, 112, 156), (255, 214, 226)
+ICE, ICE2, ICE3 = (196, 224, 240), (150, 190, 218), (236, 246, 252)
+SAND, SAND2 = (232, 208, 140), (200, 168, 96)
+PUM, PUM2, PUM3 = (236, 126, 34), (184, 84, 20), (250, 170, 80)
+
+
+def crown(im, d, blobs, c, c2, c3, spots=None):
+    """The top of a tree: round heaps with light from the upper left."""
+    for x, y, r in blobs:
+        d.ellipse((x - r - 1, y - r - 1, x + r + 1, y + r + 1), fill=K)
+    for x, y, r in blobs:
+        d.ellipse((x - r, y - r, x + r, y + r), fill=c2)
+    for x, y, r in blobs:
+        d.ellipse((x - r, y - r, x + r - 2, y + r - 3), fill=c)
+    for x, y, r in blobs:
+        d.ellipse((x - r + 2, y - r + 1, x, y - r // 3), fill=c3)
+    for p in spots or ():
+        dots(im, c3 if (p[0] + p[1]) % 2 else c2, p)
+
+
+def tree(c, c2, c3, fallen):
+    im, d = piece(2, 2)
+    d.rectangle((13, 18, 18, 29), fill=WOOD2, outline=K); d.line((14, 19, 14, 28), fill=WOOD)
+    d.line((12, 30, 19, 30), fill=K)
+    crown(im, d, [(8, 13, 6), (23, 13, 6), (15, 7, 6), (15, 15, 6)], c, c2, c3, [(5, 15), (11, 17), (20, 17), (26, 14), (18, 5), (22, 8), (9, 9)])
+    dots(im, c, *fallen); dots(im, c2, *[(x + 1, y) for x, y in fallen[::2]])
+
+
+# -- spring
+# cherry tree in blossom
+tree(BLO, BLO2, BLO3, [(4, 28), (8, 30), (23, 29), (27, 27), (21, 31)])
+# a box of tulips
+im, d = piece(2, 1)
+for i, c in enumerate((RED3, YEL, PNK, VIO3, ORG)):
+    x = 3 + i * 6
+    d.line((x + 1, 5, x + 1, 9), fill=GRN); dots(im, GRN3, (x - 1, 8), (x + 3, 7), (x, 9))
+    d.rectangle((x - 1, 1, x + 3, 5), fill=K); d.rectangle((x, 2, x + 2, 4), fill=c); dots(im, c, (x, 1), (x + 2, 1)); dots(im, WHT, (x, 3))
+box(d, 0, 9, 31, 15, WOOD, hi=WOOD3, lo=WOOD2)
+for x in (8, 16, 24): d.line((x, 10, x, 14), fill=WOOD2)
+# a basket of painted eggs
+im, d = piece(1, 1)
+d.arc((2, 0, 13, 14), 180, 360, fill=WOOD2); d.arc((3, 1, 12, 13), 180, 360, fill=WOOD3)
+for x, c, c2 in ((2, TEAL3, WHT), (6, PNK, YEL), (10, BLU3, VIO)):
+    d.ellipse((x, 4, x + 4, 11), fill=c, outline=K); d.line((x + 1, 7, x + 3, 7), fill=c2)
+box(d, 1, 9, 14, 15, WOOD3, lo=WOOD2)
+for x in range(3, 14, 3): d.line((x, 10, x, 14), fill=WOOD)
+d.line((2, 12, 13, 12), fill=WOOD)
+# a birdhouse on a pole, and who lives there
+im, d = piece(1, 2)
+d.rectangle((7, 16, 8, 30), fill=WOOD2); d.line((6, 16, 6, 30), fill=K); d.line((9, 16, 9, 30), fill=K); d.line((4, 31, 11, 31), fill=GRN2)
+box(d, 3, 7, 12, 17, BLU3, lo=BLU)
+d.polygon([(7, 0), (8, 0), (15, 7), (15, 8), (0, 8), (0, 7)], fill=RED, outline=K); d.line((6, 3, 2, 7), fill=RED3)
+d.ellipse((5, 9, 10, 14), fill=K); dots(im, YEL, (7, 11), (8, 11), (7, 12), (8, 12)); dots(im, ORG, (8, 13)); d.line((7, 16, 8, 16), fill=WOOD3)
+# a blanket for a picnic
+im, d = piece(3, 2)
+d.rectangle((1, 1, 46, 30), fill=WHT, outline=RED2)
+for y in range(2, 30, 4):
+    for x in range(2, 46, 4):
+        n = (x // 4) % 2 + (y // 4) % 2
+        if n: d.rectangle((x, y, min(x + 3, 45), min(y + 3, 29)), fill=RED if n == 2 else RED3)
+box(d, 6, 7, 18, 16, WOOD3, lo=WOOD2); d.line((6, 10, 18, 10), fill=WOOD2); d.arc((8, 3, 16, 11), 180, 360, fill=WOOD2); d.line((12, 11, 12, 15), fill=WOOD)
+d.ellipse((28, 16, 38, 24), fill=GRY3, outline=GRY2); d.ellipse((30, 17, 36, 21), fill=RED, outline=RED2); dots(im, GRN, (33, 16), (34, 15))
+d.rectangle((26, 5, 30, 11), fill=BLU3, outline=K); d.rectangle((35, 7, 41, 10), fill=YEL, outline=YEL2)
+# a watering can
+im, d = piece(1, 1)
+d.arc((7, 1, 15, 12), 230, 80, fill=TEAL2); d.arc((8, 2, 14, 11), 230, 80, fill=K)
+d.line((1, 4, 5, 10), fill=K, width=3); d.line((1, 4, 5, 10), fill=TEAL3); d.line((0, 3, 3, 2), fill=K); d.line((0, 4, 2, 3), fill=GRY3)
+box(d, 4, 6, 12, 15, TEAL, hi=TEAL3, lo=TEAL2); d.line((5, 10, 11, 10), fill=TEAL2)
+# a rabbit of chocolate
+im, d = piece(1, 1)
+for x in (5, 9):
+    d.ellipse((x - 1, 0, x + 2, 7), fill=WOOD, outline=K); dots(im, WOOD3, (x, 3), (x, 4))
+d.ellipse((3, 5, 12, 11), fill=WOOD, outline=K); d.ellipse((2, 9, 13, 15), fill=WOOD, outline=K)
+d.rectangle((3, 10, 12, 11), fill=WOOD); d.line((4, 7, 5, 6), fill=WOOD3); dots(im, K, (6, 8), (10, 8)); dots(im, BLO, (8, 9))
+d.line((4, 11, 11, 11), fill=YEL); box(d, 6, 11, 9, 13, YEL)
+# a swing under flowers
+im, d = piece(2, 2)
+for x in (1, 28): box(d, x, 5, x + 2, 31, WHT, lo=GRY)
+box(d, 0, 2, 31, 6, WHT, lo=GRY)
+for i, x in enumerate(range(1, 31, 3)):
+    y = 1 + (i * 5) % 4; d.rectangle((x, y, x + 2, y + 2), fill=GRN if i % 3 else GRN3); dots(im, (PNK, BLO3, YEL)[i % 3], (x + 1, y + 1))
+for x in (8, 23): d.line((x, 7, x, 21), fill=GRY2)
+box(d, 6, 14, 25, 18, WOOD, hi=WOOD3); box(d, 5, 21, 26, 24, WOOD3, lo=WOOD); d.line((7, 25, 24, 25), fill=(0, 0, 0, 60))
+
+# -- summer
+# a deck chair
+im, d = piece(1, 2)
+d.line((7, 20, 12, 30), fill=WOOD2, width=2); d.line((8, 20, 3, 30), fill=WOOD2, width=2)
+for i in range(12):
+    c = (BLU, WHT)[i % 4 // 2]
+    d.line((3, 6 + i, 12, 6 + i), fill=c)
+d.rectangle((2, 4, 13, 6), fill=WOOD3, outline=K); d.line((2, 7, 2, 18), fill=K); d.line((13, 7, 13, 18), fill=K)
+for i in range(6): d.line((3, 18 + i, 12, 18 + i), fill=(BLU2, GRY3)[i % 4 // 2])
+box(d, 1, 23, 14, 25, WOOD3, lo=WOOD); d.line((2, 26, 2, 31), fill=K); d.line((13, 26, 13, 31), fill=K)
+# an umbrella for the beach
+im, d = piece(2, 2)
+d.rectangle((15, 12, 16, 30), fill=WOOD3); d.line((14, 13, 14, 30), fill=K); d.line((17, 13, 17, 30), fill=K); d.ellipse((9, 28, 22, 31), fill=SAND, outline=SAND2)
+d.pieslice((0, 0, 31, 28), 180, 360, fill=RED, outline=K)
+for a, b, c in ((180, 216, RED), (216, 252, WHT), (252, 288, YEL), (288, 324, WHT), (324, 360, RED)): d.pieslice((1, 1, 30, 27), a, b, fill=c)
+d.line((0, 14, 31, 14), fill=K); d.line((15, 0, 16, 0), fill=K)
+for x in (3, 9, 15, 21, 27): dots(im, K, (x, 15), (x + 1, 15))
+# a paddling pool
+im, d = piece(2, 2)
+d.ellipse((0, 4, 31, 31), fill=YEL2, outline=K); d.ellipse((0, 2, 31, 27), fill=YEL, outline=K); d.ellipse((4, 5, 27, 23), fill=BLU3, outline=K)
+d.ellipse((6, 8, 25, 22), fill=(110, 172, 236)); d.line((8, 12, 12, 12), fill=WHT); d.line((17, 18, 22, 18), fill=WHT); d.line((10, 17, 13, 17), fill=WHT)
+for x, y in ((3, 10), (2, 17), (28, 10), (28, 18), (10, 25), (20, 25)): d.rectangle((x, y, x + 1, y + 1), fill=RED)
+d.ellipse((17, 8, 23, 13), fill=YEL, outline=K); d.ellipse((20, 5, 24, 10), fill=YEL, outline=K); dots(im, ORG, (25, 8), (25, 7)); dots(im, K, (22, 7))
+# a barbecue
+im, d = piece(1, 2)
+d.line((4, 21, 2, 31), fill=K); d.line((11, 21, 13, 31), fill=K); d.line((7, 22, 7, 30), fill=GRY2); d.line((3, 27, 12, 27), fill=GRY2)
+d.pieslice((0, 9, 15, 24), 0, 180, fill=GRY2, outline=K); d.rectangle((0, 14, 15, 17), fill=GRY, outline=K); d.line((1, 15, 14, 15), fill=GRY3)
+d.rectangle((3, 12, 7, 14), fill=RED2, outline=K); d.rectangle((9, 12, 13, 14), fill=WOOD, outline=K); dots(im, RED3, (4, 13), (6, 13)); dots(im, ORG, (3, 19), (7, 20), (11, 19))
+for x, y in ((4, 9), (5, 7), (4, 5), (10, 10), (11, 8), (10, 6), (11, 4)): dots(im, GRY3, (x, y))
+# a cart with ice cream
+im, d = piece(2, 2)
+for x in (4, 27): d.line((x, 9, x, 17), fill=GRY2)
+for i in range(8): d.rectangle((i * 4, 3, i * 4 + 3, 9), fill=(PNK, WHT)[i % 2])
+d.rectangle((0, 2, 31, 4), fill=PNK, outline=K); d.line((0, 9, 31, 9), fill=K); d.line((0, 3, 0, 9), fill=K); d.line((31, 3, 31, 9), fill=K)
+box(d, 1, 17, 30, 27, WHT, hi=GRY3, lo=GRY3); d.line((1, 20, 30, 20), fill=TEAL)
+d.polygon([(13, 22), (18, 22), (16, 26), (15, 26)], fill=WOOD3); d.rectangle((13, 20, 18, 22), fill=PNK)
+for x, c in ((6, BLO), (12, WHT), (18, WOOD2), (24, GRN3)): d.ellipse((x - 2, 12, x + 3, 18), fill=c, outline=K)
+box(d, 2, 16, 29, 18, GRY3)
+for x in (6, 24): d.ellipse((x - 3, 25, x + 3, 31), fill=GRY2, outline=K); dots(im, WHT, (x, 28))
+# a surfboard in the sand
+im, d = piece(1, 2)
+d.ellipse((1, 27, 14, 31), fill=SAND, outline=SAND2)
+d.ellipse((3, 0, 12, 34), fill=TEAL3, outline=K); d.rectangle((0, 30, 15, 31), fill=(0, 0, 0, 0)); d.ellipse((2, 27, 13, 31), fill=SAND)
+d.line((7, 2, 7, 26), fill=WHT); d.line((8, 2, 8, 26), fill=WHT); d.line((4, 12, 11, 8), fill=ORG, width=2); d.line((4, 17, 11, 13), fill=PNK, width=2); d.line((3, 28, 12, 28), fill=SAND2)
+# a towel to lie on
+im, d = piece(1, 2)
+d.rectangle((1, 1, 14, 30), fill=ORG, outline=K)
+for i, y in enumerate(range(2, 30, 4)): d.rectangle((2, y, 13, min(y + 3, 29)), fill=(YEL, ORG)[i % 2])
+box(d, 3, 3, 12, 9, WHT, lo=GRY3)
+for x in range(2, 14, 2): dots(im, WHT, (x, 0), (x, 31))
+# a castle of sand
+im, d = piece(1, 1)
+d.ellipse((0, 11, 15, 15), fill=SAND2)
+for x, y in ((1, 6), (11, 6)): box(d, x, y, x + 3, 14, SAND, edge=K, lo=SAND2); dots(im, SAND, (x + 1, y))
+box(d, 4, 4, 11, 14, SAND, edge=K, lo=SAND2); dots(im, SAND, (5, 4), (7, 4), (9, 4)); d.rectangle((7, 10, 8, 14), fill=K)
+d.line((8, 0, 8, 4), fill=K); d.polygon([(9, 0), (12, 1), (9, 2)], fill=RED); dots(im, WHT, (3, 9), (13, 10))
+
+# -- autumn
+# a maple tree
+tree(LEAF, LEAF2, LEAF3, [(3, 27), (7, 30), (10, 28), (22, 30), (26, 28), (28, 30), (24, 27)])
+# a carved pumpkin
+im, d = piece(1, 1)
+d.rectangle((7, 0, 9, 4), fill=GRN2, outline=K); d.ellipse((0, 3, 15, 15), fill=PUM, outline=K)
+for x in (4, 11): d.line((x, 4, x, 14), fill=PUM2)
+d.line((2, 6, 3, 5), fill=PUM3); d.line((6, 5, 8, 5), fill=PUM3)
+d.polygon([(3, 9), (5, 6), (6, 9)], fill=YEL); d.polygon([(9, 9), (10, 6), (12, 9)], fill=YEL)
+d.rectangle((4, 11, 11, 12), fill=YEL); dots(im, PUM2, (5, 11), (8, 12), (10, 11))
+# a scarecrow
+im, d = piece(1, 2)
+d.rectangle((7, 14, 8, 31), fill=WOOD2); d.line((0, 15, 15, 15), fill=WOOD2)
+box(d, 3, 13, 12, 23, RED, lo=RED2); d.line((7, 14, 7, 22), fill=RED2); d.line((4, 18, 11, 18), fill=RED2); box(d, 8, 19, 10, 21, BLU)
+d.rectangle((0, 14, 3, 17), fill=RED, outline=K); d.rectangle((12, 14, 15, 17), fill=RED, outline=K); dots(im, YEL, (0, 18), (1, 19), (14, 18), (15, 19), (4, 24), (6, 25), (9, 24), (11, 25))
+d.ellipse((4, 5, 11, 13), fill=CRM, outline=K); dots(im, K, (6, 8), (9, 8), (6, 11), (7, 11), (8, 11), (9, 11)); dots(im, ORG, (7, 9), (8, 9))
+d.rectangle((1, 5, 14, 6), fill=WOOD2, outline=K); d.polygon([(4, 5), (6, 0), (10, 1), (11, 5)], fill=WOOD, outline=K); d.line((5, 4, 10, 4), fill=RED)
+# a bale of hay
+im, d = piece(1, 1)
+box(d, 0, 3, 15, 15, SAND2, hi=YEL, lo=YEL2)
+for i, (x, y) in enumerate(((2, 6), (6, 8), (10, 6), (3, 11), (8, 12), (12, 10), (5, 5), (11, 13))): d.line((x, y, x + 2, y + (i % 2)), fill=YEL if i % 2 else YEL2)
+d.line((4, 3, 4, 15), fill=RED2); d.line((11, 3, 11, 15), fill=RED2); dots(im, YEL, (1, 2), (7, 2), (14, 2))
+# leaves that were raked together
+im, d = piece(2, 2)
+import random
+r = random.Random(4)
+for i in range(230):
+    a, b = r.gauss(0, 5.4), r.gauss(0, 4.4)
+    x, y = int(15.5 + max(-14, min(14, a))), int(17 + max(-13, min(12, b)))
+    c = (LEAF, LEAF2, LEAF3, RED, YEL2, LEAF)[r.randrange(6)]
+    d.rectangle((x, y, x + 1, y + 1), fill=c); dots(im, tuple(v * 3 // 4 for v in c), (x + 1, min(y + 1, 31)))
+# a cauldron
+im, d = piece(1, 1)
+d.ellipse((1, 4, 14, 15), fill=GRY2, outline=K); d.ellipse((1, 2, 14, 8), fill=GRY, outline=K); d.ellipse((3, 3, 12, 7), fill=GRN3, outline=K)
+d.line((3, 10, 4, 12), fill=GRY); dots(im, WHT, (6, 4), (9, 5)); d.ellipse((4, 0, 6, 2), fill=GRN3); d.ellipse((9, 1, 11, 3), fill=GRN3); dots(im, GRN3, (8, 0)); dots(im, K, (2, 15), (13, 15))
+dots(im, ORG, (5, 15), (8, 15), (10, 15)); dots(im, YEL, (6, 15), (9, 15))
+# a gravestone of cardboard
+im, d = piece(1, 1)
+d.pieslice((2, 0, 13, 11), 180, 360, fill=GRY, outline=K); d.rectangle((2, 6, 13, 14), fill=GRY); d.line((2, 5, 2, 14), fill=K); d.line((13, 5, 13, 14), fill=K); d.line((4, 2, 4, 13), fill=GRY3)
+d.line((6, 4, 9, 4), fill=GRY2); d.line((5, 7, 10, 7), fill=GRY2); d.line((6, 9, 9, 9), fill=GRY2); d.line((10, 1, 9, 4), fill=GRY2)
+d.rectangle((0, 14, 15, 15), fill=GRN2); dots(im, GRN3, (1, 13), (3, 13), (12, 13), (14, 13), (8, 14))
+# a table for the harvest
+im, d = piece(3, 1)
+box(d, 0, 4, 47, 10, ORG, hi=PUM3); d.rectangle((0, 10, 47, 11), fill=LEAF2, outline=K)
+for x in (2, 43): box(d, x, 11, x + 2, 15, WOOD2)
+d.ellipse((18, 0, 29, 7), fill=WOOD, outline=K); d.line((20, 2, 24, 1), fill=WOOD3); d.rectangle((16, 6, 31, 7), fill=GRY3); d.line((29, 4, 31, 2), fill=CRM)
+d.ellipse((4, 2, 10, 7), fill=PUM, outline=K); dots(im, GRN2, (7, 1)); d.line((7, 3, 7, 6), fill=PUM2)
+d.ellipse((36, 3, 44, 7), fill=WHT, outline=K); d.ellipse((38, 3, 42, 5), fill=RED2)
+d.rectangle((13, 2, 13, 6), fill=WHT); dots(im, YEL, (13, 1)); d.rectangle((33, 2, 33, 6), fill=WHT); dots(im, YEL, (33, 1))
+
+# -- winter
+# a fir with lights
+im, d = piece(2, 2)
+box(d, 13, 27, 18, 31, WOOD2)
+for y0, y1, w in ((2, 11, 7), (8, 19, 10), (15, 28, 14)):
+    d.polygon([(15, y0), (16, y0), (16 + w, y1), (15 - w, y1)], fill=GRN, outline=K); d.line((14, y0 + 3, 15 - w + 3, y1 - 1), fill=GRN3)
+    d.line((16 - w + 2, y1 - 1, 14 + w, y1 - 1), fill=GRN2)
+for i, (x, y) in enumerate(((13, 8), (18, 9), (11, 14), (16, 13), (20, 16), (8, 22), (14, 20), (19, 22), (24, 25), (12, 25), (17, 26))): d.rectangle((x, y, x + 1, y + 1), fill=(RED3, YEL, BLU3, PNK)[i % 4])
+d.rectangle((14, 0, 17, 3), fill=YEL); dots(im, YEL, (13, 1), (18, 1)); dots(im, WHT, (15, 1))
+# presents
+im, d = piece(1, 1)
+box(d, 1, 6, 10, 15, RED, hi=RED3); d.rectangle((5, 6, 6, 15), fill=YEL); d.line((1, 9, 10, 9), fill=YEL); d.line((3, 4, 5, 6), fill=YEL); d.line((8, 4, 6, 6), fill=YEL); dots(im, YEL, (3, 5), (8, 5))
+box(d, 8, 9, 15, 15, TEAL, hi=TEAL3); d.line((11, 9, 11, 15), fill=WHT); d.line((8, 12, 15, 12), fill=WHT); dots(im, WHT, (10, 8), (12, 8))
+# a snowman
+im, d = piece(1, 2)
+d.ellipse((1, 17, 14, 31), fill=WHT, outline=K); d.ellipse((3, 8, 12, 19), fill=WHT, outline=K); d.arc((2, 18, 13, 30), 20, 100, fill=ICE2); d.rectangle((5, 16, 10, 18), fill=WHT)
+d.rectangle((2, 7, 13, 8), fill=K); d.rectangle((4, 1, 11, 7), fill=K); d.line((5, 5, 10, 5), fill=RED)
+dots(im, K, (6, 11), (9, 11), (7, 22), (7, 26)); d.line((8, 13, 11, 13), fill=ORG); d.rectangle((3, 16, 12, 17), fill=RED); d.rectangle((10, 17, 11, 21), fill=RED); d.line((3, 17, 12, 17), fill=RED2)
+d.line((0, 17, 2, 21), fill=WOOD2); d.line((15, 16, 13, 21), fill=WOOD2)
+# a sleigh
+im, d = piece(2, 2)
+d.line((1, 29, 27, 29), fill=YEL2, width=2); d.arc((22, 18, 31, 30), 300, 90, fill=YEL2, width=2)
+for x in (7, 20): d.line((x, 24, x, 28), fill=YEL2, width=2)
+d.polygon([(2, 8), (6, 8), (8, 16), (22, 16), (26, 12), (28, 14), (25, 25), (4, 25)], fill=RED, outline=K); d.line((4, 10, 6, 22), fill=RED3); d.line((7, 23, 24, 23), fill=YEL)
+box(d, 8, 15, 22, 18, VIO, hi=VIO3); d.line((2, 8, 6, 8), fill=YEL)
+# lights along a wall
+im, d = piece(3, 2)
+for a in range(3): d.arc((a * 16, -9, a * 16 + 15, 11), 0, 180, fill=GRN2, width=1)
+for i in range(12):
+    x = 1 + i * 4; q = (x % 16 - 7.5) / 8; y = int(1 + 10 * max(0, 1 - q * q) ** .5)
+    c = (RED3, YEL, TEAL3, PNK, BLU3)[i % 5]; d.rectangle((x - 1, y + 1, x + 2, y + 4), fill=K); d.rectangle((x, y + 1, x + 1, y + 3), fill=c); dots(im, WHT, (x, y + 2))
+# stockings on a wall
+im, d = piece(2, 2)
+d.line((0, 3, 31, 3), fill=WOOD2); d.line((0, 4, 31, 4), fill=K)
+for x, c, c2 in ((2, RED, RED3), (12, GRN, GRN3), (22, TEAL, TEAL3)):
+    d.rectangle((x + 1, 6, x + 5, 14), fill=c, outline=K); d.rectangle((x + 2, 13, x + 8, 17), fill=c, outline=K); d.rectangle((x + 2, 12, x + 4, 15), fill=c); d.line((x + 2, 8, x + 2, 13), fill=c2); d.rectangle((x, 4, x + 6, 7), fill=WHT, outline=K); d.line((x + 7, 14, x + 7, 16), fill=c2)
+# nine candles
+im, d = piece(1, 1)
+d.line((7, 6, 7, 13), fill=YEL2); d.line((8, 6, 8, 13), fill=YEL)
+for r_ in (2, 4, 6): d.arc((8 - r_ - 1, 9 - r_ - 2, 7 + r_, 9 + r_ // 2), 0, 180, fill=YEL2)
+for i in range(9):
+    x = i * 2 - (i > 4) * 1 + (0 if i < 4 else 0)
+    x = (0, 2, 4, 6, 8, 9, 11, 13, 15)[i] if i != 4 else 7
+    y = 3 if i == 4 else 5
+    d.line((x, y, x, 8), fill=BLU3 if i % 2 else WHT); dots(im, ORG, (x, y - 1)); dots(im, YEL, (x, y - 2))
+box(d, 4, 13, 11, 15, YEL, lo=YEL2)
+# paper lanterns
+im, d = piece(2, 2)
+d.line((0, 1, 31, 1), fill=K)
+for x, y in ((0, 3), (11, 6), (22, 3)):
+    d.line((x + 4, 1, x + 4, y), fill=K); d.ellipse((x, y + 1, x + 9, y + 11), fill=RED, outline=K)
+    for k in (3, 6): d.line((x + k, y + 3, x + k, y + 9), fill=RED3)
+    d.rectangle((x + 2, y, x + 7, y + 2), fill=YEL, outline=K); d.rectangle((x + 2, y + 10, x + 7, y + 12), fill=YEL, outline=K); d.line((x + 4, y + 13, x + 4, y + 16), fill=YEL2); d.line((x + 5, y + 13, x + 5, y + 15), fill=YEL)
+# ice to skate on
+im, d = piece(3, 3)
+d.rectangle((0, 0, 47, 47), fill=ICE3); d.rounded_rectangle((2, 2, 45, 45), 8, fill=ICE, outline=ICE2)
+for a in ((8, 14, 20, 8), (26, 38, 40, 30), (10, 34, 16, 28), (30, 12, 38, 9), (18, 24, 30, 20)): d.line(a, fill=WHT)
+d.arc((14, 12, 36, 34), 200, 330, fill=ICE2); d.arc((8, 22, 24, 40), 20, 140, fill=ICE2); d.line((34, 18, 40, 22), fill=ICE2)
+# rockets for midnight
+im, d = piece(1, 1)
+for x, c, y in ((3, RED, 1), (7, BLU, 0), (11, VIO, 2)):
+    d.line((x + 1, y + 7, x + 1, 13), fill=WOOD3); d.rectangle((x, y + 3, x + 2, y + 8), fill=c, outline=None); d.polygon([(x - 1, y + 3), (x + 1, y), (x + 3, y + 3)], fill=YEL); d.line((x, y + 5, x + 2, y + 5), fill=WHT); d.line((x - 1, y + 4, x - 1, y + 8), fill=K); d.line((x + 3, y + 4, x + 3, y + 8), fill=K)
+box(d, 1, 10, 14, 15, WOOD, hi=WOOD3); d.line((4, 13, 11, 13), fill=RED); dots(im, YEL, (5, 12), (8, 12), (10, 12))
+
 ROWS = (len(cells) + 7) // 8
 sheet = Image.new("RGBA", (8 * 48, ROWS * 64), (0, 0, 0, 0))
 for i, c in enumerate(cells):

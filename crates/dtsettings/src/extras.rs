@@ -92,7 +92,7 @@ impl App {
             let (x, y) = Self::at(i, TOP + 22);
             self.choice(x, y, n, *id == now);
         }
-        self.ui.button(self.buf, M + 3 * (BW + 6), TOP + 54, 2 * BW + 6, 26, "Show it now", false);
+        self.ui.button(self.buf, M + 5 * (BW + 6), TOP + 54, BW, 26, "Show it now", false);
         self.faint(M, TOP + 90, "World shows the world you are in, as it goes on.", 1);
         self.words(M, TOP + 124, "After this many minutes without the mouse or a key");
         for (i, m) in MINUTES.iter().enumerate() {
@@ -126,7 +126,7 @@ impl App {
             dtui::set_setting("savermins", &MINUTES[i].to_string());
             return self.done();
         }
-        if (TOP + 54..TOP + 80).contains(&y) && x >= M + 3 * (BW + 6) {
+        if (TOP + 54..TOP + 80).contains(&y) && x >= M + 5 * (BW + 6) {
             return dtui::spawn(&format!("dtsaver --show {}", dtsaver::saver()));
         }
         if !(TOP + 222..TOP + 248).contains(&y) || self.extras.pass.is_some() {

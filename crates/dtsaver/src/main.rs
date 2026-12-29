@@ -47,6 +47,8 @@ enum Scene {
     Stars(Vec<[f32; 3]>),
     /// two shapes of four corners, each with where it was before
     Lines(Vec<Vec<[[f32; 4]; 4]>>),
+    /// what falls or flies at one time of the year
+    Season(usize, Vec<Flyer>),
     World,
     Clock,
     Blank,
@@ -305,6 +307,16 @@ impl Saver {
                 let four: [[f32; 4]; 4] = std::array::from_fn(|_| [self.rng.unit() * w as f32, self.rng.unit() * h as f32, 3.0 + self.rng.unit() * 5.0, 2.0 + self.rng.unit() * 5.0]);
                 vec![four]
             }).collect()),
+            "petals" | "fireflies" | "leaves" | "snow" => {
+                let k = ["petals", "fireflies", "leaves", "snow"].iter().position(|n| *n == which).unwrap_or(0);
+                let n = (w * h / [9_000, 14_000, 14_000, 3_600][k]).clamp(20, 900);
+                let mut v: Vec<Flyer> = (0..n).map(|_| {
+                    let size = 1 + self.rng.to(3);
+                    Flyer { x: self.rng.to(w) as f32, y: self.rng.to(h) as f32, size, speed: 0.5 + size as f32 * 0.35 + self.rng.unit() * 0.5, kind: self.rng.to(1000) as usize }
+                }).collect();
+                v.sort_by_key(|f| f.size);
+                Scene::Season(k, v)
+            }
             "world" => Scene::World,
             "clock" => Scene::Clock,
             "blank" => Scene::Blank,
@@ -446,6 +458,71 @@ impl Saver {
                     let _ = c.change_gc(self.ui.gc, &ChangeGCAux::new().clip_mask(*m).clip_x_origin(x as i32).clip_y_origin(y as i32));
                     let _ = c.copy_area(*p, b, self.ui.gc, 0, 0, x, y, pw as u16, ph as u16);
                     let _ = c.change_gc(self.ui.gc, &ChangeGCAux::new().clip_mask(x11rb::NONE));
+                }
+            }
+            Scene::Season(k, v) => {
+                let at = ms as f32 / 1000.0;
+                let (sky, ground) = [(0x1c1428, 0x2c2038), (0x060e18, 0x0a1a16), (0x1c100c, 0x2c1a10), (0x0a1224, 0xc8d4e4)][*k];
+                self.ui.fill(b, sky, 0, 0, w, h);
+                // low hills, in steps as wide as a point of old
+                for x in (0..w).step_by(4) {
+                    let f = x as f32 / h as f32;
+                    let y = h - h / 12 - (h as f32 * 0.03 * (f * 2.3 + 1.0).sin() + h as f32 * 0.012 * (f * 7.0).sin()) as i32;
+                    self.ui.fill(b, ground, x, y / 4 * 4, 4, h - y / 4 * 4);
+                }
+                for f in v.iter_mut() {
+                    let own = f.kind as f32;
+                    if *k == 1 {
+                        // they wander, and glow for a moment now and then
+                        f.x += (at * 0.7 + own).sin() * 0.9 * f.speed;
+                        f.y += (at * 0.9 + own * 1.7).cos() * 0.5 * f.speed;
+                        let glow = ((at * (0.8 + own % 7.0 * 0.12) + own).sin() - 0.2).max(0.0) / 0.8;
+                        let (x, y, s) = ((f.x as i32).rem_euclid(w), h / 4 + (f.y as i32).rem_euclid(h * 3 / 4), f.size + 1);
+                        if glow > 0.05 {
+                            for (r, by) in [(3, 0.16), (1, 0.45)] {
+                                let c = dtui::mix(sky, 0xb8e040, glow * by);
+                                self.ui.fill(b, c, x - r * s, y - (r - 1).max(0) * s, (2 * r + 1) * s, (2 * r - 1) * s);
+                                self.ui.fill(b, c, x - (r - 1).max(0) * s, y - r * s, (2 * r - 1) * s, (2 * r + 1) * s);
+                            }
+                        }
+                        self.ui.fill(b, dtui::mix(0x1c2818, 0xf4ffa0, glow), x, y, s, s);
+                        continue;
+                    }
+                    f.y += f.speed * [1.0, 0.0, 1.3, 1.1][*k];
+                    f.x += (at * [1.1, 0.0, 1.6, 0.6][*k] + own).sin() * f.speed * [1.2, 0.0, 1.8, 0.6][*k] + [0.5, 0.0, 0.4, 0.2][*k];
+                    if f.y > h as f32 {
+                        (f.x, f.y) = (self.rng.to(w) as f32, -24.0);
+                    }
+                    let (x, y, s) = ((f.x as i32).rem_euclid(w), f.y as i32, f.size);
+                    // turning as it comes down: wide, then narrow
+                    let turn = ((at * 2.2 + own) as i32).rem_euclid(4);
+                    match *k {
+                        0 => {
+                            let c = [0xf4a8c4, 0xffd6e2, 0xd6709c][f.kind % 3];
+                            let (pw, ph) = [(3, 2), (2, 2), (2, 3), (3, 1)][turn as usize];
+                            self.ui.fill(b, c, x, y, pw * (s + 1), ph * (s + 1));
+                            self.ui.fill(b, dtui::mix(c, 0xffffff, 0.4), x, y, s + 1, s + 1);
+                        }
+                        2 => {
+                            let c = [0xe87828, 0xb84028, 0xf2b240, 0xc48c1c, 0x9c4c1c][f.kind % 5];
+                            // a pointed leaf with a stalk, four ways round
+                            const LEAF: [&str; 7] = ["...#...", "..###..", "#.###.#", "#######", ".#####.", "..###..", "...+..."];
+                            for (j, r) in LEAF.iter().enumerate() {
+                                for (i, p) in r.bytes().enumerate().filter(|p| p.1 != b'.') {
+                                    let (i, j) = match turn { 0 => (i, j), 1 => (6 - j, i), 2 => (6 - i, 6 - j), _ => (j, 6 - i) };
+                                    self.ui.fill(b, if p == b'+' || i == 3 { dtui::mix(c, 0, 0.3) } else { c }, x + i as i32 * s, y + j as i32 * s, s, s);
+                                }
+                            }
+                        }
+                        _ => {
+                            let c = dtui::mix(0x8898b8, 0xffffff, s as f32 / 3.0);
+                            self.ui.fill(b, c, x, y, s + 1, s + 1);
+                            if s == 3 && f.kind % 4 == 0 {
+                                self.ui.fill(b, c, x - 3, y + 1, 10, 2);
+                                self.ui.fill(b, c, x + 1, y - 3, 2, 10);
+                            }
+                        }
+                    }
                 }
             }
             Scene::Clock => self.clock(ms, w, h),

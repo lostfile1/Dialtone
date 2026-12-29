@@ -1,5 +1,20 @@
 # What's new
 
+## 0.6.0
+
+**The seasons**
+
+- **34 pieces of furniture**, under Seasons in the furniture window: cherry trees, tulips and a
+  garden swing; a paddling pool, an ice cream cart and a barbecue; carved pumpkins, a
+  scarecrow and a harvest table; a tree with lights, a snowman, a sleigh, nine candles,
+  paper lanterns, ice to skate on, and more. Those with a light in them glow at night.
+- **8 themes**: Blossom, Meadow, Beach, Firefly, Harvest, Pumpkin, Snowfall and Evergreen.
+- **6 backgrounds**: spring, the beach, autumn, a haunted house, snow, and New Year.
+- **4 screensavers**: petals, fireflies, leaves and snow.
+- **6 hats**: a party hat, a straw hat, flowers, a witch's hat, a bobble hat and rabbit ears.
+
+Whoever visits with an older version sees plain boxes for the new pieces, and another hat.
+
 ## 0.5.1
 
 **Easier on the eye**

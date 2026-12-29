@@ -2,7 +2,7 @@
 //! bringing in ones people have made.
 
 use super::*;
-use proto::furniture::{builtin, Furn, FurnDef, Kind, Made, BUILTIN};
+use proto::furniture::{builtin, Furn, FurnDef, Kind, Made, BUILTIN, SEASONAL};
 use std::collections::HashSet;
 
 /// A picture ready to stamp onto the view: colours and a see-through mask.
@@ -16,6 +16,7 @@ pub struct Stamp {
 #[derive(Clone, Copy, PartialEq)]
 enum Tab {
     Standard,
+    Seasons,
     World,
     Mine,
 }
@@ -46,7 +47,7 @@ pub struct Furnish {
 const CW: i32 = 100;
 const CH: i32 = 96;
 const COLS: usize = 6;
-const TABS: [&str; 4] = ["Standard", "This world", "My own", "Make one..."];
+const TABS: [&str; 5] = ["Standard", "Seasons", "This world", "My own", "Make one..."];
 
 impl Furnish {
     pub fn new(ui: &Ui, win: Window) -> Res<Furnish> {
@@ -319,7 +320,7 @@ impl App {
     /// What the open tab shows: kind, name, maker.
     fn cells(&self) -> Vec<(String, String, String)> {
         match self.furnish.tab {
-            Tab::Standard => BUILTIN.iter().map(|b| (b.0.to_string(), b.1.to_string(), String::new())).collect(),
+            Tab::Standard | Tab::Seasons => BUILTIN[if self.furnish.tab == Tab::Standard { 0..SEASONAL } else { SEASONAL..BUILTIN.len() }].iter().map(|b| (b.0.to_string(), b.1.to_string(), String::new())).collect(),
             Tab::World => self.furnish.catalogue.iter().map(|(k, d, by)| (k.clone(), d.name.clone(), clean_text(by, 30))).collect(),
             Tab::Mine => self.furnish.mine.iter().map(|(_, m)| (m.id(), m.def.name.clone(), String::new())).collect(),
         }
@@ -389,7 +390,8 @@ impl App {
                 Some(Kind::Rug) => " - lies flat",
                 _ => "",
             };
-            format!("{n}{is}{}", if by.is_empty() { String::new() } else { format!(" - by {by}") })
+            let of = proto::furniture::season(k).map_or(String::new(), |s| format!(", for {s}"));
+            format!("{n}{of}{is}{}", if by.is_empty() { String::new() } else { format!(" - by {by}") })
         });
         let line = if self.furnish.note.is_empty() { what.unwrap_or_default() } else { self.furnish.note.clone() };
         ui.text(b, x + 14, fy, pal::BLACK, pal::FACE, &dtui::Ui::cut(&line, ((w - 28) / ui.cw as i32) as usize));
@@ -404,8 +406,9 @@ impl App {
         self.furnish.note.clear();
         match i {
             0 => self.furnish.tab = Tab::Standard,
-            1 => self.furnish.tab = Tab::World,
-            2 => {
+            1 => self.furnish.tab = Tab::Seasons,
+            2 => self.furnish.tab = Tab::World,
+            3 => {
                 self.furnish.tab = Tab::Mine;
                 self.look_at_mine();
             }

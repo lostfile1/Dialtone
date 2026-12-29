@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-pub const SAVERS: [(&str, &str); 7] = [("phones", "Phones"), ("stars", "Stars"), ("lines", "Lines"), ("world", "World"), ("clock", "Clock"), ("blank", "Blank"), ("off", "None")];
+pub const SAVERS: [(&str, &str); 11] = [("phones", "Phones"), ("stars", "Stars"), ("lines", "Lines"), ("world", "World"), ("clock", "Clock"), ("petals", "Petals"), ("fireflies", "Fireflies"), ("leaves", "Leaves"), ("snow", "Snow"), ("blank", "Blank"), ("off", "None")];
 pub const MINUTES: [u64; 6] = [1, 3, 5, 10, 20, 60];
 
 pub fn saver() -> String {

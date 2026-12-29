@@ -88,7 +88,9 @@ impl App {
         let near = |x: i32, y: i32| self.in_view(x * TS - cx, y * TS - cy, 5 * TS, 5 * TS);
         let mut v: Vec<(i32, i32, i32)> = s.furniture.iter().filter(|f| near(f.x, f.y)).filter_map(|f| {
             let r = match f.kind.as_str() {
-                "streetlamp" => 10,
+                "streetlamp" | "lanterns" => 10,
+                "fir" | "lights" => 9,
+                "pumpkin" | "ninecandles" | "feast" | "barbecue" => 6,
                 "campfire" => 9,
                 "lamp" | "fireplace" => 8,
                 "phonebox" => 7,

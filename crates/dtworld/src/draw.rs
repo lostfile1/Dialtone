@@ -6,7 +6,7 @@ use x11rb::wrapper::ConnectionExt as _;
 const SKIN: [u32; 6] = [0xf6d3b0, 0xe8b98a, 0xc68e5e, 0x9a6740, 0x6e4628, 0x4a2e1a];
 const DYE: [u32; 8] = [0x2a2420, 0x6b4526, 0xd8b040, 0xb8402c, 0xe0408a, 0x4b2a8c, 0x18a0a0, 0xe8e8e8];
 const HAIR_NAMES: [&str; 5] = ["none", "short", "long", "spiky", "bob"];
-const HAT_NAMES: [&str; 5] = ["none", "cap", "top hat", "beanie", "crown"];
+const HAT_NAMES: [&str; 11] = ["none", "cap", "top hat", "beanie", "crown", "party hat", "straw hat", "flowers", "witch's hat", "bobble hat", "rabbit ears"];
 const DYE_NAMES: [&str; 8] = ["black", "brown", "gold", "red", "pink", "violet", "teal", "white"];
 
 fn key_color(key: &str) -> u32 {
@@ -405,6 +405,59 @@ impl App {
                     f(pal::ACCENT, 10 + k * 5, -7, 2, 3);
                 }
                 f(pal::HOT, 15, -3, 2, 2);
+            }
+            // for a party: a cone with stripes
+            5 => {
+                for (k, c) in [(0, 0xe0488c), (1, 0xf2c230), (2, 0xe0488c), (3, 0x60c4bc)] {
+                    f(pal::DARK, 14 - k * 2 - 1, -11 + k * 3, 4 + k * 4 + 2, 3);
+                    f(c, 14 - k * 2, -11 + k * 3, 4 + k * 4, 3);
+                }
+                f(0xffffff, 14, -14, 4, 4);
+            }
+            // straw, with a ribbon
+            6 => {
+                f(pal::DARK, 3, -3, 26, 4);
+                f(0xe8d08c, 4, -2, 24, 2);
+                f(pal::DARK, 9, -8, 14, 6);
+                f(0xe8d08c, 10, -7, 12, 5);
+                f(0xc8a860, 10, -7, 12, 1);
+                f(0x3a6ec8, 10, -4, 12, 2);
+            }
+            // a ring of flowers
+            7 => {
+                f(0x348440, 9, -3, 14, 3);
+                for (k, c) in [0xf4a8c4, 0xfaf8f0, 0xf2c230, 0xf4a8c4].iter().enumerate() {
+                    f(*c, 9 + k as i32 * 4, -5, 3, 4);
+                    f(if *c == 0xf2c230 { 0xe87828 } else { 0xf2c230 }, 10 + k as i32 * 4, -4, 1, 2);
+                }
+            }
+            // a witch's
+            8 => {
+                f(0x1c1a18, 3, -2, 26, 3);
+                for k in 0..5 {
+                    f(0x1c1a18, 14 - k - i32::from(k > 1), -14 + k * 3, 4 + k * 2, 3);
+                    f(0x4a3a68, 15 - k, -14 + k * 3, 2 + k * 2, 3);
+                }
+                f(0xe87828, 10, -4, 12, 2);
+                f(0xf2c230, 14, -4, 4, 2);
+            }
+            // red, with white below and a bobble
+            9 => {
+                f(pal::DARK, 9, -9, 15, 7);
+                f(0xb84038, 10, -8, 13, 6);
+                f(0x88282c, 18, -8, 5, 3);
+                f(pal::DARK, 21, -6, 6, 6);
+                f(0xfaf8f0, 22, -5, 4, 4);
+                f(pal::DARK, 8, -3, 16, 5);
+                f(0xfaf8f0, 9, -2, 14, 3);
+            }
+            10 => {
+                for x in [10, 17] {
+                    f(pal::DARK, x, -14, 5, 14);
+                    f(0xfaf8f0, x + 1, -13, 3, 12);
+                    f(0xf4a8c4, x + 2, -11, 1, 8);
+                }
+                f(0xe0488c, 9, -2, 14, 2);
             }
             _ => {}
         }

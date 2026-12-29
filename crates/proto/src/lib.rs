@@ -54,7 +54,7 @@ pub fn walkable(t: u8) -> bool {
 pub const SKINS: u8 = 6;
 pub const HAIRS: u8 = 5;
 pub const COLORS: u8 = 8;
-pub const HATS: u8 = 5;
+pub const HATS: u8 = 11;
 
 /// How an avatar looks. Every field is an index into a small fixed palette,
 /// so a look is tiny on the wire and every client can draw every avatar.

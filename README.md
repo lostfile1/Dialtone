@@ -60,6 +60,10 @@ settings and backups. See [running a server](server/README.md).
 | ![Widgets, Paint and a pet](docs/screenshot-widgets.png) | ![A home page](docs/screenshot-page.png) |
 | **Paint, Notepad, widgets**, screensavers, sound themes and a pet | **Home pages** as they used to be, and fishing, digging and gardens outside |
 
+![A desktop and a room for each season](docs/screenshot-seasons.png)
+
+**The seasons**, with furniture, themes, backgrounds, hats and screensavers for each.
+
 Also: your real files as your inventory, sealed letters and private messages,
 talking out loud to those near you, daily backups, and tools to keep order.
 

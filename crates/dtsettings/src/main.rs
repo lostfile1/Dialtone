@@ -55,6 +55,9 @@ pub struct App {
     pub top: usize,
     /// what went wrong, or right
     pub said: String,
+    /// which tiles are shown, for themes and for backgrounds: those for a
+    /// season, or the rest
+    pub season: (Option<bool>, Option<bool>),
     pub thumbs: HashMap<String, Vec<u32>>,
     pub choose: Option<Choose>,
     pub colours: colours::Colours,
@@ -90,7 +93,7 @@ fn main() -> Res<()> {
     ui.conn.map_window(win)?;
     ui.watch_settings();
     let keys = ui.keymap()?;
-    let mut a = App { ui, win, buf, page, theme: String::new(), own: vec![], top: 0, said: String::new(), thumbs: HashMap::new(), choose: None, colours: Default::default(), general: general::General::new(), extras: Default::default(), pointers: Default::default(), moving: Cell::new(false), began: std::time::Instant::now(), held: None };
+    let mut a = App { ui, win, buf, page, theme: String::new(), own: vec![], top: 0, said: String::new(), season: (None, None), thumbs: HashMap::new(), choose: None, colours: Default::default(), general: general::General::new(), extras: Default::default(), pointers: Default::default(), moving: Cell::new(false), began: std::time::Instant::now(), held: None };
     a.read();
     loop {
         a.moving.set(false);

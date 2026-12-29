@@ -82,7 +82,7 @@ pub const MADE_PER_KEY: usize = 60;
 
 use Kind::*;
 /// (kind, name, w, h, up, what it is), in the order of the picture sheet.
-pub const BUILTIN: [(&str, &str, i32, i32, i32, Kind); 55] = [
+pub const BUILTIN: [(&str, &str, i32, i32, i32, Kind); 89] = [
     ("chair", "Chair", 1, 1, 0, Seat),
     ("armchair", "Armchair", 1, 1, 0, Seat),
     ("sofa", "Sofa", 2, 1, 0, Seat),
@@ -138,7 +138,50 @@ pub const BUILTIN: [(&str, &str, i32, i32, i32, Kind); 55] = [
     ("guestbook", "Guestbook", 1, 1, 0, Solid),
     ("swapshelf", "Swap shelf", 2, 1, 1, Solid),
     ("frame", "Picture frame", 2, 1, 1, Rug),
+    // the seasons: spring, summer, autumn, winter
+    ("cherrytree", "Cherry tree", 2, 1, 1, Solid),
+    ("tulips", "Box of tulips", 2, 1, 0, Solid),
+    ("eggs", "Painted eggs", 1, 1, 0, Solid),
+    ("birdhouse", "Birdhouse", 1, 1, 1, Solid),
+    ("picnic", "Picnic blanket", 3, 2, 0, Rug),
+    ("wateringcan", "Watering can", 1, 1, 0, Solid),
+    ("bunny", "Chocolate rabbit", 1, 1, 0, Solid),
+    ("swing", "Garden swing", 2, 1, 1, Seat),
+    ("deckchair", "Deck chair", 1, 1, 1, Seat),
+    ("parasol", "Beach umbrella", 2, 1, 1, Solid),
+    ("pool", "Paddling pool", 2, 2, 0, Seat),
+    ("barbecue", "Barbecue", 1, 1, 1, Solid),
+    ("icecream", "Ice cream cart", 2, 1, 1, Solid),
+    ("surfboard", "Surfboard", 1, 1, 1, Solid),
+    ("towel", "Beach towel", 1, 2, 0, Seat),
+    ("sandcastle", "Sand castle", 1, 1, 0, Solid),
+    ("mapletree", "Maple tree", 2, 1, 1, Solid),
+    ("pumpkin", "Carved pumpkin", 1, 1, 0, Solid),
+    ("scarecrow", "Scarecrow", 1, 1, 1, Solid),
+    ("hay", "Bale of hay", 1, 1, 0, Seat),
+    ("leaves", "Heap of leaves", 2, 2, 0, Rug),
+    ("cauldron", "Cauldron", 1, 1, 0, Solid),
+    ("gravestone", "Cardboard grave", 1, 1, 0, Solid),
+    ("feast", "Harvest table", 3, 1, 0, Solid),
+    ("fir", "Tree with lights", 2, 1, 1, Solid),
+    ("presents", "Presents", 1, 1, 0, Solid),
+    ("snowman", "Snowman", 1, 1, 1, Solid),
+    ("sleigh", "Sleigh", 2, 1, 1, Seat),
+    ("lights", "String of lights", 3, 1, 1, Rug),
+    ("stockings", "Stockings", 2, 1, 1, Rug),
+    ("ninecandles", "Nine candles", 1, 1, 0, Solid),
+    ("lanterns", "Paper lanterns", 2, 1, 1, Rug),
+    ("ice", "Ice to skate on", 3, 3, 0, Rug),
+    ("rockets", "Box of rockets", 1, 1, 0, Solid),
 ];
+/// where the pieces for the seasons begin, and how many each has
+pub const SEASONAL: usize = 55;
+pub const SEASONS: [(&str, usize); 4] = [("spring", 8), ("summer", 8), ("autumn", 8), ("winter", 10)];
+/// The season a piece is for, if it is for one.
+pub fn season(kind: &str) -> Option<&'static str> {
+    let mut i = BUILTIN.iter().position(|b| b.0 == kind)?.checked_sub(SEASONAL)?;
+    SEASONS.iter().find(|s| if i < s.1 { true } else { i -= s.1; false }).map(|s| s.0)
+}
 
 pub fn builtin(kind: &str) -> Option<FurnDef> {
     BUILTIN.iter().find(|b| b.0 == kind).map(|b| FurnDef { name: b.1.into(), w: b.2, h: b.3, up: b.4, is: b.5 })
@@ -152,6 +195,10 @@ mod tests {
         for b in BUILTIN {
             assert!(builtin(b.0).unwrap().ok(), "{}", b.0);
         }
+        assert_eq!(SEASONAL + SEASONS.iter().map(|s| s.1).sum::<usize>(), BUILTIN.len());
+        assert_eq!(["frame", "cherrytree", "swing", "deckchair", "feast", "fir", "rockets", "nothing"].map(season), [None, Some("spring"), Some("spring"), Some("summer"), Some("autumn"), Some("winter"), Some("winter"), None]);
+        let names: std::collections::HashSet<_> = BUILTIN.iter().map(|b| b.0).collect();
+        assert_eq!(names.len(), BUILTIN.len());
         let mut m = Made { def: FurnDef { name: "Box".into(), w: 1, h: 1, up: 0, is: Solid }, pixels: "ff00ff".repeat(256) };
         assert!(m.ok());
         let id = m.id();

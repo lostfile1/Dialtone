@@ -58,6 +58,7 @@ impl State {
             ("game games play", "Chess and checkers stand on the square. The arcade is one of the homes: press H."),
             ("friend friends", "Click a person to write to them or befriend them. /invite copies this world's address for someone who isn't here."),
             ("fish fishing dig digging seed seeds plant plants garden", "Space beside water casts a line, and a cross in the ground is worth digging at. Seeds from there grow where you plant them, in real time. C is your book of finds."),
+            ("season seasons winter summer spring autumn holiday snow", "Press U in a room you may build in: Seasons has pieces for all four. Look & Settings has themes and backgrounds to go with them."),
             ("page pages", "Every home can have a page. Press H, choose a home, and F4 reads it."),
             ("theme themes swap picture frame shelf", "The shop has a swap shelf: take a look for your desktop, or leave one. The studio has a picture in a frame."),
             ("music song", "Click the jukebox by the fire, south-east of here."),

@@ -25,6 +25,11 @@ fn which(x: i32, y: i32, y0: i32, n: usize) -> Option<usize> {
     let i = b * 6 + a;
     (x >= M && y >= y0 && a < 6 && (x - M) % STEP_X < TW && (y - y0) % STEP_Y < TH && (i as usize) < n).then_some(i as usize)
 }
+/// The two buttons over the tiles.
+const GW: i32 = 100;
+fn group_at(x: i32, y: i32) -> Option<bool> {
+    ((TOP - 8..TOP + 16).contains(&y) && (W - M - 2 * GW..W - M).contains(&x)).then_some(x >= W - M - GW)
+}
 fn cursors() -> PathBuf {
     dtui::home().join("Dialtone").join("Cursors")
 }
@@ -76,9 +81,27 @@ impl App {
         ui.fill(b, t.title2, x + 3, y + h - 5, 4, 3);
         ui.fill(b, t.ink, x + w - 14, y + h - 4, 9, 1);
     }
+    /// Which group of tiles is shown: what was clicked, or where the one in
+    /// use is.
+    fn themes_for_a_season(&self) -> bool {
+        self.season.0.unwrap_or_else(|| THEMES[dtui::SEASONAL..].iter().any(|t| t.0 == self.theme))
+    }
+    fn group(&self) -> &'static [(&'static str, &'static str, [u32; 8])] {
+        if self.themes_for_a_season() { &THEMES[dtui::SEASONAL..] } else { &THEMES[..dtui::SEASONAL] }
+    }
+    fn walls(&self) -> Vec<(Wall, &'static str)> {
+        let s = self.season.1.unwrap_or_else(|| Wall::load().seasonal());
+        Wall::all().into_iter().filter(|w| w.0.seasonal() == s).collect()
+    }
+    fn groups(&self, season: bool) {
+        for (i, n) in ["All year", "Seasons"].iter().enumerate() {
+            self.ui.button(self.buf, W - M - (2 - i as i32) * GW, TOP - 8, GW - 4, 24, n, (i == 1) == season);
+        }
+    }
     pub fn draw_themes(&self) {
         self.words(M, TOP, "Themes");
-        for (i, (id, n, c)) in THEMES.iter().enumerate() {
+        self.groups(self.themes_for_a_season());
+        for (i, (id, n, c)) in self.group().iter().enumerate() {
             let (x, y) = at(i, TOP + 20);
             self.tile(x, y, TW, TH, n, *id == self.theme);
             self.mini(x + 4, y + 4, PIC.0, PIC.1, &Theme::of(c));
@@ -102,12 +125,16 @@ impl App {
         self.top.min(n.div_ceil(6).saturating_sub(1)) * 6
     }
     pub fn click_themes(&mut self, x: i32, y: i32) {
+        if let Some(s) = group_at(x, y) {
+            self.season.0 = Some(s);
+            return;
+        }
         if (OWN_Y - 28..OWN_Y - 4).contains(&y) && x >= W - M - 222 {
             self.page = Page::Colours;
             return;
         }
-        let id = if let Some(i) = which(x, y, TOP + 20, THEMES.len()) {
-            THEMES[i].0.to_string()
+        let id = if let Some(i) = which(x, y, TOP + 20, self.group().len()) {
+            self.group()[i].0.to_string()
         } else if let Some(n) = which(x, y, OWN_Y, 6).and_then(|i| self.own.get(self.first(self.own.len()) + i)) {
             format!("own:{n}")
         } else {
@@ -122,6 +149,7 @@ impl App {
         let to = i + match k { Key::Left => -1, Key::Right => 1, Key::Up => -6, Key::Down => 6, _ => return };
         if let Some(t) = all.get(to.max(0) as usize) {
             dtui::set_setting("theme", t);
+            self.season.0 = None;
             self.top = (to.max(0) as usize).saturating_sub(THEMES.len()) / 6;
             self.done();
         }
@@ -166,8 +194,11 @@ impl App {
     pub fn draw_walls(&self) {
         let (ui, b) = (&self.ui, self.buf);
         let now = Wall::load();
-        self.words(M, TOP, "Drawn in the colours of your theme");
-        for (i, (wall, n)) in Wall::all().iter().enumerate() {
+        let all = self.walls();
+        let season = all.first().is_some_and(|w| w.0.seasonal());
+        self.words(M, TOP, if season { "For a time of the year" } else { "Drawn in the colours of your theme" });
+        self.groups(season);
+        for (i, (wall, n)) in all.iter().enumerate() {
             let (x, y) = at(i, TOP + 20);
             self.tile(x, y, TW, TH, n, *wall == now);
             if let Some(px) = self.thumbs.get(*n) {
@@ -196,8 +227,12 @@ impl App {
         self.faint(x, y + if self.picture().is_some() { 114 } else { 60 }, if self.picture().is_some() { "In Files: select a picture, press Background." } else { "PNG or JPEG. In Files, select a picture and press Background." }, 2);
     }
     pub fn click_walls(&mut self, x: i32, y: i32) {
-        if let Some(i) = which(x, y, TOP + 20, Wall::all().len()) {
-            Wall::all()[i].0.keep();
+        if let Some(s) = group_at(x, y) {
+            self.season.1 = Some(s);
+            return;
+        }
+        if let Some(i) = which(x, y, TOP + 20, self.walls().len()) {
+            self.walls()[i].0.keep();
             return self.done();
         }
         let (px, py) = (M + 184, WALL_Y);
