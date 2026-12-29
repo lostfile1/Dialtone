@@ -118,7 +118,15 @@ pub fn listen(state: Arc<Mutex<State>>, path: PathBuf) {
 
 /// The other end: say one thing, or whatever is typed.
 pub fn talk(path: &std::path::Path, one: Option<String>) -> Result<(), String> {
-    let s = UnixStream::connect(path).map_err(|e| format!("that world isn't running, or isn't yours to look after ({e})"))?;
+    // one that has only just started, or starts again, takes a moment
+    let began = Instant::now();
+    let s = loop {
+        match UnixStream::connect(path) {
+            Ok(s) => break s,
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied || began.elapsed() > Duration::from_secs(3) => return Err(format!("that world isn't running, or isn't yours to look after ({e})")),
+            Err(_) => std::thread::sleep(Duration::from_millis(100)),
+        }
+    };
     let mut out = s.try_clone().map_err(|e| e.to_string())?;
     let mut rd = BufReader::new(s);
     let mut ask = |line: &str| -> Result<(), String> {
