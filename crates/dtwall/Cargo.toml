@@ -8,4 +8,5 @@ license.workspace = true
 dtui = { path = "../dtui" }
 x11rb.workspace = true
 png.workspace = true
+image-webp = "0.2"
 jpeg-decoder = { version = "0.3", default-features = false }

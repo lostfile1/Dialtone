@@ -224,7 +224,7 @@ impl App {
             let i = FITS.iter().position(|f| f.2 == fit).unwrap_or(0);
             self.row(x, y + 80, 84, &FITS.map(|f| f.1), i);
         }
-        self.faint(x, y + if self.picture().is_some() { 114 } else { 60 }, if self.picture().is_some() { "In Files: select a picture, press Background." } else { "PNG or JPEG. In Files, select a picture and press Background." }, 2);
+        self.faint(x, y + if self.picture().is_some() { 114 } else { 60 }, if self.picture().is_some() { "In Files: right-click a picture." } else { "PNG, JPEG or WebP. In Files, right-click a picture." }, 2);
     }
     pub fn click_walls(&mut self, x: i32, y: i32) {
         if let Some(s) = group_at(x, y) {

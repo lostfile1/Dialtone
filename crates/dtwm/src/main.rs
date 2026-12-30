@@ -90,11 +90,16 @@ fn main() -> Res<()> {
     let ui = Ui::new()?;
     dtui::add_own_dir_to_path();
     let mask = EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY | EventMask::PROPERTY_CHANGE;
-    if ui.conn.change_window_attributes(ui.root, &ChangeWindowAttributesAux::new().event_mask(mask).background_pixel(ui.theme.desk))?.check().is_err() {
+    if ui.conn.change_window_attributes(ui.root, &ChangeWindowAttributesAux::new().event_mask(mask))?.check().is_err() {
         return Err("another window manager is already running".into());
     }
     dtwall::cursor::put_on(&ui);
-    ui.conn.clear_area(false, ui.root, 0, 0, 0, 0)?;
+    // a plain colour until dtdesk has a background, unless it was quicker
+    let hung = ui.conn.get_property(false, ui.root, ui.atom("_XROOTPMAP_ID"), AtomEnum::PIXMAP, 0, 1)?.reply()?.value_len > 0;
+    if !hung {
+        ui.conn.change_window_attributes(ui.root, &ChangeWindowAttributesAux::new().background_pixel(ui.theme.desk))?;
+        ui.conn.clear_area(false, ui.root, 0, 0, 0, 0)?;
+    }
 
     // keyboard shortcuts: grabbed on the root so they work everywhere
     let km = ui.keymap()?;

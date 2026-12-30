@@ -643,7 +643,7 @@ pub struct Image {
 
 /// Can this be a background, going by its name?
 pub fn is_picture(p: &Path) -> bool {
-    p.extension().is_some_and(|e| ["png", "jpg", "jpeg"].iter().any(|x| e.eq_ignore_ascii_case(x)))
+    p.extension().is_some_and(|e| ["png", "jpg", "jpeg", "webp"].iter().any(|x| e.eq_ignore_ascii_case(x)))
 }
 
 pub fn open(p: &Path) -> Result<Image, String> {
@@ -657,12 +657,30 @@ pub fn open(p: &Path) -> Result<Image, String> {
         png(&data).map_err(bad)
     } else if data.starts_with(&[0xff, 0xd8]) {
         jpeg(&data).map_err(bad)
+    } else if data.starts_with(b"RIFF") && data.get(8..12) == Some(b"WEBP") {
+        webp(&data).map_err(bad)
+    } else if data.get(4..8) == Some(b"ftyp") {
+        // what many sites send now, whatever the name says
+        Err("it is an AVIF or HEIC picture. Save it as PNG or JPEG first".into())
     } else {
-        Err("only PNG and JPEG pictures can be backgrounds".into())
+        Err("only PNG, JPEG and WebP pictures can be backgrounds".into())
     }
 }
 fn fits(w: usize, h: usize) -> Result<(), String> {
     if w == 0 || h == 0 || w.saturating_mul(h) > POINTS_MAX { Err(format!("it is {w} by {h}")) } else { Ok(()) }
+}
+fn webp(data: &[u8]) -> Result<Image, String> {
+    let mut d = image_webp::WebPDecoder::new(std::io::Cursor::new(data)).map_err(|e| e.to_string())?;
+    let (w, h) = d.dimensions();
+    let (w, h) = (w as usize, h as usize);
+    fits(w, h)?;
+    let mut buf = vec![0; d.output_buffer_size().ok_or("it is too big")?];
+    d.read_image(&mut buf).map_err(|e| e.to_string())?;
+    let n = if d.has_alpha() { 4 } else { 3 };
+    let over = |v: u8, a: u8| (v as u32 * a as u32 + 0x80 * (255 - a as u32)) / 255;
+    let px: Vec<u32> = buf.chunks_exact(n).map(|p| { let a = if n == 4 { p[3] } else { 255 }; over(p[0], a) << 16 | over(p[1], a) << 8 | over(p[2], a) }).collect();
+    if px.len() != w * h { return Err("it ends too soon".into()) }
+    Ok(Image { w, h, px })
 }
 fn png(data: &[u8]) -> Result<Image, String> {
     let mut d = png::Decoder::new(data);

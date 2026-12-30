@@ -62,6 +62,7 @@ fn main() -> Res<()> {
     }
     let mut d = Desk { ui, all: vec![], icons: vec![], pics: HashMap::new(), sel: None, drag: None, last: (0, usize::MAX), menu: None, wall: None, behind: 0, points: vec![] };
     d.ui.watch_screens();
+    let wm = d.ui.atom("_NET_SUPPORTING_WM_CHECK");
     d.hang();
     d.reload();
     loop {
@@ -83,6 +84,11 @@ fn main() -> Res<()> {
                 d.ui.theme = Theme::load();
                 d.hang();
                 d.reload();
+            }
+            // a window manager that comes after us may have painted over it
+            Event::PropertyNotify(e) if e.atom == wm => {
+                d.wall = None;
+                d.hang();
             }
             Event::PropertyNotify(e) if e.atom == close => d.close_menu(),
             Event::Expose(e) if e.count == 0 => {
