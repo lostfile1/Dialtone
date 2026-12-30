@@ -267,11 +267,11 @@ impl App {
         }
         if v.runs {
             foot.push(match (v.kind, v.open) {
-                (Kind::Todo, true) => "F2: only builders may write   F4: clear what is done",
+                (Kind::Todo, true) => "F2: only who builds here may write   F4: clear what is done",
                 (Kind::Todo, false) => "F2: let everyone write   F4: clear what is done",
-                (Kind::Poll, true) => "F2: only builders may add answers   F4: start again from nothing",
+                (Kind::Poll, true) => "F2: only who builds here may add answers   F4: start again from nothing",
                 (Kind::Poll, false) => "F2: let everyone add answers   F4: start again from nothing",
-                (_, true) => "F2: only builders may write",
+                (_, true) => "F2: only who builds here may write",
                 (_, false) => "F2: let everyone write",
             });
         }

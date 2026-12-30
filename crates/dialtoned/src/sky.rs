@@ -139,6 +139,10 @@ impl State {
                 let room = self.clients[&id].room.clone();
                 let on = !self.outdoors(&room);
                 self.world.rooms.get_mut(&room).unwrap().outdoors = Some(on);
+                // out there, only some may build
+                for c in self.clients.values().filter(|c| c.room == room && c.sock.is_some()) {
+                    self.tell(c.player.id, &self.role(c.player.id));
+                }
                 self.info(id, if on { "This room is under the open sky now." } else { "This room has a roof now." });
             }
         }

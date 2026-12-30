@@ -141,6 +141,19 @@ impl Room {
         }
         true
     }
+    /// What is here when nobody painted anything.
+    pub fn plain(&self, x: i32, y: i32, outdoors: bool) -> u8 {
+        if !outdoors {
+            return if x == 0 || y == 0 || x == self.w - 1 || y == self.h - 1 { T_WALL } else { T_FLOOR };
+        }
+        match &self.land {
+            Some(l) if !self.inside(x, y) => match (x.checked_sub(l.x), y.checked_sub(l.y)) {
+                (Some(a), Some(b)) => land::land(l.seed, a, b),
+                _ => T_WATER,
+            },
+            _ => T_GRASS,
+        }
+    }
     fn chunk(&self, cx: i32, cy: i32) -> String {
         let (x0, y0) = (cx * CHUNK, cy * CHUNK);
         hex(&(0..CHUNK * CHUNK).map(|i| self.tile(x0 + i % CHUNK, y0 + i / CHUNK).unwrap_or(T_WATER)).collect::<Vec<u8>>())

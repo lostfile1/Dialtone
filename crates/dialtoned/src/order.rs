@@ -10,6 +10,9 @@ pub struct Order {
     /// keys that may mute, kick and ban
     #[serde(default)]
     helpers: Vec<String>,
+    /// keys that may also change the world outside
+    #[serde(default)]
+    admins: Vec<String>,
     /// key: until when, and their name
     #[serde(default)]
     mutes: BTreeMap<String, (u64, String)>,
@@ -70,10 +73,20 @@ fn length(secs: u64) -> String {
     }
 }
 
+impl Order {
+    /// What someone was last called here.
+    pub fn name_of(&self, key: &str) -> String {
+        self.seen.get(key).map_or_else(|| tag(key), |s| s.name.clone())
+    }
+    pub fn is_admin(&self, key: &str) -> bool {
+        self.admins.iter().any(|a| a == key)
+    }
+}
+
 impl State {
-    /// 2 for the owner, 1 for helpers, 0 for everyone else.
+    /// 2 for the owner, 1 for admins and helpers, 0 for everyone else.
     pub fn rank(&self, key: &str) -> u8 {
-        if self.is_owner(key) { 2 } else { self.world.order.helpers.iter().any(|h| h == key) as u8 }
+        if self.is_owner(key) { 2 } else { (self.world.order.is_admin(key) || self.world.order.helpers.iter().any(|h| h == key)) as u8 }
     }
     pub fn role(&self, id: u32) -> S2C {
         S2C::Role { can_build: self.builds_here(id), staff: self.rank(&self.clients[&id].player.key) > 0 }
@@ -118,7 +131,7 @@ impl State {
         if let Some(until) = self.kicked.get(key).filter(|t| **t > Instant::now()) {
             return Some(format!("You were put out of this world. You can come back in {}.", length((*until - Instant::now()).as_secs())));
         }
-        let known = self.rank(key) > 0 || self.can_build(key) || self.world.order.seen.contains_key(key) || self.world.rooms.values().any(|r| r.keepers.iter().any(|k| k == key)) || self.home_by(key).is_some();
+        let known = self.rank(key) > 0 || self.is_builder(key) || self.world.order.seen.contains_key(key) || self.world.rooms.values().any(|r| r.keepers.iter().any(|k| k == key)) || self.home_by(key).is_some();
         if known || self.world.owner.is_none() {
             return None;
         }
@@ -195,7 +208,7 @@ impl State {
         let need = match verb {
             "report" => 0,
             "mute" | "unmute" | "kick" | "ban" | "unban" | "bans" | "mutes" | "log" | "newcomers" => 1,
-            "helper" | "helpers" | "voices" | "backup" | "backups" => 2,
+            "admin" | "admins" | "helper" | "helpers" | "voices" | "backup" | "backups" => 2,
             _ => return false,
         };
         if rank < need {
@@ -226,6 +239,10 @@ impl State {
             "bans" => {
                 let l: Vec<String> = self.world.bans.iter().map(|k| self.world.order.banned.get(k).map_or_else(|| tag(k), |b| b.name.clone())).collect();
                 self.info(id, &format!("Banned: {}", if l.is_empty() { "nobody".into() } else { l.join(", ") }));
+            }
+            "admins" => {
+                let l: Vec<String> = self.world.order.admins.iter().map(|k| self.world.order.seen.get(k).map_or_else(|| tag(k), |s| s.name.clone())).collect();
+                self.info(id, &format!("Admins: {}", if l.is_empty() { "none. /admin NAME makes one".into() } else { l.join(", ") }));
             }
             "helpers" => {
                 let l: Vec<String> = self.world.order.helpers.iter().map(|k| self.world.order.seen.get(k).map_or_else(|| tag(k), |s| s.name.clone())).collect();
@@ -296,6 +313,17 @@ impl State {
                     return true;
                 }
                 match verb {
+                    "admin" => {
+                        let a = &mut self.world.order.admins;
+                        let on = !a.contains(&k);
+                        if on { a.push(k.clone()) } else { a.retain(|x| *x != k) }
+                        self.note(&me, format!("{} {n} an admin", if on { "made" } else { "no longer has" }));
+                        for c in self.clients.values().filter(|c| c.player.key == k).map(|c| c.player.id).collect::<Vec<_>>() {
+                            self.tell(c, &self.role(c));
+                            self.info(c, if on { "You are an admin here now: you can change the world outside and keep order. /help lists it all." } else { "You are no longer an admin here." });
+                        }
+                        self.info(id, &format!("{n} {}", if on { "is an admin now: they can change the world outside, make builders, and mute, kick and ban." } else { "is no longer an admin." }));
+                    }
                     "helper" => {
                         let h = &mut self.world.order.helpers;
                         let on = !h.contains(&k);
@@ -342,6 +370,7 @@ impl State {
                             self.world.bans.push(k.clone());
                         }
                         self.world.builders.retain(|b| *b != k);
+                        self.world.order.admins.retain(|b| *b != k);
                         self.world.order.banned.insert(k.clone(), Ban { name: n.clone(), time: now(), from });
                         self.note(&me, format!("banned {n}{why}"));
                         self.put_out(&k, &format!("You were banned from this world{why}."));

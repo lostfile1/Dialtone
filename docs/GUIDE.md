@@ -43,6 +43,7 @@ That takes away the house such worlds began with.
 | J | the jukebox, if there is one |
 | Tab | wardrobe, including your own 16x16 `~/Dialtone/avatar.png` |
 | B | build, if you may: click to paint, `1`-`8` pick a tile |
+| X, Z, Y | while building: delete, undo, redo |
 | Esc, twice | back to your list of worlds |
 | H | the homes in this world |
 | F4, in that list | read a home's page |
@@ -63,15 +64,42 @@ cursor you just took).
 At home: `/room NAME`, `/stairs up` or `down`, `/undoor`, `/guest NAME`,
 `/roommate NAME`.
 
-Builders: `/note TEXT`, `/board NAME`, `/doc NAME`, `/share`, `/bot NAME`.
+Where you may build: `/note TEXT`, `/board NAME`, `/doc NAME`, `/share`, `/bot NAME`.
 
-Owner: `/door ROOM`, `/undoor`, `/rooms`, `/portal ADDRESS LABEL`,
-`/unportal`, `/name NAME`, `/item KIND NAME`, `/homes`, `/homelist`,
-`/unhome NAME`, `/nobuild TILES`, `/endless`, `/square`, `/warp X Y`, `/keeper NAME`, `/drops` (let everyone drop
-files, not just builders), `/land NAME`, `/grow WIDTH HEIGHT`, `/time`,
-`/weather`, `/roof`, `/announce TEXT`, `/builder NAME`, `/builders`, `/kick NAME`,
-`/ban NAME`, `/unban KEY`, `/bans`. Item kinds: key, flower, gem, star, cup,
+Admins: `/door ROOM`, `/undoor`, `/rooms`, `/portal ADDRESS LABEL`, `/unportal`,
+`/item KIND NAME`, `/nobuild TILES`, `/square`, `/warp X Y`, `/keeper NAME`, `/land NAME`,
+`/grow WIDTH HEIGHT`, `/time`, `/weather`, `/roof`, `/announce TEXT`, `/builder NAME`,
+`/builders`, `/kick NAME`, `/ban NAME`, `/unban KEY`, `/bans`.
+
+Owner: all of these, and `/admin NAME`, `/admins`, `/name NAME`, `/homes`, `/homelist`,
+`/unhome NAME`, `/endless`, `/drops` (let everyone drop files, not just where they may
+build). Item kinds: key, flower, gem, star, cup,
 book, disk, coin.
+
+### Who may build where
+
+| | Outside | Rooms of the world | Homes |
+|---|---|---|---|
+| **Owner** | yes | yes | all of them |
+| **Admins** (`/admin NAME`) | yes | yes | only their own |
+| **Builders** (`/builder NAME`) | no, but they can make a home, whose house goes on the map | no | only their own |
+| **Visitors** | no | where `/keeper NAME` lets them | their own, if `/homes` lets everyone make one |
+
+Outside is the land, and the places made with `/land` or opened with `/roof`. Fishing,
+digging and planting are for everyone. Whoever sits at the server can type `admin NAME`
+there too, or press Admin on its web page.
+
+### Deleting and undoing
+
+Press **B** to build. **Delete** (X) turns clicks into taking away what is outlined in red:
+furniture first, then a note or an item, then what was painted, back to the ground
+that was there. Press it again to go on painting.
+
+**Undo** (Z) takes back your last 200 changes in the place where you are, one at a time,
+and **Redo** (Y) does them again. A board, shelf or cabinet comes back with all that was on it.
+You only undo your own changes, and not where somebody has changed it since. The list is
+kept until the world's server restarts. Whiteboards, documents and files on the ground
+can't be brought back, so they are only removed with `/pickup`.
 
 ### Rooms
 
@@ -115,7 +143,7 @@ is not possible for people the world has muted, and nothing reaches you from tho
 ignore. Everybody can write in the guestbook, but only those who may go in can read
 it, and its owner can take lines out.
 
-In a new world, builders can make homes (`/builder NAME`). `/homes` lets everyone.
+In a new world, only builders can make homes (`/builder NAME`). `/homes` lets everyone.
 A home holds 32 rooms unless the server says otherwise. All of it is kept on the
 world's server, and whoever runs it can open any room. `/homelist` shows which homes
 nobody has visited for long, and `/unhome NAME` removes one.
@@ -204,7 +232,7 @@ name, which no person's name can have.
 A visitor can have a room to decorate in two ways:
 
 - They make a home, as above, once the owner has typed `/homes` or `/builder NAME`.
-- The owner goes into any room and types `/keeper NAME`. That person may then
+- The owner or an admin goes into a room indoors and types `/keeper NAME`. That person may then
   build and furnish there.
 
 ### Furniture
@@ -458,7 +486,7 @@ sees changes as they happen.
   who can edit can see it.
 - **Save** puts a `.png` or `.txt` in `~/Dialtone/Saved`.
 
-Builders can edit; `/share` while standing on one lets everyone. Anyone can
+Those who may build there can edit; `/share` while standing on one lets everyone. Anyone can
 read. `/pickup yes` erases one for good, by whoever placed it or the owner.
 
 ![document](screenshot-document.png)

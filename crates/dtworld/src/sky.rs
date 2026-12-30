@@ -196,7 +196,9 @@ impl App {
         let Some((m, w)) = self.above() else { return };
         let clock = if self.ui.theme.clock24 { format!("{}:{:02}", m / 60, m % 60) } else { format!("{}:{:02} {}", (m / 60 + 11) % 12 + 1, m % 60, if m < 720 { "am" } else { "pm" }) };
         let t = if w == Weather::Clear { format!(" {clock} ") } else { format!(" {clock}  {} ", w.name()) };
-        self.ui.text(self.buf, self.w - self.ui.text_w(&t) - 8, 6, pal::WHITE, pal::DARK, &t);
+        // below the tools while building
+        let y = if matches!(&self.screen, Screen::World(s) if s.build) { 72 } else { 6 };
+        self.ui.text(self.buf, self.w - self.ui.text_w(&t) - 8, y, pal::WHITE, pal::DARK, &t);
     }
 
     // ---- the map of the room ----

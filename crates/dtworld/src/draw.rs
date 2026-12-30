@@ -670,6 +670,7 @@ impl App {
         }
         if self.overlay == Overlay::None {
             self.draw_carry(s, cx, cy);
+            self.draw_erase(s, cx, cy);
             self.draw_placing(s, cx, cy);
         }
         // what you are standing on
@@ -699,9 +700,15 @@ impl App {
             let fb = furniture_button(ui);
             ui.bevel(b, 4, 2, fb.0 + fb.1 + 2, 30, true, pal::FACE);
             ui.button(b, fb.0, 5, fb.1, 24, "Furniture", self.furnish.carry.is_some());
+            let tools = tool_buttons(ui, w);
+            let end = tools[2].0 + tools[2].2;
+            ui.bevel(b, tools[0].0 - 4, tools[0].1 - 3, end - tools[0].0 + 8, 30, true, pal::FACE);
+            for (i, t) in tools.iter().enumerate() {
+                ui.button(b, t.0, t.1, t.2, 24, TOOLS[i], i == 0 && s.erase);
+            }
             for t in 0..TILE_COUNT {
                 let x = 8 + t as i32 * 30;
-                ui.fill(b, if t == s.brush { pal::HOT } else { pal::DARK }, x, 4, 28, 26);
+                ui.fill(b, if t == s.brush && !s.erase { pal::HOT } else { pal::DARK }, x, 4, 28, 26);
                 if let Some(sheet) = self.tileset {
                     let _ = ui.conn.copy_area(sheet, b, ui.gc, (t as i32 * TS + 5) as i16, 6, x as i16 + 3, 7, 22, 20);
                 } else {
@@ -721,8 +728,10 @@ impl App {
             &["Click: your house goes there", "Esc: leave it"]
         } else if self.furnish.carry.is_some() {
             &["Click: put it down", "R: turn it", "Right-click or Esc: let go"]
+        } else if s.build && s.erase {
+            &["Click: delete what is there", "Z: undo", "Y: redo", "X: back to painting", "B: stop building"]
         } else if s.build {
-            &["Click: paint", "1-8: tile", "F: furniture", "Right-click: lift", "B: stop building"]
+            &["Click: paint", "X: delete", "Z: undo", "Y: redo", "1-8: tile", "F: furniture", "Right-click: move", "B: stop building"]
         } else if s.can_build {
             &["Enter: chat", "V: talk", "B: build", "U: furniture", "I: inventory", "Tab: wardrobe", "F: friends", "M: mail", "H: homes", "N: map", "E: explore", "C: finds"]
         } else {

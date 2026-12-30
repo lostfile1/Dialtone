@@ -91,6 +91,10 @@ struct Session {
     blocked: std::collections::HashSet<(i32, i32)>,
     build: bool,
     brush: u8,
+    /// a click takes away instead of painting
+    erase: bool,
+    /// what the world speaks; see PROTO
+    ver: u32,
     /// where a click told us to walk, nearest step first
     path: VecDeque<(i32, i32)>,
     /// squares of land that has no end, those near us; None in a room
@@ -245,7 +249,7 @@ fn connect(addr: &str, expect: Option<&str>, ident: &Identity, me: &Me) -> Resul
     });
     let name = clean_text(&name, 40);
     let s = Session {
-        link: Outbox { out: stream, sealer }, rx, you, can_build, staff: false, items, motion: HashMap::new(), trail: HashMap::new(), name, world_key, room, doors, tile_hash: tileset, w, h, tiles,
+        link: Outbox { out: stream, sealer }, rx, you, ver, erase: false, can_build, staff: false, items, motion: HashMap::new(), trail: HashMap::new(), name, world_key, room, doors, tile_hash: tileset, w, h, tiles,
         players: people(players), portals, furniture, blocked: Default::default(), build: false, brush: T_WALL, path: VecDeque::new(), land: None, houses: vec![], last_step: Instant::now(),
     };
     Ok((s, owner))
@@ -1327,6 +1331,7 @@ impl App {
                         self.leaving = Some(Instant::now());
                         self.say(pal::TITLE, "Press Esc again to leave this world.".into());
                     }
+                    Key::Delete if s.build => self.eraser(),
                     Key::Tab => self.function(6),
                     Key::Char(c) => match c.to_ascii_lowercase() {
                         'b' if s.can_build => {
@@ -1334,7 +1339,14 @@ impl App {
                             self.furnish.carry = None;
                             s.path.clear();
                         }
-                        c @ '1'..='8' if s.build => s.brush = c as u8 - b'1',
+                        'b' => {
+                            let why = if s.room == "main" { "Only the owner and admins can build outside. H: your home" } else { "You can't build in this room." };
+                            self.say(pal::HOT, why.into());
+                        }
+                        c @ '1'..='8' if s.build => (s.brush, s.erase) = (c as u8 - b'1', false),
+                        'z' if s.build => self.undo(false),
+                        'y' if s.build => self.undo(true),
+                        'x' if s.build => self.eraser(),
                         ' ' | 'g' => self.take(),
                         'i' => self.function(5),
                         'r' if self.furnish.carry.is_some() => self.flip_carry(),
@@ -1354,6 +1366,26 @@ impl App {
                 }
             }
         }
+    }
+
+    /// From the brush to the rubber and back. A piece in hand is gone at once.
+    fn eraser(&mut self) {
+        let Screen::World(s) = &mut self.screen else { return };
+        if self.furnish.carry.take().is_some() {
+            return;
+        }
+        if s.ver < 7 {
+            return self.say(pal::HOT, "This world runs an older Dialtone, which can't delete or undo.".into());
+        }
+        s.erase = !s.erase;
+    }
+    fn undo(&mut self, again: bool) {
+        if matches!(&self.screen, Screen::World(s) if s.ver < 7) {
+            return self.say(pal::HOT, "This world runs an older Dialtone, which can't delete or undo.".into());
+        }
+        // it may be the piece in hand that goes back
+        self.furnish.carry = None;
+        self.send(C2S::Undo { again });
     }
 
     /// Pick up a copy of what we stand on, unless we already have it.
@@ -1500,6 +1532,9 @@ impl App {
             if y < 34 && x >= fx.0 && x < fx.0 + fx.1 {
                 return self.open_furnish();
             }
+            if let Some(i) = tool_buttons(&self.ui, self.w).iter().position(|t| x >= t.0 && x < t.0 + t.2 && y >= t.1 && y < t.1 + 28) {
+                return match i { 0 => self.eraser(), i => self.undo(i == 2) };
+            }
             if self.furnish.carry.is_some() {
                 self.furnish.mouse = (x, y);
                 self.put_down();
@@ -1508,9 +1543,14 @@ impl App {
             if y < 32 && x < 8 + TILE_COUNT as i32 * 30 {
                 let i = ((x - 8).max(0) / 30) as u8;
                 if let Screen::World(s) = &mut self.screen {
-                    s.brush = i.min(TILE_COUNT - 1);
+                    (s.brush, s.erase) = (i.min(TILE_COUNT - 1), false);
                 }
                 return;
+            }
+            if s.erase {
+                // the top of something tall belongs to what stands below
+                let (x, y, w, h) = self.doomed(s, tx, ty);
+                return self.send(C2S::Delete { x: tx.clamp(x, x + w - 1), y: ty.clamp(y, y + h - 1) });
             }
             let tile = s.brush;
             return self.send(C2S::SetTile { x: tx, y: ty, tile });
@@ -1598,6 +1638,20 @@ impl App {
 /// Where the Furniture button is on the building strip: x and width.
 fn furniture_button(ui: &Ui) -> (i32, i32) {
     (12 + TILE_COUNT as i32 * 30 + 8 * ui.cw as i32, ui.text_w("Furniture") + 18)
+}
+
+pub const TOOLS: [&str; 3] = ["Delete", "Undo", "Redo"];
+/// x, y and width of each: beside the furniture, or below in a narrow window.
+fn tool_buttons(ui: &Ui, w: i32) -> [(i32, i32, i32); 3] {
+    let f = furniture_button(ui);
+    let wide = |t: &str| ui.text_w(t) + 18;
+    let all: i32 = TOOLS.iter().map(|t| wide(t) + 4).sum();
+    let (mut x, y) = if f.0 + f.1 + 8 + all < w - 8 { (f.0 + f.1 + 8, 5) } else { (8, 37) };
+    TOOLS.map(|t| {
+        let at = (x, y, wide(t));
+        x += at.2 + 4;
+        at
+    })
 }
 
 /// Shortest walk to a tile, never cutting through a door or portal on the

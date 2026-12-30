@@ -47,7 +47,7 @@ impl FurnDef {
 }
 
 /// A piece standing in a room; (x, y) is the top left tile of its floor.
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 pub struct Furn {
     pub id: u32,
     pub kind: String,

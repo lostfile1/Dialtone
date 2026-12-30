@@ -1,0 +1,338 @@
+//! Who may build where, and taking it back.
+
+use proto::*;
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+struct World {
+    child: Child,
+    dir: PathBuf,
+    addr: String,
+}
+impl World {
+    fn new(owner: &Identity) -> World {
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let dir = std::env::temp_dir().join(format!("dt-build-{}", nonce()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let addr = format!("127.0.0.1:{port}");
+        let child = Command::new(env!("CARGO_BIN_EXE_dialtoned")).current_dir(&dir).args(["--listen", &addr, "--name", "b", "--no-backups", "--owner", &owner.public_hex()]).stdout(Stdio::null()).spawn().unwrap();
+        let t = Instant::now();
+        while std::net::TcpStream::connect(&addr).is_err() {
+            assert!(t.elapsed() < Duration::from_secs(15));
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        World { child, dir, addr }
+    }
+}
+impl Drop for World {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn someone() -> Identity {
+    std::env::set_var("XDG_CONFIG_HOME", std::env::temp_dir().join(format!("dt-build-config-{}", std::process::id())));
+    Identity::load_or_create(&std::env::temp_dir().join(format!("dt-build-{}.key", nonce()))).unwrap()
+}
+
+struct Me {
+    w: dtnet::Wire,
+    can: bool,
+    at: (i32, i32),
+}
+impl Me {
+    fn new(world: &World, who: &Identity, nick: &str) -> Me {
+        let mut w = dtnet::dial(&world.addr, None, Duration::from_secs(10)).unwrap();
+        let S2C::Welcome { you, players, can_build, .. } = dtnet::login(&mut w, &world.addr, who, &dtnet::Me { nick: nick.into(), ..Default::default() }, false).unwrap() else { panic!() };
+        let p = players.iter().find(|p| p.id == you).unwrap();
+        Me { w, can: can_build, at: (p.x, p.y) }
+    }
+    fn send(&mut self, m: C2S) {
+        self.w.send(&m).unwrap();
+    }
+    fn say(&mut self, text: &str) {
+        self.send(C2S::Chat { text: text.into() });
+    }
+    fn hear<T>(&mut self, what: &str, f: impl Fn(&S2C) -> Option<T>) -> T {
+        let mut said = vec![];
+        for _ in 0..300 {
+            let m = self.w.recv().unwrap_or_else(|e| panic!("waiting for {what}: {e}; {said:?}"));
+            if let S2C::Role { can_build, .. } | S2C::Room { can_build, .. } = &m {
+                self.can = *can_build;
+            }
+            if let Some(t) = f(&m) {
+                return t;
+            }
+            if let S2C::Info { text } = m {
+                said.push(text);
+            }
+        }
+        panic!("it never came: {what}; {said:?}");
+    }
+    fn told(&mut self, part: &str) {
+        self.hear(part, |m| matches!(m, S2C::Info { text } if text.contains(part)).then_some(()));
+    }
+    fn tile(&mut self) -> (i32, i32, u8) {
+        self.hear("a tile", |m| match m { S2C::Tile { x, y, tile } => Some((*x, *y, *tile)), _ => None })
+    }
+    fn placed(&mut self) -> furniture::Furn {
+        self.hear("a piece", |m| match m { S2C::Placed { piece } => Some(piece.clone()), _ => None })
+    }
+    fn unplaced(&mut self) -> u32 {
+        self.hear("a piece going", |m| match m { S2C::Unplaced { id } => Some(*id), _ => None })
+    }
+    fn put(&mut self, kind: &str, x: i32, y: i32) -> furniture::Furn {
+        self.send(C2S::Place { kind: kind.into(), x, y, flip: false });
+        self.placed()
+    }
+    fn undo(&mut self) {
+        self.send(C2S::Undo { again: false });
+    }
+    fn redo(&mut self) {
+        self.send(C2S::Undo { again: true });
+    }
+    fn room(&mut self) -> (String, bool) {
+        self.hear("a room", |m| match m { S2C::Room { room, can_build, .. } => Some((room.clone(), *can_build)), _ => None })
+    }
+}
+
+fn home(name: &str) -> C2S {
+    C2S::HomeSet { plan: homes::Plan { name: name.into(), house: true, ..Default::default() }, at: None }
+}
+
+#[test]
+fn who_may_build_where() {
+    let (boss, mira, sam) = (someone(), someone(), someone());
+    let w = World::new(&boss);
+    let (mut b, mut m, mut s) = (Me::new(&w, &boss, "boss"), Me::new(&w, &mira, "mira"), Me::new(&w, &sam, "sam"));
+    assert_eq!((b.can, m.can, s.can), (true, false, false));
+    let (x, y) = m.at;
+    let (x, y) = (x + 40, y);
+
+    // a builder makes a home, and nothing else out there
+    b.say("/builder mira");
+    m.told("You can make a home here now");
+    assert!(!m.can);
+    for try_it in [C2S::SetTile { x, y, tile: T_WALL }, C2S::Delete { x, y }, C2S::Place { kind: "lamp".into(), x, y, flip: false }, C2S::Unplace { id: 1 }, C2S::Undo { again: false }] {
+        m.send(try_it);
+        m.told("owner and admins can change the outside");
+    }
+    m.say("/note mine");
+    m.told("owner and admins can change the outside");
+    m.say("/land Park 20 20");
+    m.told("owner and admins can do that");
+    m.send(home("mira"));
+    assert_eq!(m.room(), ("mira".into(), true));
+    let lamp = m.put("lamp", 3, 3);
+    // nor in somebody else's, though they may make homes too
+    b.say("/builder sam");
+    s.told("You can make a home");
+    s.send(C2S::Visit { place: "mira".into() });
+    assert_eq!(s.room(), ("mira".into(), false));
+    s.send(C2S::Unplace { id: lamp.id });
+    s.told("Only they can change it");
+
+    // being let in on one room doesn't reach outside
+    b.say("/keeper sam");
+    b.told("/admin NAME");
+
+    // an admin may do all that outside, but homes stay their owners'
+    b.say("/admin sam");
+    s.told("You are an admin here now");
+    s.say("/roof");
+    s.told("Only they can change it");
+    s.send(C2S::Delete { x: 3, y: 3 });
+    s.told("Only they can change it");
+    s.say("/start");
+    assert_eq!(s.room(), ("main".into(), true));
+    s.send(C2S::SetTile { x, y, tile: T_WALL });
+    assert_eq!(s.tile(), (x, y, T_WALL));
+    s.say("/endless");
+    s.told("Only the world's owner can");
+    s.say("/admin mira");
+    s.told("Only the world's owner can");
+    // and no longer once that ends
+    b.say("/admin sam");
+    s.told("no longer an admin");
+    assert!(!s.can);
+    s.undo();
+    s.told("owner and admins can change the outside");
+}
+
+#[test]
+fn undo_and_delete() {
+    let boss = someone();
+    let w = World::new(&boss);
+    let mut b = Me::new(&w, &boss, "boss");
+    b.undo();
+    b.told("nothing to undo");
+    b.send(home("boss"));
+    b.room();
+
+    // tiles, one after another and back
+    b.send(C2S::SetTile { x: 3, y: 4, tile: T_GRASS });
+    let floor = T_FLOOR;
+    b.tile();
+    b.send(C2S::SetTile { x: 3, y: 4, tile: T_WATER });
+    b.tile();
+    b.undo();
+    assert_eq!(b.tile(), (3, 4, T_GRASS));
+    b.redo();
+    assert_eq!(b.tile(), (3, 4, T_WATER));
+    b.undo();
+    b.tile();
+    b.undo();
+    let was = b.tile().2;
+    assert_ne!(was, T_GRASS);
+    b.send(C2S::SetTile { x: 3, y: 4, tile: T_WALL });
+    b.tile();
+    b.redo();
+    b.told("nothing to do again");
+    b.send(C2S::Delete { x: 3, y: 4 });
+    assert_eq!(b.tile(), (3, 4, floor));
+    b.undo();
+    assert_eq!(b.tile(), (3, 4, T_WALL));
+    b.undo();
+    b.tile();
+
+    // a rug under a lamp: the lamp goes first, then the rug
+    let rug = b.put("rug", 3, 4);
+    let lamp = b.put("lamp", 3, 4);
+    b.send(C2S::Delete { x: 3, y: 4 });
+    assert_eq!(b.unplaced(), lamp.id);
+    b.send(C2S::Delete { x: 3, y: 4 });
+    assert_eq!(b.unplaced(), rug.id);
+    b.undo();
+    assert_eq!(b.placed().kind, "rug");
+    b.undo();
+    assert_eq!(b.placed().kind, "lamp");
+    // all the way back and forth
+    b.undo();
+    b.unplaced();
+    b.undo();
+    b.unplaced();
+    b.redo();
+    assert_eq!(b.placed().kind, "rug");
+    b.redo();
+    assert_eq!(b.placed().kind, "lamp");
+
+    // a poll, deleted and moved, keeps what is on it
+    let poll = b.put("poll", 6, 5);
+    b.send(C2S::Pin { piece: poll.id, act: pins::Act::Title { text: "Tea?".into() } });
+    let title = |b: &mut Me, piece: u32| {
+        b.send(C2S::Pin { piece, act: pins::Act::Look });
+        b.hear("the poll", |m| match m { S2C::Pin { view } if view.piece == piece => Some(view.title.clone()), _ => None })
+    };
+    assert_eq!(title(&mut b, poll.id), "Tea?");
+    b.send(C2S::Delete { x: 6, y: 5 });
+    b.unplaced();
+    b.undo();
+    let poll = b.placed();
+    assert_eq!(title(&mut b, poll.id), "Tea?");
+    b.send(C2S::Unplace { id: poll.id });
+    b.unplaced();
+    let moved = b.put("poll", 8, 5);
+    assert_eq!(title(&mut b, moved.id), "Tea?");
+    for _ in 0..2 {
+        // moving is one step
+        b.undo();
+        b.unplaced();
+        let p = b.placed();
+        assert_eq!((p.x, title(&mut b, p.id).as_str()), (6, "Tea?"));
+        b.redo();
+        b.unplaced();
+        let p = b.placed();
+        assert_eq!((p.x, title(&mut b, p.id).as_str()), (8, "Tea?"));
+    }
+    // picked up and let go of: undo brings it back
+    b.undo();
+    b.unplaced();
+    let p = b.placed();
+    b.send(C2S::Unplace { id: p.id });
+    b.unplaced();
+    b.undo();
+    let p = b.placed();
+    assert_eq!(title(&mut b, p.id), "Tea?");
+
+    // a note
+    b.say("/note hello");
+    let note = |b: &mut Me| b.hear("the notes", |m| match m { S2C::Items { items } => Some(items.iter().filter(|i| i.note.as_deref() == Some("hello")).map(|i| (i.x, i.y)).collect::<Vec<_>>()), _ => None });
+    let at = note(&mut b)[0];
+    b.send(C2S::Delete { x: at.0, y: at.1 });
+    assert!(note(&mut b).is_empty());
+    b.undo();
+    assert_eq!(note(&mut b), [at]);
+    b.undo();
+    assert!(note(&mut b).is_empty());
+    // a document can't come back, so it isn't thrown away like that
+    b.say("/doc Plans");
+    b.told("Space opens it");
+    b.send(C2S::Delete { x: at.0, y: at.1 });
+    b.told("/pickup");
+    // the way out stays
+    b.send(C2S::Delete { x: 0, y: 0 });
+    b.told("nothing to delete");
+
+    // it still works after coming back, and one place at a time
+    drop(b);
+    let mut b = Me::new(&w, &boss, "boss");
+    b.undo();
+    b.told("another room");
+    let (x, y) = (b.at.0 + 40, b.at.1);
+    b.send(C2S::Delete { x, y });
+    b.send(C2S::SetTile { x, y, tile: T_FLOOR });
+    b.tile();
+    b.send(C2S::Delete { x, y });
+    let wild = b.tile().2;
+    assert_ne!(wild, T_FLOOR);
+    b.undo();
+    assert_eq!(b.tile().2, T_FLOOR);
+}
+
+/// Walk one step after another, and say where that led.
+fn walk(b: &mut Me, steps: &[(i32, i32)]) {
+    for (dx, dy) in steps {
+        std::thread::sleep(Duration::from_millis(80));
+        let to = (b.at.0 + dx, b.at.1 + dy);
+        b.send(C2S::Move { x: to.0, y: to.1 });
+        b.at = b.hear("a step", |m| match m {
+            S2C::Move { x, y, .. } if (*x, *y) == to => Some(to),
+            S2C::Room { players, .. } => players.iter().find(|p| p.name.starts_with("boss")).map(|p| (p.x, p.y)),
+            _ => None,
+        });
+    }
+}
+
+#[test]
+fn nobody_ends_up_in_a_wall() {
+    let boss = someone();
+    let w = World::new(&boss);
+    let mut b = Me::new(&w, &boss, "boss");
+    // a hut of our own, with its door at the top
+    b.say(&format!("/warp {} {}", 300, 300));
+    b.at = b.hear("the way there", |m| match m { S2C::Move { x, y, .. } => Some((*x, *y)), S2C::Room { players, .. } => players.iter().find(|p| p.name.starts_with("boss")).map(|p| (p.x, p.y)), _ => None });
+    let (x, y) = b.at;
+    for ty in y - 3..y + 8 {
+        for tx in x - 4..=x + 4 {
+            let wall = (y + 1..=y + 5).contains(&ty) && (x - 2..=x + 2).contains(&tx) && (ty == y + 1 || ty == y + 5 || (tx - x).abs() == 2);
+            b.send(C2S::SetTile { x: tx, y: ty, tile: if wall { T_WALL } else { T_SAND } });
+        }
+    }
+    b.say("/door Hut");
+    b.told("Built Hut");
+    walk(&mut b, &[(0, 1)]);
+    let inside = b.at;
+    walk(&mut b, &[(0, -1)]);
+    assert_eq!(b.at, (x, y), "came out inside the walls");
+    // nothing can be put in the only way to a door
+    walk(&mut b, &[(0, 1)]);
+    assert_eq!(b.at, inside);
+    walk(&mut b, &[(0, 1), (0, 1)]);
+    for m in [C2S::Place { kind: "lamp".into(), x: inside.0, y: inside.1, flip: false }, C2S::SetTile { x: inside.0, y: inside.1, tile: T_WALL }] {
+        b.send(m);
+        b.told("in front of a door");
+    }
+}

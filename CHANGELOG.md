@@ -1,5 +1,27 @@
 # What's new
 
+## 0.12.0
+
+**Delete, undo and redo while building.** Press B, then X to delete what you click, Z to
+undo and Y to redo, or use the buttons at the top. A board or shelf comes back with
+what was on it.
+
+**Only the owner and admins can change the world outside.**
+
+- New: `/admin NAME` lets someone change the outside and keep order. Also from the server's
+  console and web page.
+- Builders can make a home and build in it. They can no longer build outside or in
+  other people's homes. This also holds for builders in worlds made before.
+
+**Fixed: getting stuck in a wall at a door**
+
+- Coming out of a room could put you inside the walls around it. You now arrive on the
+  open side.
+- With something right in front of a door, you ended up in the wall itself. Now you arrive
+  next to it, and nothing can be put where it would block a door.
+
+Both the world's server and the visitor need this version to delete and undo.
+
 ## 0.11.0
 
 **Fixed: the background was not always shown.** After logging in it could be painted over

@@ -80,11 +80,11 @@ function show(d){
   $("trouble").hidden=!d.backup_trouble;$("trouble").textContent="The last backup did not work: "+d.backup_trouble;
   fill($("people"),d.people.map(p=>{
     const e=el("div",null,"person"),b=el("b",p.name);
-    b.append(el("small",[p.room,["","keeps order","owner"][p.rank],p.builds?"builds":"",p.muted?"muted for "+p.muted+" min":""].filter(Boolean).join(", ")));
+    b.append(el("small",[p.room,p.rank==1&&p.admin?"admin":["","keeps order","owner"][p.rank],p.builds?"may make a home":"",p.muted?"muted for "+p.muted+" min":""].filter(Boolean).join(", ")));
     e.append(b);
     if(p.rank<2){const n=plain(p.name);
       e.append(p.muted?btn("Unmute",()=>run("unmute "+n)):btn("Mute",()=>run("mute "+n+" 60")),btn("Put out",()=>run("kick "+n)),
-        btn("Ban",()=>{const w=prompt("Ban "+p.name+"? You can say why.");if(w!==null)run("ban "+n+" "+w)}),btn(p.rank?"Not a helper":"Helper",()=>run("helper "+n)))}
+        btn("Ban",()=>{const w=prompt("Ban "+p.name+"? You can say why.");if(w!==null)run("ban "+n+" "+w)}),p.admin?"":btn(p.rank?"Not a helper":"Helper",()=>run("helper "+n)),btn(p.admin?"Not an admin":"Admin",()=>run("admin "+n)))}
     return e}),"Nobody is here.");
   // only when something changed, so that what is being used stays put
   const now=JSON.stringify([d.order.closed,d.order.silent,d.homes,d.drops,d.name]);

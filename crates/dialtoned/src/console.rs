@@ -12,7 +12,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 pub const CONSOLE: &str = "console";
 
 /// What makes sense without standing anywhere.
-const WORKS: [&str; 28] = ["homelist", "unhome", "who", "say", "rooms", "name", "homes", "drops", "builder", "builders", "helper", "helpers", "voices", "backup", "backups", "mute", "unmute", "mutes", "kick", "ban", "unban", "bans", "newcomers", "log", "time", "weather", "bots", "help"];
+const WORKS: [&str; 30] = ["admin", "admins", "homelist", "unhome", "who", "say", "rooms", "name", "homes", "drops", "builder", "builders", "helper", "helpers", "voices", "backup", "backups", "mute", "unmute", "mutes", "kick", "ban", "unban", "bans", "newcomers", "log", "time", "weather", "bots", "help"];
 
 impl State {
     /// Do what a line says and give back what a person would have read.
@@ -30,8 +30,9 @@ impl State {
                     "kick, ban NAME WHY       put someone out; unban, bans",
                     "mute NAME MINUTES WHY    also unmute, mutes",
                     "log, log 40, log NAME    who did what",
+                    "admin NAME, admins       who may change the world outside, and keep order",
                     "helper NAME, helpers     who may keep order",
-                    "builder NAME, builders   who may build everywhere",
+                    "builder NAME, builders   who may make a home",
                     "newcomers                let in only people who were here before, or all",
                     "homelist, unhome NAME    everyone's homes, the longest unvisited first; remove one",
                     "homes, drops, voices     turn on or off: homes for visitors, dropping files, talking out loud",
@@ -76,7 +77,7 @@ impl State {
         people.sort_by(|a, b| a.player.name.cmp(&b.player.name));
         let people: Vec<serde_json::Value> = people.iter().map(|c| serde_json::json!({
             "name": c.player.name, "key": c.player.key, "room": if c.room == MAIN { "outside" } else { &c.room }, "bot": c.player.bot != 0,
-            "rank": self.rank(&c.player.key), "builds": self.world.builders.contains(&c.player.key), "muted": self.muted(&c.player.key).map(|s| s.div_ceil(60)),
+            "rank": self.rank(&c.player.key), "admin": self.is_admin(&c.player.key), "builds": self.world.builders.contains(&c.player.key), "muted": self.muted(&c.player.key).map(|s| s.div_ceil(60)),
         })).collect();
         let backups: Vec<serde_json::Value> = backup::list(&self.backup.root).iter().take(20).map(|(n, m)| serde_json::json!({"name": n, "made": m.made, "mb": m.size().div_ceil(1 << 20)})).collect();
         serde_json::json!({

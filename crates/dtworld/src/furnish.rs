@@ -294,7 +294,7 @@ impl App {
     // ---- choosing ----
     pub fn open_furnish(&mut self) {
         if !matches!(&self.screen, Screen::World(s) if s.can_build) {
-            return self.say(pal::HOT, "You can furnish rooms you may build in. The owner can add you with /keeper, or allow /home.".into());
+            return self.say(pal::HOT, "You can furnish a home of your own: press H, or type /home. This place is for others to change.".into());
         }
         if let Screen::World(s) = &mut self.screen {
             s.build = true;
@@ -493,6 +493,28 @@ impl App {
         true
     }
 
+    /// The piece on a tile. What stands on a rug comes before the rug.
+    fn piece_at(&self, s: &Session, tx: i32, ty: i32) -> Option<Furn> {
+        let on = |f: &&Furn| self.furnish.def(&f.kind).is_none_or(|d| d.covers((f.x, f.y), tx, ty) || (d.up > 0 && d.covers((f.x, f.y - 1), tx, ty))) && (f.x - tx).abs() < 4 && (f.y - ty).abs() < 4;
+        s.furniture.iter().rev().filter(on).min_by_key(|f| self.flat(f)).cloned()
+    }
+    /// What a click with the rubber would hit: its tile, width and height.
+    pub fn doomed(&self, s: &Session, tx: i32, ty: i32) -> (i32, i32, i32, i32) {
+        let f = self.piece_at(s, tx, ty).and_then(|f| Some((f.x, f.y, self.furnish.def(&f.kind)?)));
+        f.map_or((tx, ty, 1, 1), |(x, y, d)| (x, y, d.w, d.h))
+    }
+    pub fn draw_erase(&self, s: &Session, cx: i32, cy: i32) {
+        let (mx, my) = self.furnish.mouse;
+        if !s.build || !s.erase || self.furnish.carry.is_some() || my >= self.map_h() || self.overlay != Overlay::None {
+            return;
+        }
+        let (x, y, w, h) = self.doomed(s, (mx + cx).div_euclid(TS), (my + cy).div_euclid(TS));
+        let (x, y, w, h) = (x * TS - cx, y * TS - cy, w * TS, h * TS);
+        for (a, b, c, d) in [(x, y, w, 2), (x, y + h - 2, w, 2), (x, y, 2, h), (x + w - 2, y, 2, h)] {
+            self.ui.fill(self.buf, 0xf03030, a, b, c, d);
+        }
+    }
+
     /// The right button while building: let go of the piece in hand, or
     /// lift the one under the mouse.
     pub fn lift(&mut self, x: i32, y: i32) {
@@ -505,10 +527,7 @@ impl App {
         }
         let (cx, cy) = self.camera(s);
         let (tx, ty) = ((x + cx).div_euclid(TS), (y + cy).div_euclid(TS));
-        let on = |f: &&Furn| self.furnish.def(&f.kind).is_none_or(|d| d.covers((f.x, f.y), tx, ty) || (d.up > 0 && d.covers((f.x, f.y - 1), tx, ty))) && (f.x - tx).abs() < 4 && (f.y - ty).abs() < 4;
-        // what stands on a rug comes up before the rug
-        let hit = s.furniture.iter().rev().filter(on).min_by_key(|f| self.flat(f)).cloned();
-        if let Some(f) = hit {
+        if let Some(f) = self.piece_at(s, tx, ty) {
             self.send(C2S::Unplace { id: f.id });
             self.furnish.carry = Some(Carry { kind: f.kind, flip: f.flip });
         }

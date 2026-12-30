@@ -271,7 +271,8 @@ pub struct Portal {
 /// 4: land without end, homes and houses.
 /// 5: boards, guestbooks and doorbells.
 /// 6: pets, fishing, digging and growing, shelves, frames and home pages.
-pub const PROTO: u32 = 6;
+/// 7: deleting and undoing.
+pub const PROTO: u32 = 7;
 fn first() -> u32 {
     1
 }
@@ -413,6 +414,10 @@ pub enum C2S {
     Move { x: i32, y: i32 },
     Chat { text: String },
     SetTile { x: i32, y: i32, tile: u8 },
+    /// Take away the topmost thing there.
+    Delete { x: i32, y: i32 },
+    /// Take back the last thing we changed in this room, or do it again.
+    Undo { again: bool },
     SetLook { look: Look, sprite: Option<String> },
     /// Take a copy of the item you are standing on.
     Take,

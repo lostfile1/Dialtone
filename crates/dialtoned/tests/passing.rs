@@ -438,7 +438,7 @@ fn homes_and_who_may_come_in() {
     m.send(&plan("mira", Who::Public)).unwrap();
     news(&mut m, "Builders can make a home");
     say(&mut b, "/builder mira");
-    news(&mut b, "can now build");
+    news(&mut b, "can now make a home");
     m.send(&plan("mira", Who::Public)).unwrap();
     assert_eq!(room_of(&mut m), "mira");
     news(&mut m, "Its house is on the map, on a path");
