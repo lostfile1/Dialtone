@@ -2612,7 +2612,7 @@ fn command(st: &mut State, id: u32, is_owner: bool, cmd: &str) {
                 st.info(id, "Admins: /land NAME WIDTH HEIGHT (a new place outdoors)  /grow WIDTH HEIGHT  /time  /weather  /roof (open sky or not, for this room)  /announce TEXT");
             }
             if is_owner {
-                st.info(id, "Owner: /homes (may everyone make homes, or only builders?)  /homelist  /unhome NAME  /endless  /name NAME  /drops");
+                st.info(id, "Owner: /home new (another home of yours)  /homes (may everyone make homes, or only builders?)  /homelist  /unhome NAME  /endless  /name NAME  /drops");
                 st.info(id, "Owner: /admin NAME (lets them change the world outside, and keep order)  /helper NAME (lets them only keep order)  /ranks (all ranks)  /rank (make and change them, and their prefixes)  /voices (on or off)  /storage (who may keep files here, and how much)  /channel (make and change chat channels)  /area (where a rank may build)  /phones (the chat as a web page)  /recent (show newcomers what was said lately, or not)  /update  /backup  /backups");
             }
             if staff {

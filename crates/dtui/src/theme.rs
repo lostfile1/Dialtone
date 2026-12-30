@@ -224,14 +224,13 @@ impl Theme {
         let f = if fg >> 24 == 8 && !ours { 0 } else { self.show(fg) };
         (readable(f, b), b)
     }
-    /// A terminal in these colours, or whichever there is.
+    /// A terminal as it was chosen in Settings, or whichever there is.
     pub fn terminal(&self) -> String {
-        let large = match crate::size_now() { 1 => String::new(), k => format!(" -fa Monospace -fs {}", 9 * k) };
-        format!("xterm{large} -bg '#{:06x}' -fg '#{:06x}' -cr '#{:06x}' || x-terminal-emulator", self.paper, readable(self.ink, self.paper), readable(self.hot, self.paper))
+        format!("{} || x-terminal-emulator", crate::Term::load(self).command())
     }
     /// The same, with a program in it.
     pub fn terminal_with(&self, command: &str) -> String {
-        let (t, _) = self.terminal().split_once(" || ").map(|(a, b)| (a.to_string(), b.to_string())).unwrap_or_default();
+        let t = crate::Term::load(self).command();
         format!("if command -v xterm >/dev/null; then {t} -title 'Dialtone update' -e {command}; else x-terminal-emulator -e {command}; fi")
     }
     /// Where windows can be: the first row below the panel, and how many.

@@ -1,5 +1,15 @@
 # What's new
 
+## 0.16.1
+
+**More homes for the owner.** Whoever owns a world can have as many homes as they like: `/home new`, or F6
+in the list of homes. Everyone else still has one. This needs the new version on the server.
+
+**Terminals have themes of their own.** Look & Settings has a page for them: ten looks, colours you mix
+yourself, and larger words. Until now a terminal always took the page colour of the desktop's theme, so
+it changed whenever that did. "Like desktop" still does; any other choice stays. Terminals that are open
+change at once, and those that other programs open now look the same, where before they were black.
+
 ## 0.16.0
 
 **Things that react.** Levers, buttons and floor plates can work lamps, sounders, gates, a hidden

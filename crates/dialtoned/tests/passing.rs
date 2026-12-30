@@ -79,7 +79,7 @@ fn enter(addr: &str, who: &Identity) -> Result<dtnet::Wire, String> {
 
 /// Read until the world says something that fits.
 fn hear(w: &mut dtnet::Wire, fits: impl Fn(&S2C) -> bool) {
-    for _ in 0..60 {
+    for _ in 0..400 {
         let m = w.recv().unwrap();
         if fits(&m) {
             return;
@@ -444,7 +444,7 @@ fn homes_and_who_may_come_in() {
     news(&mut m, "Its house is on the map, on a path");
     // a second one changes the first
     m.send(&plan("other", Who::Friends)).unwrap();
-    news(&mut m, "Your home is changed");
+    news(&mut m, "is changed");
 
     // friends only: not in the list of others, and not to be entered
     assert!(homes(&mut s).iter().all(|h| h.name != "mira"));
@@ -482,7 +482,7 @@ fn homes_and_who_may_come_in() {
 
     // hidden: not listed, but there for whoever has the address
     m.send(&plan("mira", Who::Hidden)).unwrap();
-    news(&mut m, "Your home is changed");
+    news(&mut m, "is changed");
     let (mut e, ..) = named(&w, &eve, "eve");
     assert!(homes(&mut e).iter().all(|h| h.name != "mira"));
     e.send(&C2S::Visit { place: "mira".into() }).unwrap();
@@ -960,4 +960,52 @@ fn a_world_to_show() {
     // newcomers make their own there, as whatever they like
     c.send(&C2S::HomeSet { plan: proto::homes::Plan { name: "mine".into(), house: true, like: 3, ..Default::default() }, at: None }).unwrap();
     hear(&mut c, |m| matches!(m, S2C::Room { room, furniture, .. } if room == "mine" && furniture.iter().filter(|f| f.kind == "bookshelf").count() == 7));
+}
+
+#[test]
+fn the_owner_has_more_homes() {
+    use proto::homes::Who;
+    let (boss, mira) = (someone(), someone());
+    let w = World::new("more-homes", &["--owner", &boss.public_hex()]);
+    let (mut b, ..) = named(&w, &boss, "boss");
+    let (mut m, ..) = named(&w, &mira, "mira");
+    let say = |c: &mut dtnet::Wire, t: &str| {
+        std::thread::sleep(Duration::from_millis(600));
+        c.send(&C2S::Chat { text: t.into() }).unwrap();
+    };
+    let told = |c: &mut dtnet::Wire, part: &str| hear(c, |m| matches!(m, S2C::Info { text } if text.contains(part)));
+    say(&mut b, "/homes");
+    for n in ["manor", "shop", "attic"] {
+        say(&mut b, "/home new");
+        hear(&mut b, |m| matches!(m, S2C::HomePlan { new: true, .. }));
+        b.send(&plan(n, Who::Public)).unwrap();
+        hear(&mut b, |m| matches!(m, S2C::Room { room, .. } if room == n));
+    }
+    // the one that is named is changed, and no other
+    b.send(&plan("shop", Who::Friends)).unwrap();
+    told(&mut b, "Your home shop is changed");
+    // inside one it is clear which is meant
+    say(&mut b, "/home");
+    hear(&mut b, |m| matches!(m, S2C::HomePlan { new: false, plan, .. } if plan.name == "attic"));
+    say(&mut b, "/home manor");
+    hear(&mut b, |m| matches!(m, S2C::HomePlan { new: false, plan, .. } if plan.name == "manor"));
+    b.send(&C2S::Visit { place: String::new() }).unwrap();
+    say(&mut b, "/home remove yes");
+    told(&mut b, "Go into the one you mean");
+    b.send(&C2S::Visit { place: "attic".into() }).unwrap();
+    say(&mut b, "/home remove yes");
+    told(&mut b, "attic is gone");
+    // everyone else has one, whatever they send
+    m.send(&plan("cot", Who::Public)).unwrap();
+    hear(&mut m, |m| matches!(m, S2C::Room { room, .. } if room == "cot"));
+    say(&mut m, "/home new");
+    told(&mut m, "Everyone can have one home");
+    m.send(&plan("second", Who::Hidden)).unwrap();
+    told(&mut m, "Your home cot is changed");
+    m.send(&plan("manor", Who::Hidden)).unwrap();
+    told(&mut m, "Your home cot is changed");
+    b.send(&C2S::Homes).unwrap();
+    hear(&mut b, |m| matches!(m, S2C::Homes { homes, more: true, .. } if homes.iter().filter(|h| h.mine).count() == 2 && homes.len() == 3));
+    m.send(&C2S::Homes).unwrap();
+    hear(&mut m, |m| matches!(m, S2C::Homes { more: false, .. }));
 }

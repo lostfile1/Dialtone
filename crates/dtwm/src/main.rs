@@ -72,6 +72,8 @@ struct Wm {
     a_room: Atom,
     /// (keycode, which of Alt, Ctrl and Shift, action)
     keys: Vec<(u8, u16, Action)>,
+    /// how terminals look
+    term: dtui::Term,
 }
 
 #[derive(Clone, Copy)]
@@ -130,6 +132,7 @@ fn main() -> Res<()> {
         keys.push((code, u16::from(with), action));
     }
 
+    let term = dtui::Term::load(&ui.theme);
     let mut wm = Wm {
         a_minimize: ui.atom("_DT_MINIMIZE"),
         a_minimized: ui.atom("_DT_MINIMIZED"),
@@ -159,9 +162,11 @@ fn main() -> Res<()> {
         drag: Drag::None,
         cascade: 0,
         quiet: false,
+        term,
     };
     wm.ui.watch_screens();
     wm.introduce()?;
+    wm.ui.share_terminal();
     wm.adopt();
     wm.publish();
     wm.ui.flush();
@@ -176,6 +181,14 @@ fn main() -> Res<()> {
 }
 
 impl Wm {
+    /// They may look different from now on, also those that are open.
+    fn terminals(&mut self) {
+        self.ui.share_terminal();
+        let new = dtui::Term::load(&self.ui.theme);
+        if new != std::mem::replace(&mut self.term, new) {
+            std::thread::spawn(move || dtui::change_open_terminals(&new));
+        }
+    }
     fn by_win(&self, w: Window) -> Option<usize> {
         self.clients.iter().position(|c| c.win == w)
     }
@@ -317,6 +330,7 @@ impl Wm {
                     }
                     let old = self.ui.theme;
                     self.ui.theme = Theme::load();
+                    self.terminals();
                     // the desktop itself is looked after by dtdesk
                     dtwall::cursor::put_on(&self.ui);
                     if old.top != self.ui.theme.top {

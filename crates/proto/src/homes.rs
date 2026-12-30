@@ -112,7 +112,7 @@ pub fn bad_name(s: &str) -> Option<&'static str> {
     if s.len() >= 16 && s.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Some("That looks too much like a key. Choose another name.");
     }
-    matches!(s, "main" | "outside" | "start" | "home" | "homes").then_some("That name is taken by the world itself.")
+    matches!(s, "main" | "outside" | "start" | "home" | "homes" | "new" | "remove").then_some("That name is taken by the world itself.")
 }
 
 #[cfg(test)]

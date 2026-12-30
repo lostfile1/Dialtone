@@ -21,6 +21,8 @@ pub struct Far {
 pub struct Homes {
     all: Vec<Card>,
     can_make: bool,
+    /// or another
+    more: bool,
     search: String,
     sort: usize,
     /// the home whose rooms are shown under it
@@ -99,8 +101,8 @@ impl App {
                     self.homes.far = Some(Far { step, x, y, tiles });
                 }
             }
-            S2C::Homes { homes, can_make } => {
-                (self.homes.all, self.homes.can_make) = (homes.into_iter().take(5000).collect(), can_make);
+            S2C::Homes { homes, can_make, more } => {
+                (self.homes.all, self.homes.can_make, self.homes.more) = (homes.into_iter().take(5000).collect(), can_make, more);
                 for c in &mut self.homes.all {
                     (c.name, c.about) = (clean_text(&c.name, 24), clean_text(&c.about, ABOUT_MAX));
                     c.by = if c.by.is_empty() { String::new() } else { dtnet::true_name(&c.by, &c.key) };
@@ -178,7 +180,7 @@ impl App {
         let name = match &self.screen { Screen::World(s) => s.name.clone(), Screen::Menu => String::new() };
         let title = if self.homes.search.is_empty() { format!("Homes in {name}, by {}", SORTS[self.homes.sort]) } else { format!("Homes with \"{}\"", self.homes.search) };
         let auto = if dtui::setting("directory").as_deref() == Some("off") { "F5: show on arrival" } else { "F5: don't show on arrival" };
-        List { title, rows: self.directory().into_iter().map(|r| r.1).collect(), sel, empty: "Nothing here is called that.", foot: vec!["Type to search   Enter: go there   Left, Right: its rooms   Tab: sort   Esc: close", "F3: about it, its bell and guestbook   F4: its page", auto, if self.homes.all.iter().any(|h| h.mine) { "F2: change your home" } else if self.homes.can_make { "F2: make a home here" } else { "Builders can make a home here." }] }
+        List { title, rows: self.directory().into_iter().map(|r| r.1).collect(), sel, empty: "Nothing here is called that.", foot: vec!["Type to search   Enter: go there   Left, Right: its rooms   Tab: sort   Esc: close", "F3: about it, its bell and guestbook   F4: its page", auto, if self.homes.all.iter().any(|h| h.mine) { if self.homes.more { "F2: change your home   F6: make another" } else { "F2: change your home" } } else if self.homes.can_make { "F2: make a home here" } else { "Builders can make a home here." }] }
     }
     /// True if the key was for the list of homes.
     pub fn homes_key(&mut self, k: Key, sel: usize) -> bool {
@@ -200,8 +202,14 @@ impl App {
                 self.overlay = Overlay::Homes(i);
             }
             Key::F(2) => {
+                // the one in hand, if it is ours
+                let at = self.directory().get(sel).map(|r| r.0.split('/').next().unwrap_or("").to_string()).filter(|n| self.homes.all.iter().filter(|h| h.mine).count() > 1 && self.homes.all.iter().any(|h| h.mine && h.name == *n));
                 self.overlay = Overlay::None;
-                self.send(C2S::Chat { text: "/home".into() });
+                self.send(C2S::Chat { text: at.map_or("/home".into(), |n| format!("/home {n}")) });
+            }
+            Key::F(6) if self.homes.more && self.homes.all.iter().any(|h| h.mine) => {
+                self.overlay = Overlay::None;
+                self.send(C2S::Chat { text: "/home new".into() });
             }
             Key::F(3) => {
                 if let Some(h) = self.directory().get(sel).map(|r| r.0.split('/').next().unwrap_or("").to_string()).filter(|h| self.homes.all.iter().any(|c| c.name == *h && !c.by.is_empty())) {

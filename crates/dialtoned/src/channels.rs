@@ -207,7 +207,7 @@ impl State {
 
     /// What someone would find if they came in now. Nothing is used up.
     pub fn news_for(&self, key: &str, name: &str, since: u64) -> S2C {
-        let missed = self.home_by(key).and_then(|h| self.world.places.get(&h)).map(|p| p.news.iter().filter(|n| n.0 > since).take(20).cloned().collect()).unwrap_or_default();
+        let missed = self.world.places.values().filter(|h| h.owner == key).flat_map(|h| &h.news).filter(|n| n.0 > since).take(20).cloned().collect();
         S2C::News {
             inside: self.clients.values().any(|c| c.player.key == key && c.sock.is_some() && c.phone.is_none()),
             given: self.world.store.given_to(key),

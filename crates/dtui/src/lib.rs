@@ -9,6 +9,7 @@ use x11rb::wrapper::ConnectionExt as _;
 pub use x11rb;
 
 mod choose;
+mod term;
 pub mod drag;
 mod icons;
 mod pets;
@@ -17,6 +18,7 @@ mod screens;
 mod text;
 mod theme;
 pub use choose::*;
+pub use term::*;
 pub use icons::*;
 pub use pets::*;
 pub use scale::Conn;

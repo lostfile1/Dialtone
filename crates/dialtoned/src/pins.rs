@@ -291,8 +291,8 @@ impl State {
     pub fn tell_news(&mut self, id: u32) {
         let c = &self.clients[&id];
         let (key, ver) = (c.player.key.clone(), c.ver);
-        let Some(n) = self.home_by(&key) else { return };
-        let news = std::mem::take(&mut self.world.places.get_mut(&n).unwrap().news);
+        let mut news: Vec<(u64, String)> = self.world.places.values_mut().filter(|h| h.owner == key).flat_map(|h| std::mem::take(&mut h.news)).collect();
+        news.sort_by_key(|n| n.0);
         if news.is_empty() {
             return;
         }

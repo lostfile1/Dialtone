@@ -253,6 +253,10 @@ Inside, `/room Cellar` makes a room behind the wall you stand beside, and
 `/stairs up` another level. `/roommate NAME` lets a guest make rooms in your home
 too, up to a quarter of what it holds. `/undoor` beside a door takes a room away.
 
+Whoever owns the world can have more than one: `/home new`, or F6 in the list (H), makes another. `/home NAME`
+changes the one of that name, and F2 the one you have picked in the list. `/guest`, `/roommate` and
+`/home remove` are for the one you are in.
+
 #### At the door
 
 Click a house (or F3 in the list) to see whose it is, go in, leave a letter, or write
@@ -888,6 +892,11 @@ What the panel does already, such as other programs' network icons, is off to be
 ### Screens and sizes
 
 Dialtone needs 800 by 600 points at least.
+
+**Terminals**, in Look & Settings > Terminal, can look like the desktop, in one of ten looks, or in colours you
+choose for the ground, the words and the cursor. Only the first follows the desktop's theme. Terminals
+opened from Dialtone change at once; a new size counts for the next one. This is for xterm; colours you
+have set for it yourself in `~/.Xresources` are left alone.
 
 **Size of everything**, in Look & Settings > Windows, makes it all two or three times as large, for
 screens with very small points. Automatic goes by how close together they are. The

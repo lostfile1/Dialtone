@@ -559,7 +559,8 @@ pub enum S2C {
     Hung { hung: Vec<shelf::Hung> },
     Page { view: page::View },
     HouseLit { room: String, lit: bool },
-    Homes { homes: Vec<homes::Card>, can_make: bool },
+    /// `more`: may we have another besides the one we have?
+    Homes { homes: Vec<homes::Card>, can_make: bool, #[serde(default)] more: bool },
     /// Our own home as it is, or how a new one could be.
     HomePlan { plan: homes::Plan, new: bool, guests: Vec<String>, rooms: Vec<String> },
     Pin { view: pins::View },

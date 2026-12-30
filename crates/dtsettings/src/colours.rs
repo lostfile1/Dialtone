@@ -19,7 +19,7 @@ const X2: i32 = M + 230;
 const BAR_W: i32 = W - X2 - M;
 const SWATCH: i32 = 30;
 
-fn hsl(c: u32) -> (f32, f32, f32) {
+pub fn hsl(c: u32) -> (f32, f32, f32) {
     let f = |s: u32| (c >> s & 255) as f32 / 255.0;
     let (r, g, b) = (f(16), f(8), f(0));
     let (hi, lo) = (r.max(g).max(b), r.min(g).min(b));
@@ -30,7 +30,7 @@ fn hsl(c: u32) -> (f32, f32, f32) {
     let h = if hi == r { ((g - b) / d).rem_euclid(6.0) } else if hi == g { (b - r) / d + 2.0 } else { (r - g) / d + 4.0 };
     (h / 6.0, (d / (1.0 - (2.0 * l - 1.0).abs()).max(0.001)).min(1.0), l)
 }
-fn rgb((h, s, l): (f32, f32, f32)) -> u32 {
+pub fn rgb((h, s, l): (f32, f32, f32)) -> u32 {
     let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
     let x = |n: f32| {
         let k = (n + h * 12.0).rem_euclid(12.0);
@@ -40,7 +40,38 @@ fn rgb((h, s, l): (f32, f32, f32)) -> u32 {
     x(0.0) << 16 | x(8.0) << 8 | x(4.0)
 }
 
+/// A colour after one of its sliders was moved.
+pub fn slid(mut c: (f32, f32, f32), i: usize, v: f32) -> (f32, f32, f32) {
+    match i {
+        0 => {
+            c.0 = v.min(0.9999);
+            // a grey has no colour to change
+            if c.1 < 0.05 {
+                c.1 = 0.5;
+            }
+        }
+        1 => c.1 = v,
+        _ => c.2 = v,
+    }
+    c
+}
+
 impl App {
+    /// One of the three sliders, with its name above.
+    pub fn slider(&self, x: i32, y: i32, w: i32, i: usize, c: (f32, f32, f32)) {
+        let (ui, b) = (&self.ui, self.buf);
+        self.words(x, y, ["Colour", "Strength", "Lightness"][i]);
+        let by = y + 18;
+        ui.bevel(b, x, by, w, 18, false, pal::FACE);
+        let steps = 64;
+        for k in 0..steps {
+            let v = k as f32 / (steps - 1) as f32;
+            let q = match i { 0 => (v, 0.9, 0.5), 1 => (c.0, v, c.2.clamp(0.25, 0.75)), _ => (c.0, c.1, v) };
+            ui.fill(b, rgb(q), x + 2 + (w - 4) * k / steps, by + 2, (w - 4) / steps + 1, 14);
+        }
+        let at = x + 2 + ([c.0, c.1, c.2][i] * (w - 14) as f32) as i32;
+        ui.bevel(b, at, by - 3, 10, 24, true, pal::FACE);
+    }
     fn slider_y(i: usize) -> i32 {
         TOP + 64 + i as i32 * 46
     }
@@ -72,19 +103,8 @@ impl App {
         } else {
             self.field(X2 + 176, TOP + 22, 90, &hex);
         }
-        for (i, n) in ["Colour", "Strength", "Lightness"].iter().enumerate() {
-            let y = Self::slider_y(i);
-            self.words(X2, y, n);
-            let by = y + 18;
-            ui.bevel(b, X2, by, BAR_W, 18, false, pal::FACE);
-            let steps = 64;
-            for k in 0..steps {
-                let v = k as f32 / (steps - 1) as f32;
-                let q = match i { 0 => (v, 0.9, 0.5), 1 => (c.0, v, c.2.clamp(0.25, 0.75)), _ => (c.0, c.1, v) };
-                ui.fill(b, rgb(q), X2 + 2 + (BAR_W - 4) * k / steps, by + 2, (BAR_W - 4) / steps + 1, 14);
-            }
-            let at = X2 + 2 + ([c.0, c.1, c.2][i] * (BAR_W - 14) as f32) as i32;
-            ui.bevel(b, at, by - 3, 10, 24, true, pal::FACE);
+        for i in 0..3 {
+            self.slider(X2, Self::slider_y(i), BAR_W, i, c);
         }
         // whether it can be read
         let y = Self::slider_y(3) + 2;
@@ -174,19 +194,7 @@ impl App {
     pub fn slide(&mut self, x: i32) {
         let Some(i) = self.held else { return };
         let v = ((x - X2 - 7) as f32 / (BAR_W - 14) as f32).clamp(0.0, 1.0);
-        let mut c = self.hsl_now();
-        match i {
-            0 => {
-                c.0 = v.min(0.9999);
-                // a grey has no colour to change
-                if c.1 < 0.05 {
-                    c.1 = 0.5;
-                }
-            }
-            1 => c.1 = v,
-            _ => c.2 = v,
-        }
-        self.colours.now = Some(c);
+        self.colours.now = Some(slid(self.hsl_now(), i, v));
     }
     pub fn let_go(&mut self) {
         if self.held.take().is_some() {

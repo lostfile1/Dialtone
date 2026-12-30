@@ -80,8 +80,31 @@ impl State {
     pub fn home_of(&self, room: &str) -> Option<(&str, &Home)> {
         self.world.places.get_key_value(first(room)).filter(|(_, h)| h.rooms.contains_key(room)).map(|(k, h)| (k.as_str(), h))
     }
+    pub fn homes_by(&self, key: &str) -> Vec<String> {
+        self.world.places.iter().filter(|(_, h)| h.owner == key).map(|h| h.0.clone()).collect()
+    }
     pub fn home_by(&self, key: &str) -> Option<String> {
         self.world.places.iter().find(|(_, h)| h.owner == key).map(|h| h.0.clone())
+    }
+    /// The home of theirs that someone means: the one they are in, or the
+    /// first they have.
+    fn home_meant(&self, id: u32) -> Option<String> {
+        let c = &self.clients[&id];
+        self.home_of(&c.room).filter(|(_, h)| h.owner == c.player.key).map(|(n, _)| n.to_string()).or_else(|| self.home_by(&c.player.key))
+    }
+    /// Where it matters: only if there is no doubt.
+    fn home_surely(&self, id: u32) -> Result<String, String> {
+        let c = &self.clients[&id];
+        let inside = self.home_of(&c.room).is_some_and(|(_, h)| h.owner == c.player.key);
+        match &self.homes_by(&c.player.key)[..] {
+            [] => Err("You have no home here yet. /home makes one.".into()),
+            v if v.len() > 1 && !inside => Err(format!("You have {} homes here: {}. Go into the one you mean first.", v.len(), v.join(", "))),
+            _ => Ok(self.home_meant(id).unwrap()),
+        }
+    }
+    /// Everyone has one home; whoever owns the world can have more.
+    fn may_have_more(&self, key: &str) -> bool {
+        self.is_owner(key) && self.world.places.len() < self.homes_max
     }
     fn homes_dir(&self) -> PathBuf {
         self.path.with_extension("homes")
@@ -347,7 +370,7 @@ impl State {
             size += 260 + h.about.len() * 2 + h.rooms.iter().map(|r| r.len() * 2 + 3).sum::<usize>();
             size < 900_000
         });
-        self.tell(id, &S2C::Homes { homes, can_make: self.may(key, "home") });
+        self.tell(id, &S2C::Homes { homes, can_make: self.may(key, "home"), more: self.may_have_more(key) });
     }
 
     // ---- making one ----
@@ -357,9 +380,10 @@ impl State {
         let b = self.world.houses.iter().find(|b| b.house.room == name);
         Plan { name: name.into(), about: h.about.clone(), who: h.who, house: b.is_some(), walls: b.map_or(0, |b| b.house.walls), roof: b.map_or(0, |b| b.house.roof), like: 0 }
     }
-    pub fn show_plan(&self, id: u32) {
+    /// The window for a home there is, or for another.
+    pub fn show_plan(&self, id: u32, home: Option<String>) {
         let c = &self.clients[&id];
-        let m = match self.home_by(&c.player.key) {
+        let m = match home {
             Some(n) => {
                 let h = &self.world.places[&n];
                 S2C::HomePlan { plan: self.plan_of(&n), new: false, guests: h.guests.iter().map(|g| g.1.clone()).chain(h.mates.iter().map(|g| format!("{}, may make rooms", g.1))).collect(), rooms: Self::titles(h) }
@@ -377,7 +401,10 @@ impl State {
         let (key, by) = { let p = &self.clients[&id].player; (p.key.clone(), p.name.split(" (bot)").next().unwrap_or("").to_string()) };
         plan.about = clean_text(plan.about.trim(), ABOUT_MAX);
         (plan.walls, plan.roof) = (plan.walls % WALLS.len() as u8, plan.roof % ROOFS.len() as u8);
-        let (name, new) = match self.home_by(&key) {
+        // someone with several says which by its name; a name that is none of
+        // theirs is for another one
+        let had = if self.world.places.get(&plan.name).is_some_and(|h| h.owner == key) { Some(plan.name.clone()) } else if self.is_owner(&key) { None } else { self.home_by(&key) };
+        let (name, new) = match had {
             Some(n) => (n, false),
             None => {
                 if !self.may(&key, "home") {
@@ -438,9 +465,9 @@ impl State {
         }
         if new {
             self.go_to(id, &name);
-            self.info(id, &format!("This is your home, {name}.{note} H lists all homes here; /home changes yours."));
+            self.info(id, &format!("This is your home, {name}.{note} H lists all homes here; /home changes yours.{}", if self.may_have_more(&key) { " /home new makes another." } else { "" }));
         } else {
-            self.info(id, &format!("Your home is changed.{note}"));
+            self.info(id, &format!("Your home {name} is changed.{note}"));
         }
     }
     /// Send out whoever may no longer be in a home.
@@ -456,11 +483,15 @@ impl State {
     }
 
     pub fn home_command(&mut self, id: u32, key: &str, verb: &str, rest: &str) {
-        let mine = self.home_by(key);
+        let mine = self.home_meant(id);
         match verb {
             "home" if rest.is_empty() => {
                 if self.clients[&id].ver >= 4 {
-                    return self.show_plan(id);
+                    let all = self.homes_by(key);
+                    if all.len() > 1 {
+                        self.info(id, &format!("Your homes here: {}. /home NAME changes one, /home new makes another.", all.join(", ")));
+                    }
+                    return self.show_plan(id, mine);
                 }
                 // clients from before there were homes have no window for it
                 match mine {
@@ -472,22 +503,39 @@ impl State {
                     }
                 }
             }
-            "home" => match (rest, mine) {
-                ("remove", Some(n)) => self.info(id, &format!("That erases {n}, all its rooms and what is in them, for good. Type /home remove yes to do it.")),
-                ("remove yes", Some(n)) => {
-                    self.remove_home(&n);
-                    self.info(id, "Your home is gone, and the ground where it stood is as it was.");
+            "home" if rest == "new" => {
+                if mine.is_some() && !self.is_owner(key) {
+                    return self.info(id, "Everyone can have one home here. /home changes yours, and /room NAME adds rooms to it.");
                 }
-                _ => self.info(id, "/home opens your home's settings, or makes you one. /home remove takes it away."),
+                if self.clients[&id].ver < 4 {
+                    return self.info(id, "Your Dialtone is too old for that.");
+                }
+                self.show_plan(id, None);
+            }
+            "home" if self.world.places.get(rest).is_some_and(|h| h.owner == key) && self.clients[&id].ver >= 4 => self.show_plan(id, Some(rest.into())),
+            "home" if rest.starts_with("remove") => match self.home_surely(id) {
+                Err(e) => self.info(id, &e),
+                Ok(n) if rest == "remove" => self.info(id, &format!("That erases {n}, all its rooms and what is in them, for good. Type /home remove yes to do it.")),
+                Ok(n) if rest == "remove yes" => {
+                    self.remove_home(&n);
+                    self.info(id, &format!("{n} is gone, and the ground where it stood is as it was."));
+                }
+                _ => self.info(id, "/home remove takes your home away."),
             },
+            "home" => {
+                self.info(id, "/home opens your home's settings, or makes you one. /home remove takes it away.");
+            }
             "guest" | "roommate" => {
                 let make = verb == "roommate";
-                let Some(n) = mine else { return self.info(id, "You have no home here yet. /home makes one.") };
+                let n = match self.home_surely(id) {
+                    Ok(n) => n,
+                    Err(e) => return self.info(id, &e),
+                };
                 if rest.is_empty() {
                     let h = &self.world.places[&n];
                     let g: Vec<&str> = if make { &h.mates } else { &h.guests }.iter().map(|g| g.1.as_str()).collect();
                     let g = if g.is_empty() { "nobody".into() } else { g.join(", ") };
-                    return self.info(id, &if make { format!("May make rooms in your home: {g}. /roommate NAME allows someone, or no longer.") } else { format!("On your list: {g}. /guest NAME puts someone on it or takes them off.") });
+                    return self.info(id, &if make { format!("May make rooms in your home: {g}. /roommate NAME allows someone, or no longer.") } else { format!("On the list of {n}: {g}. /guest NAME puts someone on it or takes them off.") });
                 }
                 // someone on the list can be taken off when they are not here
                 let pat = rest.to_lowercase();
