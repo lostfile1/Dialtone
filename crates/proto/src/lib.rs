@@ -29,6 +29,7 @@ pub mod page;
 pub mod pins;
 pub mod ranks;
 pub mod shelf;
+pub mod store;
 pub mod sky;
 use furniture::{Furn, FurnDef, Made};
 
@@ -303,7 +304,8 @@ pub struct Portal {
 /// 7: deleting and undoing, ranks.
 /// 8: being there for the chat only.
 /// 9: building many tiles at once, and what was said before we came.
-pub const PROTO: u32 = 9;
+/// 10: storage.
+pub const PROTO: u32 = 10;
 fn first() -> u32 {
     1
 }
@@ -349,6 +351,7 @@ pub enum C2S {
     },
     /// While in step: something about the cabinet `id`.
     Cab { id: String, ask: cabinet::Ask },
+    Store { ask: store::Ask },
     /// Look into a cabinet here; `mark` is from the last look.
     Cabinet { piece: u32, mark: String },
     /// Put one that stands nowhere into this piece.
@@ -620,6 +623,7 @@ pub enum S2C {
     Info { text: String },
     Error { text: String },
     Cab { id: String, reply: cabinet::Reply },
+    Store { reply: store::Reply },
     /// `spare`: cabinets of yours that stand nowhere, if this piece has none
     Cabinet { piece: u32, view: Option<cabinet::View>, spare: Vec<(String, String)> },
     /// more of the files in the view just sent

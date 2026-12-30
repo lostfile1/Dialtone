@@ -81,6 +81,20 @@ impl App {
         let p = s.players.get(&s.you)?;
         [(0, -1), (1, 0), (-1, 0), (0, 1)].iter().find_map(|(dx, dy)| self.cabinet_at(p.x + dx, p.y + dy).filter(|c| (c.1, c.2) == (p.x + dx, p.y + dy))).map(|c| c.0)
     }
+    /// A safe stands two tiles tall as well. It opens our storage here.
+    pub fn safe_at(&self, x: i32, y: i32) -> bool {
+        let Screen::World(s) = &self.screen else { return false };
+        s.furniture.iter().any(|f| f.kind == "safe" && f.x == x && (f.y == y || f.y - 1 == y))
+    }
+    pub fn safe_near(&self) -> bool {
+        let Screen::World(s) = &self.screen else { return false };
+        s.players.get(&s.you).is_some_and(|p| s.furniture.iter().any(|f| f.kind == "safe" && (f.x - p.x).abs() + (f.y - p.y).abs() == 1))
+    }
+    pub fn open_safe(&mut self) {
+        self.tried(tour::PLAY);
+        dtui::spawn(&format!("dtfiles --storage '{}'", self.addr.replace('\'', "")));
+        self.say(pal::TITLE, "Your storage in this world opens in Files. Each person who opens a safe finds their own there.".into());
+    }
     /// Look into a cabinet, once we are close enough for the world to agree.
     pub fn open_cabinet(&mut self, piece: u32) {
         self.tried(tour::PLAY);

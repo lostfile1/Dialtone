@@ -109,7 +109,20 @@ leaves, so empty ones take disk space and no memory. Measured with 500 homes of
 32 furnished rooms each, 16,000 rooms in all: 12 MB of memory at rest, started in
 well under a second, 47 MB on disk, and about 4 seconds for a backup of the same
 size. Around a dozen backups are kept, so that is what fills a disk first. Dropped
-files, songs and cabinets come on top.
+files, songs and cabinets come on top, and what people keep in storage.
+
+### Storage
+
+People can keep files on your server: at first admins and builders, 1 GB each and 10 GB for all
+together. `/storage` in the chat, `dialtone-world console` or the web page change who may and
+how much. They are in `world.storage/`, locked so that you can't read them, and not in the backups.
+To put them on another disk, stop the world, move that folder there, leave a link to it, and let the
+service write there: `sudo systemctl edit dialtone@main`, with the lines `[Service]` and
+`ReadWritePaths=/path/on/that/disk`.
+1 GB of the disk always stays free.
+
+What people show to everyone is not locked, and you can take it down. `/storage clear NAME`
+deletes all that one person keeps.
 
 32 rooms to a home is a sensible limit; a hundred would work too. What gives out
 first is the list of homes. Past about 2,000 full homes it leaves out the rooms of

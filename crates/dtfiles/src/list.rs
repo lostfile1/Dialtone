@@ -12,6 +12,8 @@ use std::sync::Arc;
 pub enum Where {
     Folder(PathBuf),
     Trash,
+    /// on the server of a world
+    Stored(crate::store::Spot),
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -31,11 +33,13 @@ pub struct Entry {
     /// when it was changed last, in seconds
     pub when: i64,
     pub item: Option<trash::Item>,
+    /// what is known of it, if it is on a server
+    pub kept: Option<Box<dtnet::store::Kept>>,
 }
 impl Entry {
     fn of(path: PathBuf, name: String) -> Entry {
         let m = path.metadata().or_else(|_| path.symlink_metadata()).ok();
-        Entry { dir: m.as_ref().is_some_and(|m| m.is_dir()), size: m.as_ref().map_or(0, |m| m.len()), when: m.map_or(0, |m| m.mtime()), path, name, item: None }
+        Entry { dir: m.as_ref().is_some_and(|m| m.is_dir()), size: m.as_ref().map_or(0, |m| m.len()), when: m.map_or(0, |m| m.mtime()), path, name, item: None, kept: None }
     }
 }
 
@@ -147,16 +151,21 @@ impl Drop for Hunt {
 pub fn to_uris(v: &[PathBuf]) -> String {
     v.iter().map(|p| {
         let t: String = p.as_os_str().as_bytes().iter().map(|b| if b.is_ascii_alphanumeric() || b"/-_.~".contains(b) { (*b as char).to_string() } else { format!("%{b:02X}") }).collect();
-        format!("file://{t}\r\n")
+        if crate::store::is_stored(p) { format!("{}{}\r\n", crate::store::SCHEME, &t[crate::store::SCHEME.len() + 2..]) } else { format!("file://{t}\r\n") }
     }).collect()
 }
 /// The files of this computer among them.
 pub fn from_uris(t: &str) -> Vec<PathBuf> {
     t.lines().map(str::trim).filter_map(|l| {
-        let l = l.strip_prefix("file://")?;
-        // there may be the name of a computer first
-        let l = &l[l.find('/')?..];
-        let (b, mut out, mut i) = (l.as_bytes(), vec![], 0);
+        let (l, mut out) = match l.strip_prefix(crate::store::SCHEME) {
+            Some(l) => (l, crate::store::SCHEME.as_bytes().to_vec()),
+            None => {
+                let l = l.strip_prefix("file://")?;
+                // there may be the name of a computer first
+                (&l[l.find('/')?..], vec![])
+            }
+        };
+        let (b, mut i) = (l.as_bytes(), 0);
         while i < b.len() {
             let n = (b[i] == b'%').then(|| l.get(i + 1..i + 3).and_then(|h| u8::from_str_radix(h, 16).ok())).flatten();
             out.push(n.unwrap_or(b[i]));
@@ -215,7 +224,7 @@ mod tests {
     }
     #[test]
     fn in_order() {
-        let e = |n: &str, dir: bool, size: u64, when: i64| Entry { path: n.into(), name: n.into(), dir, size, when, item: None };
+        let e = |n: &str, dir: bool, size: u64, when: i64| Entry { path: n.into(), name: n.into(), dir, size, when, item: None, kept: None };
         let mut v = vec![e("b10", false, 1, 3), e("B2", false, 9, 1), e("a", false, 5, 2), e("z", true, 0, 0)];
         let names = |v: &[Entry]| v.iter().map(|e| e.name.clone()).collect::<Vec<_>>().join(" ");
         sort(&mut v, Sort::Name);

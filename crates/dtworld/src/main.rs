@@ -1419,6 +1419,9 @@ impl App {
                 if let Some(piece) = self.shelf_near() {
                     return self.open_shelf(piece);
                 }
+                if self.safe_near() {
+                    return self.open_safe();
+                }
                 if !self.field_use() {
                     self.send(C2S::Take);
                 }
@@ -1599,6 +1602,9 @@ impl App {
         }
         if let Some(piece) = self.shelf_at(tx, ty) {
             return self.open_shelf(piece);
+        }
+        if self.safe_at(tx, ty) {
+            return self.open_safe();
         }
         if self.field_click(tx, ty) {
             return;

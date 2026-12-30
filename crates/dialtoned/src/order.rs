@@ -155,7 +155,7 @@ impl State {
     pub fn muted(&self, key: &str) -> Option<u64> {
         self.world.order.mutes.get(key).map(|m| m.0.saturating_sub(now())).filter(|s| *s > 0)
     }
-    fn note(&mut self, by: &str, what: String) {
+    pub fn note(&mut self, by: &str, what: String) {
         let l = &mut self.world.order.log;
         l.push_back(Entry { time: now(), by: by.into(), what });
         while l.len() > LOG_MAX {

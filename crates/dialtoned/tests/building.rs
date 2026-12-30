@@ -394,7 +394,7 @@ fn ranks_and_prefixes() {
     b.told("admin, helper, gardener, builder");
     a.say("/builder sam");
     a.told("only give ranks below");
-    b.say("/rank allow gardener home");
+    b.say("/rank allow gardener home storage");
     b.told("make a home");
     a.say("/builder sam");
     s.told("rank builder here now");

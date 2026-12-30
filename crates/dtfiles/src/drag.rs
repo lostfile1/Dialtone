@@ -66,9 +66,9 @@ pub struct Out {
 }
 
 impl Out {
-    pub fn new(ui: &Ui, a: &Atoms, win: Window, files: Vec<PathBuf>, time: u32) -> Option<Out> {
+    pub fn new(ui: &Ui, a: &Atoms, win: Window, files: Vec<PathBuf>, name: &str, time: u32) -> Option<Out> {
         let label = match &files[..] {
-            [one] => Ui::cut(&one.file_name()?.to_string_lossy(), 24),
+            [_] => Ui::cut(name, 24),
             v => format!("{} things", v.len()),
         };
         let _ = ui.conn.set_selection_owner(win, a.selection, time);

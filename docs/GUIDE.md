@@ -58,7 +58,7 @@ On the start screen the same things are on F2-F6.
 
 Anyone: `/who`, `/msg NAME TEXT`, `/r TEXT` (answer the last message),
 `/mail NAME TEXT`, `/friend NAME`, `/send NAME FILE`, `/accept`, `/decline`,
-`/ranks`, `/pickup` (clear away something you put down), `/invite` (copy this world's
+`/ranks`, `/storage` (how much you use), `/pickup` (clear away something you put down), `/invite` (copy this world's
 address), `/home`, `/start`, `/go HOME`,
 `/knock HOME`, `/letin NAME`, `/page HOME` (read its page), `/wear` (put on the theme or
 cursor you just took).
@@ -74,7 +74,7 @@ Admins: `/door ROOM`, `/undoor`, `/rooms`, `/portal ADDRESS LABEL`, `/unportal`,
 `/helper NAME`, `/kick NAME`, `/ban NAME`, `/unban KEY`, `/bans`.
 
 Owner: all of these, and `/admin NAME`, `/rank`, `/name NAME`, `/homes`, `/homelist`,
-`/unhome NAME`, `/endless`, `/recent`, `/update`, `/drops` (let everyone drop files, not just where they may
+`/unhome NAME`, `/endless`, `/storage` (who may keep files, and how much), `/recent`, `/update`, `/drops` (let everyone drop files, not just where they may
 build). Item kinds: key, flower, gem, star, cup,
 book, disk, coin.
 
@@ -124,7 +124,7 @@ the start:
 | **Owner** | everything |
 | **Admin** (`/admin NAME`) | everything below, but not change ranks or the world's own settings |
 | **Helper** (`/helper NAME`) | mute, put out and ban |
-| **Builder** (`/builder NAME`) | make a home |
+| **Builder** (`/builder NAME`) | make a home, keep files on the server |
 
 The owner can change them, and make more: press P, then Enter on a rank to switch what it may
 do, its prefix and its colour; `+` and `-` move it up and down. **To give someone a rank**, click
@@ -136,6 +136,7 @@ them and choose "Their rank...", or use the server's web page.
 | `rooms` | building in the world's own rooms |
 | `places` | rooms, outdoor places and portals: `/door`, `/land`, `/portal`, `/square` and so on |
 | `home` | making a home |
+| `storage` | keeping files on the server, see [Storage](#storage) |
 | `files` | dropping files anywhere |
 | `items` | `/item` |
 | `sky` | `/time` and `/weather` |
@@ -553,6 +554,9 @@ breaks. The owner can type `/backup` and `/backups`. To go back, on the server:
 Every file is checked first, and what was there is set aside. A backup holds
 the world's key, so keep it private.
 
+What people keep in [storage](#storage) is left out: it is too much to copy every day. It stays
+where it is when you go back. To have a copy, copy the folder `world.storage/`.
+
 ### Whiteboards and documents
 
 `/board NAME` or `/doc NAME` puts one where you stand; Space opens it in its
@@ -727,6 +731,50 @@ It is the same Trash that other Linux desktops use. A USB drive has one of its o
 empty the Trash to get the room on it back.
 
 **Search** looks in this folder and all below it, by name.
+
+### Storage
+
+![Sharing a folder in storage](screenshot-storage.png)
+
+You can keep files on the server of a world. **Storage** in the Dial menu opens it, and so do the
+worlds under "Storage" at the left in Files, and a **safe** in the furniture list, which you can
+put in your home. Everybody who opens a safe finds their own files, wherever it stands.
+
+- **To store** files or folders, drag them there, or copy and paste them. What is here stays here.
+- **To get them back**, drag them to a folder, or choose Download in the menu (right button), which
+  puts them in Downloads. A double-click opens a copy to look at; to change it, download it and
+  store it again.
+- Rename, folders and search work as with other files. There is no Trash: what you delete is gone.
+
+A file can be up to 2 GB. If it breaks off, or you stop it, it shows how much came: put the same
+file there again within a week, and only the rest goes.
+
+**To share**, choose "Share..." in the menu. Tick people, add someone by name who has been in that
+world, or tick "Everyone". They find it under "Shared with me" or "For everyone", can open and
+download it, and can't change it. With a folder, all that is in it is shared, also what you add
+later. They see its name, not which folders of yours it is in. Two heads on the picture show what is
+shared. To take it back, untick them; what they have downloaded by then, they keep.
+
+**Who can read it.** Files are locked on your computer with a key of their own, and that is
+locked with yours. The server's owner sees how many files you have, how big they are, when they
+came and whom you share them with, but not their names or what is in them. What you share with
+everyone is open to the owner as well. If you lose your Dialtone key, nobody can open your files
+again: [back it up](#backup).
+
+**If the world is yours**, you say who can have storage and how much. Admins and builders have it from
+the start.
+
+    /storage               how things are
+    /storage all           everyone who comes may keep files
+    /storage ranks         only ranks with "storage": /rank allow helper storage
+    /storage off           nobody can add any more; what is there can still be fetched
+    /storage each 2GB      for each person; at first 1 GB
+    /storage total 50GB    for all together; at first 10 GB
+    /storage who           who uses how much
+    /storage clear NAME    delete all that someone keeps, asks first
+
+One GB of the server's disk always stays free. You and those with `order` can take down what others
+show everyone: right button, "Take down". It is still theirs, but only for them.
 
 ### Drives
 
@@ -904,6 +952,9 @@ Everything else about you is in `~/.config/dialtone/`.
   a file unnoticed, but it could remove one or put an earlier version back.
   If everyone in it loses their Dialtone key, nobody can open it again: back
   your key up.
+- Storage: files up to 2 GB, 5,000 files and folders for each person, each shared with up to 50
+  people. Hidden files and links are not stored. The host can't read or alter a file unnoticed,
+  but could remove one. Both the server and the desktop need 0.15 or later.
 - Someone taken out of a cabinet keeps the files they already have.
 - Calendars show events that repeat in unusual ways ("the first Monday")
   only once, and those can't be changed here. There is no import from or

@@ -5,6 +5,7 @@
 pub mod furniture;
 pub mod news;
 pub mod shared;
+pub mod store;
 pub mod talk;
 
 use proto::*;

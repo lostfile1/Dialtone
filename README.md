@@ -70,6 +70,9 @@ settings and backups. See [running a server](server/README.md).
 And what a desktop needs every day: Wi-Fi, Bluetooth, USB drives, sound, battery, tray icons, notices, screenshots,
 full screen, several monitors, a lock.
 
+**Storage** on a world's server: drag files in, share them with whom you like. They are locked before
+they leave your computer.
+
 Also: your real files as your inventory, sealed letters and private messages,
 talking out loud to those near you, daily backups, and tools to keep order.
 
@@ -87,8 +90,8 @@ talking out loud to those near you, daily backups, and tools to keep order.
 - Every name is shown with a tag worked out from its key by your own client, so
   neither a player nor a host can borrow one.
 - Everything is encrypted on the way. A host can read what is said aloud in
-  its rooms, but not private messages, letters, files handed over, or locked
-  cabinets.
+  its rooms, but not private messages, letters, files handed over, locked
+  cabinets, or what people keep in storage.
 
 ## Parts
 

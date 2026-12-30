@@ -86,6 +86,22 @@ at `HOST:PORT`.
 `Call` also carries a made-up address, the same each time for the same place, so
 that a ban works without telling anyone's real address.
 
+## Storage
+
+Files that people keep on a server travel on a connection of their own: `Login` with `quiet` and
+`sync`, then `Store { ask }`, answered with `Store { reply }` (see `crates/proto/src/store.rs`).
+
+- Every file has a random key. It is cut into parts of 256 KB, each sealed with ChaCha20-Poly1305;
+  the nonce holds the part's number and whether it is the last, so parts can't be moved, left
+  out or added.
+- What describes a file (its name, size, time and key) is sealed for whom it is for, with the same
+  sealing as letters: for the owner, and once for everyone it is shared with. For everyone in the
+  world it is given openly.
+- Parts go as they are, not as text: four bytes of length, then the part sealed by the session.
+  After `Go { at }` the client sends from there on, and after `Here { bytes }` the server.
+- The server checks who may have a file each time it is asked for. That it is locked as well means
+  that a mistake there, or a stolen disk, gives away nothing.
+
 ## Who is a bot
 
 `Login` has `bot: true` for a program, and every `Player` has `bot`: 0 for a

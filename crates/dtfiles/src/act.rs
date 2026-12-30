@@ -1,5 +1,6 @@
 //! What can be done to files: the menu, the questions, and the jobs.
 
+use crate::store::Deed;
 use crate::*;
 use dtlaunch::apps;
 use dtops::{Answer, Clash, Progress, Run};
@@ -11,6 +12,12 @@ pub fn count(n: usize) -> String {
 }
 
 // ---- jobs ----
+
+/// Work on this computer, or on a server.
+pub enum Todo {
+    Here(Work),
+    There(Deed),
+}
 
 pub enum News {
     Step(Progress),
@@ -27,6 +34,12 @@ pub struct Job {
 
 impl Files {
     pub fn start(&mut self, w: Work, done: &'static str) {
+        self.start_any(Todo::Here(w), done);
+    }
+    pub fn start_store(&mut self, d: Deed, done: &'static str) {
+        self.start_any(Todo::There(d), done);
+    }
+    fn start_any(&mut self, w: Todo, done: &'static str) {
         if self.job.is_some() {
             // one after the other
             self.queue.push_back((w, done));
@@ -42,9 +55,14 @@ impl Files {
                 let _ = tx.send(News::Clash(c.clone(), a));
                 b.recv().unwrap_or((Answer::Stop, false))
             };
-            let mut r = Run::new(&s, &tell, &ask);
-            r.go(w);
-            let (went, wrong) = (r.went, std::mem::take(&mut r.wrong));
+            let (went, wrong) = match w {
+                Todo::Here(w) => {
+                    let mut r = Run::new(&s, &tell, &ask);
+                    r.go(w);
+                    (r.went, std::mem::take(&mut r.wrong))
+                }
+                Todo::There(d) => d.run(&s, &tell, &ask),
+            };
             let _ = tx.send(News::Done(went, wrong));
         });
         self.note.clear();
@@ -82,8 +100,9 @@ impl Files {
                         t = format!("{t} Not {w}{}.", if wrong.len() > 1 { format!(", and {} more", wrong.len() - 1) } else { String::new() }).trim().into();
                     }
                     self.reload();
+                    self.look();
                     if let Some((w, d)) = self.queue.pop_front() {
-                        self.start(w, d);
+                        self.start_any(w, d);
                     }
                     self.note = t;
                 }
@@ -120,6 +139,9 @@ impl Files {
     // ---- what is chosen ----
 
     pub fn activate(&mut self) {
+        if self.spot().is_some() {
+            return self.activate_store();
+        }
         let v: Vec<Entry> = self.chosen().into_iter().cloned().collect();
         if self.at == Where::Trash {
             if !v.is_empty() {
@@ -153,7 +175,11 @@ impl Files {
         if self.find.is_some() { self.hunt() } else { self.reload() }
     }
     pub fn new_window(&self) {
-        let p = self.dir().map(|d| dtlaunch::quote(&d.display().to_string())).unwrap_or("--trash".into());
+        let p = match &self.at {
+            Where::Folder(d) => dtlaunch::quote(&d.display().to_string()),
+            Where::Trash => "--trash".into(),
+            Where::Stored(s) => format!("--storage {}", dtlaunch::quote(&s.addr)),
+        };
         dtui::spawn(&format!("dtfiles {p}"));
     }
     /// To the Trash, or for good.
@@ -161,16 +187,20 @@ impl Files {
         if self.at == Where::Trash {
             let v: Vec<_> = self.chosen().into_iter().filter_map(|e| e.item.clone()).collect();
             if !v.is_empty() {
-                self.dialog = Some(Dialog::Sure(format!("Delete {} for good? This can't be undone.", self.what()), Work::Drop(v), 1));
+                self.dialog = Some(Dialog::Sure(format!("Delete {} for good? This can't be undone.", self.what()), Todo::Here(Work::Drop(v)), 1));
             }
             return;
+        }
+        if self.spot().is_some() {
+            let what = self.what();
+            return self.sure_drop(what);
         }
         let v = self.chosen_paths();
         if v.is_empty() {
             return;
         }
         if for_good {
-            self.dialog = Some(Dialog::Sure(format!("Delete {} for good, without the Trash? This can't be undone.", self.what()), Work::Delete(v), 1));
+            self.dialog = Some(Dialog::Sure(format!("Delete {} for good, without the Trash? This can't be undone.", self.what()), Todo::Here(Work::Delete(v)), 1));
         } else {
             self.start(Work::Trash(v), "in the Trash");
         }
@@ -190,7 +220,7 @@ impl Files {
     /// The chosen file, if it can be the desktop's background.
     fn picture(&self) -> Option<PathBuf> {
         match &self.chosen()[..] {
-            [e] if !e.dir && e.item.is_none() && dtwall::is_picture(&e.path) => Some(e.path.clone()),
+            [e] if !e.dir && e.item.is_none() && e.kept.is_none() && dtwall::is_picture(&e.path) => Some(e.path.clone()),
             _ => None,
         }
     }
@@ -230,10 +260,10 @@ impl Files {
 
     pub fn start_edit(&mut self) {
         let [e] = &self.chosen()[..] else { return };
-        if e.item.is_some() {
+        if e.item.is_some() || self.spot().is_some_and(|s| s.which != crate::store::Which::Mine) {
             return;
         }
-        let n = e.path.file_name().unwrap_or_default().to_string_lossy();
+        let n = if self.spot().is_some() { e.name.clone() } else { e.path.file_name().unwrap_or_default().to_string_lossy().into_owned() };
         let text: Vec<char> = n.chars().collect();
         // the end of a name mostly stays
         let stem = if e.dir { text.len() } else { text.iter().rposition(|c| *c == '.').filter(|i| *i > 0).unwrap_or(text.len()) };
@@ -245,6 +275,9 @@ impl Files {
         self.note.clear();
         if !keep {
             return;
+        }
+        if crate::store::is_stored(&e.path) {
+            return self.rename_store(&e.path, &e.text.iter().collect::<String>());
         }
         match dtops::rename(&e.path, &e.text.iter().collect::<String>()) {
             Ok(p) => {
@@ -305,6 +338,9 @@ impl Files {
         }
     }
     pub fn new_folder(&mut self) {
+        if self.spot().is_some() {
+            return self.new_store_folder();
+        }
         self.make("New folder", |p| std::fs::create_dir(p));
     }
     fn new_text(&mut self) {
@@ -334,6 +370,10 @@ pub enum Do {
     NewFolder,
     NewText,
     NewWindow,
+    Download,
+    Share,
+    TakeDown,
+    Again,
     Find,
     All,
     By(Sort),
@@ -364,6 +404,39 @@ impl Files {
             put("Choose all", "Ctrl+A", Do::All);
             if !self.entries.is_empty() {
                 put("Empty the Trash...", "", Do::Empty);
+            }
+            return r;
+        }
+        if let Some(s) = self.spot() {
+            let mine = s.which == crate::store::Which::Mine;
+            if !v.is_empty() {
+                put("Open", "Enter", Do::Open);
+                put("Download", "", Do::Download);
+                put("Copy", "Ctrl+C", Do::Copy);
+                if mine {
+                    put("", "", Do::Line);
+                    if v.len() == 1 {
+                        put("Share...", "", Do::Share);
+                        put("Rename", "F2", Do::Rename);
+                    }
+                    put("Delete for good...", "Del", Do::Delete);
+                } else if s.which == crate::store::Which::Everyone && self.staff() && v.iter().all(|e| e.kept.is_some()) {
+                    put("", "", Do::Line);
+                    put("Take down", "", Do::TakeDown);
+                }
+                return r;
+            }
+            if mine {
+                put("New folder", "Ctrl+Shift+N", Do::NewFolder);
+                put("Paste", "Ctrl+V", Do::Paste);
+            }
+            put("Choose all", "Ctrl+A", Do::All);
+            put("Search...", "Ctrl+F", Do::Find);
+            put("Look again", "F5", Do::Again);
+            put("New window", "Ctrl+N", Do::NewWindow);
+            put("", "", Do::Line);
+            for (t, s) in [("By name", Sort::Name), ("By date", Sort::Date), ("By size", Sort::Size)] {
+                put(&format!("{t}{}", if self.sort == s { "  (now)" } else { "" }), "", Do::By(s));
             }
             return r;
         }
@@ -512,13 +585,17 @@ impl Files {
             Do::Restore => self.restore(),
             Do::Empty => {
                 let v: Vec<_> = self.entries.iter().filter_map(|e| e.item.clone()).collect();
-                self.dialog = Some(Dialog::Sure(format!("Delete all that is in the Trash ({}) for good? This can't be undone.", count(v.len())), Work::Drop(v), 1));
+                self.dialog = Some(Dialog::Sure(format!("Delete all that is in the Trash ({}) for good? This can't be undone.", count(v.len())), Todo::Here(Work::Drop(v)), 1));
             }
             Do::Desktop => self.to_desktop(),
             Do::Background => self.to_background(),
             Do::NewFolder => self.new_folder(),
             Do::NewText => self.new_text(),
             Do::NewWindow => self.new_window(),
+            Do::Download => self.download(),
+            Do::Share => self.ask_share(),
+            Do::TakeDown => self.take_down(),
+            Do::Again => self.look(),
             Do::Find => self.start_find(),
             Do::All => self.choose_all(),
             Do::By(s) => {
@@ -536,7 +613,9 @@ impl Files {
 pub enum Dialog {
     /// whether to do so for all, and the button that the keys are on
     Clash(Clash, Sender<(Answer, bool)>, bool, usize),
-    Sure(String, Work, usize),
+    Sure(String, Todo, usize),
+    /// who may see something on a server
+    Share(Box<crate::store::Share>),
 }
 impl Dialog {
     pub fn text(&self) -> String {
@@ -545,6 +624,7 @@ impl Dialog {
             Dialog::Clash(c, ..) if c.merge => format!("There is a folder \"{}\" here already. Put what is in the other one into it?", Ui::cut(&c.name, 40)),
             Dialog::Clash(c, ..) => format!("There is \"{}\" here already.", Ui::cut(&c.name, 40)),
             Dialog::Sure(t, ..) => t.clone(),
+            Dialog::Share(_) => String::new(),
         }
     }
     pub fn buttons(&self) -> Vec<&'static str> {
@@ -552,11 +632,13 @@ impl Dialog {
             Dialog::Clash(c, ..) if c.mixed => vec!["Keep both", "Skip", "Stop"],
             Dialog::Clash(c, ..) => vec![if c.merge { "Into it" } else { "Replace" }, "Keep both", "Skip", "Stop"],
             Dialog::Sure(..) => vec!["Delete", "Cancel"],
+            Dialog::Share(_) => vec![],
         }
     }
     pub fn hot(&self) -> usize {
         match self {
             Dialog::Clash(_, _, _, h) | Dialog::Sure(_, _, h) => *h,
+            Dialog::Share(_) => 0,
         }
     }
 }
@@ -572,11 +654,14 @@ impl Files {
                     self.queue.clear();
                 }
             }
-            Dialog::Sure(_, w, _) if b == "Delete" => self.start(w, "deleted"),
-            Dialog::Sure(..) => {}
+            Dialog::Sure(_, w, _) if b == "Delete" => self.start_any(w, "deleted"),
+            Dialog::Sure(..) | Dialog::Share(_) => {}
         }
     }
     pub fn key_dialog(&mut self, k: Key) {
+        if matches!(self.dialog, Some(Dialog::Share(_))) {
+            return self.key_share(k);
+        }
         let Some(d) = &mut self.dialog else { return };
         let n = d.buttons().len();
         let hot = d.hot();
@@ -595,9 +680,13 @@ impl Files {
         };
         match d {
             Dialog::Clash(_, _, _, h) | Dialog::Sure(_, _, h) => *h = to,
+            Dialog::Share(_) => {}
         }
     }
     pub fn click_dialog(&mut self, x: i32, y: i32) {
+        if matches!(self.dialog, Some(Dialog::Share(_))) {
+            return self.click_share(x, y);
+        }
         let (boxes, tick) = self.dialog_places();
         if let Some(i) = boxes.iter().position(|(bx, by, bw, bh)| (*bx..bx + bw).contains(&x) && (*by..by + bh).contains(&y)) {
             return self.answer(i);

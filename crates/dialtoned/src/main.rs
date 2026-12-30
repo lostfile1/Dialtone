@@ -6,6 +6,7 @@
 mod backup;
 mod build;
 mod changes;
+mod storage;
 mod ranks;
 mod cabinets;
 mod club;
@@ -278,6 +279,8 @@ struct World {
     owner: Option<String>,
     #[serde(default)]
     ranks: ranks::Ranks,
+    #[serde(default)]
+    store: storage::Rules,
     /// from before there were ranks
     #[serde(default, skip_serializing)]
     builders: Vec<String>,
@@ -354,6 +357,7 @@ impl Room {
             "paving" | "dial" | "homeboard" | "mapboard" | "phonebox" => 4,
             "todo" | "poll" | "noticeboard" | "eventboard" | "guestbook" => 5,
             "swapshelf" | "frame" => 6,
+            "safe" => 10,
             _ => 1,
         };
         self.furniture.iter().filter(|f| ver >= since(&f.kind)).cloned().collect()
@@ -525,6 +529,7 @@ struct State {
     /// what people changed, by their key, to undo
     past: HashMap<String, build::Past>,
     changes: changes::Changes,
+    storage: storage::Storage,
 }
 
 impl State {
@@ -1073,7 +1078,7 @@ fn behind(side: (i32, i32)) -> (Room, (i32, i32)) {
 fn new_world() -> World {
     let (w, h) = (40, 30);
     let mut world = World {
-        format: FORMAT, name: "A New World".into(), things: BTreeMap::new(), rooms: BTreeMap::new(), places: BTreeMap::new(), houses: vec![], village: None, closed: vec![], fresh: true, demo: false, owner: None, builders: vec![], ranks: Default::default(), bans: vec![], mail: vec![], scores: vec![], tracks: vec![], retired: HashSet::new(), open_drops: false, homes: false, order: Default::default(), sky: Default::default(), folk: vec![],
+        format: FORMAT, name: "A New World".into(), things: BTreeMap::new(), rooms: BTreeMap::new(), places: BTreeMap::new(), houses: vec![], village: None, closed: vec![], fresh: true, demo: false, owner: None, builders: vec![], ranks: Default::default(), store: Default::default(), bans: vec![], mail: vec![], scores: vec![], tracks: vec![], retired: HashSet::new(), open_drops: false, homes: false, order: Default::default(), sky: Default::default(), folk: vec![],
         tileset: None, w: 0, h: 0, tiles: String::new(), portals: vec![], items: vec![],
     };
     world.rooms.insert(MAIN.into(), Room::new(w, h, default_map(w, h)));
@@ -1396,12 +1401,13 @@ fn main() {
         None => println!("owner:     unclaimed - the first key to log in becomes the owner"),
     }
 
-    let state = Arc::new(Mutex::new(State { world, backup, kicked: HashMap::new(), made: BTreeMap::new(), clients: HashMap::new(), next_id: 1, path: data, ident: ident.clone(), xfers: HashMap::new(), next_xfer: 1, uploads: HashMap::new(), jukes: HashMap::new(), tables: HashMap::new(), club: HashMap::new(), memory: Default::default(), homes: Default::default(), doors: Default::default(), field: Default::default(), homes_max, rooms_each, lights: HashSet::new(), sky_shown: None, max_players, cabs: BTreeMap::new(), shared_max, dirty: false, past: HashMap::new(), changes: Default::default() }));
+    let state = Arc::new(Mutex::new(State { world, backup, kicked: HashMap::new(), made: BTreeMap::new(), clients: HashMap::new(), next_id: 1, path: data, ident: ident.clone(), xfers: HashMap::new(), next_xfer: 1, uploads: HashMap::new(), jukes: HashMap::new(), tables: HashMap::new(), club: HashMap::new(), memory: Default::default(), homes: Default::default(), doors: Default::default(), field: Default::default(), homes_max, rooms_each, lights: HashSet::new(), sky_shown: None, max_players, cabs: BTreeMap::new(), shared_max, dirty: false, past: HashMap::new(), changes: Default::default(), storage: Default::default() }));
     {
         let mut st = state.lock().unwrap();
         st.load_made();
         st.load_cabinets();
         st.load_changes();
+        st.load_storage();
         if let Err(e) = st.load_land().and_then(|_| st.load_homes()).and_then(|_| st.load_field()) {
             die(e);
         }
@@ -1469,6 +1475,7 @@ fn main() {
                     st.mind_homes();
                     st.mind_events();
                     st.mind_update();
+                    st.sweep_storage();
                 }
                 if n % 3000 == 2999 {
                     st.field_again();
@@ -1662,6 +1669,7 @@ fn serve(stream: TcpStream, state: Arc<Mutex<State>>, ident: Arc<Identity>, exch
             st.tell_said(id);
         }
         st.came(id);
+        st.tell_store_news(id);
         if !chat {
             st.tell_news(id);
             st.folk_see(id);
@@ -2259,7 +2267,7 @@ fn handle(st: &mut State, id: u32, key: &str, msg: C2S, last_move: &mut Instant)
             }
             st.tell(to, &S2C::FileChunk { xfer, data, last });
         }
-        C2S::Ping | C2S::Cab { .. } | C2S::Hello { .. } | C2S::Login { .. } | C2S::Describe | C2S::Through { .. } | C2S::Pick { .. } | C2S::Post { .. } => {}
+        C2S::Ping | C2S::Cab { .. } | C2S::Store { .. } | C2S::Hello { .. } | C2S::Login { .. } | C2S::Describe | C2S::Through { .. } | C2S::Pick { .. } | C2S::Post { .. } => {}
     }
 }
 
@@ -2459,7 +2467,7 @@ fn command(st: &mut State, id: u32, is_owner: bool, cmd: &str) {
         return;
     }
     // from the chat alone, what needs no place to stand
-    const TALK: [&str; 7] = ["help", "report", "announce", "guest", "roommate", "letin", "bans"];
+    const TALK: [&str; 8] = ["storage", "help", "report", "announce", "guest", "roommate", "letin", "bans"];
     if st.clients[&id].player.away && !TALK.contains(&verb) && !console::WORKS.contains(&verb) {
         return st.info(id, "For that, go into the world with the World Browser.");
     }
@@ -2469,6 +2477,7 @@ fn command(st: &mut State, id: u32, is_owner: bool, cmd: &str) {
     match verb {
         "rollback" => return st.rollback(id, key, rest),
         "whodid" => return st.who_did(id, key),
+        "storage" => return st.storage_command(id, key, rest),
         _ => {}
     }
     let staff = st.rank(key) > 0;
@@ -2525,7 +2534,7 @@ fn command(st: &mut State, id: u32, is_owner: bool, cmd: &str) {
             }
             if is_owner {
                 st.info(id, "Owner: /homes (may everyone make homes, or only builders?)  /homelist  /unhome NAME  /endless  /name NAME  /drops");
-                st.info(id, "Owner: /admin NAME (lets them change the world outside, and keep order)  /helper NAME (lets them only keep order)  /ranks (all ranks)  /rank (make and change them, and their prefixes)  /voices (on or off)  /recent (show newcomers what was said lately, or not)  /update  /backup  /backups");
+                st.info(id, "Owner: /admin NAME (lets them change the world outside, and keep order)  /helper NAME (lets them only keep order)  /ranks (all ranks)  /rank (make and change them, and their prefixes)  /voices (on or off)  /storage (who may keep files here, and how much)  /recent (show newcomers what was said lately, or not)  /update  /backup  /backups");
             }
             if staff {
                 st.info(id, "Keeping order: /mute NAME MINUTES WHY  /unmute NAME  /mutes  /kick NAME WHY  /ban NAME WHY  /unban NAME  /bans  /newcomers  /log  /rollback NAME 2h (takes back what they changed)  /whodid (who changed what is under or beside you)");

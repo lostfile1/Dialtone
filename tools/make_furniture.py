@@ -405,6 +405,13 @@ box(d, 1, 2, 30, 25, YEL2, hi=YEL); d.rectangle((3, 4, 28, 22), fill=CRM, outlin
 d.line((8, 17, 13, 11), fill=GRY3); d.line((13, 11, 17, 15), fill=GRY3); d.line((17, 15, 21, 9), fill=GRY3); d.line((21, 9, 25, 17), fill=GRY3)
 d.line((15, 0, 9, 2), fill=GRY2); d.line((16, 0, 22, 2), fill=GRY2)
 
+# safe: a round handle on a thick door
+im, d = piece(1, 2)
+box(d, 0, 6, 15, 29, GRY2, hi=GRY); box(d, 2, 9, 13, 26, GRY, hi=GRY3)
+d.ellipse((4, 12, 11, 19), fill=GRY3, outline=K); d.line((7, 13, 7, 18), fill=GRY2); d.line((5, 15, 10, 15), fill=GRY2); dots(im, YEL, (7, 15), (8, 15), (7, 16), (8, 16))
+box(d, 5, 21, 10, 24, (26, 40, 30)); dots(im, GRN3, (6, 22), (8, 22)); d.line((14, 11, 14, 14), fill=K); d.line((14, 21, 14, 24), fill=K)
+d.rectangle((1, 30, 3, 31), fill=K); d.rectangle((12, 30, 14, 31), fill=K)
+
 # ---- the seasons ----
 LEAF, LEAF2, LEAF3 = (232, 120, 40), (176, 70, 28), (246, 178, 64)
 BLO, BLO2, BLO3 = (244, 168, 196), (214, 112, 156), (255, 214, 226)

@@ -565,6 +565,16 @@ pub fn attend(state: &Mutex<State>, key: &str, name: &str, sealer: &mut Sealer, 
     loop {
         let (id, ask) = match opener.recv(rd) {
             Ok(C2S::Cab { id, ask }) => (id, ask),
+            Ok(C2S::Store { ask }) => {
+                while !asks.take() {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                if state.lock().unwrap().world.bans.iter().any(|b| b == key) {
+                    return Ok(());
+                }
+                storage::answer(state, key, name, ask, sealer, opener, rd, out)?;
+                continue;
+            }
             Err(e) if is_news_to_us(&e) => return sealer.send(out, &S2C::Error { text: "that world runs an older Dialtone, which can't do this".into() }),
             Err(e) => return Err(e),
             Ok(_) => return Ok(()),

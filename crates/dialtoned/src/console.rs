@@ -12,7 +12,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 pub const CONSOLE: &str = "console";
 
 /// What makes sense without standing anywhere.
-pub const WORKS: [&str; 35] = ["rollback", "recent", "update", "rank", "ranks", "admin", "admins", "homelist", "unhome", "who", "say", "rooms", "name", "homes", "drops", "builder", "builders", "helper", "helpers", "voices", "backup", "backups", "mute", "unmute", "mutes", "kick", "ban", "unban", "bans", "newcomers", "log", "time", "weather", "bots", "help"];
+pub const WORKS: [&str; 36] = ["storage", "rollback", "recent", "update", "rank", "ranks", "admin", "admins", "homelist", "unhome", "who", "say", "rooms", "name", "homes", "drops", "builder", "builders", "helper", "helpers", "voices", "backup", "backups", "mute", "unmute", "mutes", "kick", "ban", "unban", "bans", "newcomers", "log", "time", "weather", "bots", "help"];
 
 impl State {
     /// Do what a line says and give back what a person would have read.
@@ -38,6 +38,7 @@ impl State {
                     "newcomers                let in only people who were here before, or all",
                     "homelist, unhome NAME    everyone's homes, the longest unvisited first; remove one",
                     "homes, drops, voices     turn on or off: homes for visitors, dropping files, talking out loud",
+                    "storage                  who may keep files here, and how much",
                     "recent                   show people who come in what was said lately, or not",
                     "update                   look for a newer version and put it in",
                     "name TEXT                call the world something else",
@@ -88,7 +89,7 @@ impl State {
             "name": self.world.name, "key": self.ident.public_hex(), "version": env!("CARGO_PKG_VERSION"), "up": began.elapsed().as_secs(), "now": now(), "max": self.max_players,
             "people": people, "rooms": self.world.rooms.values().filter(|r| !r.at_home).count(), "bots": self.world.folk.iter().map(|b| b.line()).collect::<Vec<_>>(),
             "homes": self.world.homes, "places": self.homes_status(), "drops": self.world.open_drops, "time": self.time_words(), "weather": self.weather().name(),
-            "ranks": self.ranks_status(), "backups": backups, "backup_trouble": self.backup.failed, "order": self.order_status(),
+            "ranks": self.ranks_status(), "storage": self.storage_status(), "backups": backups, "backup_trouble": self.backup.failed, "order": self.order_status(),
         })
     }
 }

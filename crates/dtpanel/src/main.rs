@@ -19,12 +19,13 @@ use x11rb::connection::Connection;
 use x11rb::protocol::xproto::*;
 use x11rb::protocol::Event;
 
-const BEFORE: [(&str, &str); 10] = [
+const BEFORE: [(&str, &str); 11] = [
     ("World Browser", "dtworld"),
     ("Chat", "dtchat"),
     ("Mail", "dtmail"),
     ("Calendar", "dtcal"),
     ("Files", "dtfiles"),
+    ("Storage", "dtfiles --storage"),
     ("Notepad", "dtnote"),
     ("Paint", "dtpaint"),
     ("Furniture Maker", "dtfurn"),

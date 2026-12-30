@@ -1,5 +1,28 @@
 # What's new
 
+## 0.15.0
+
+**Storage: keep files on a world's server.** It is in the Dial menu, and at the left in Files
+under the worlds you know. Drag files and folders in to store them, drag them out to get them
+back. They take no room on your computer until you do.
+
+- **Private.** Files are locked with a key of yours before they leave. The server's owner sees how
+  big they are, not what is in them or what they are called.
+- **Share what you choose.** Right button, "Share...": only you, people you pick, or everyone in
+  that world. They can see and download it, not change it. A shared folder shares what you add to
+  it later, too. You can take it back at any time.
+- **Big files**, up to 2 GB each. One that breaks off goes on where it stopped: put the same file
+  there again.
+- **A safe** for your home, in the furniture list. Each person who opens it finds their own storage.
+
+**For owners.** Admins and builders have storage from the start, 1 GB each and 10 GB for all
+together. `/storage` changes that: for everyone, for the ranks you choose, or off. The web page
+has it too. Backups of the world leave stored files out.
+
+Storage needs this version on the server as well as on the desktop.
+
+Also: the right button now brings a window to the front, so that the keys go to it.
+
 ## 0.14.0
 
 **Updates with one click.** "Update..." in the Dial menu, or a click on the notice, shows what is

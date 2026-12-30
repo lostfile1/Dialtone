@@ -29,7 +29,7 @@ impl Ranks {
         if self.list.is_empty() {
             let r = |name: &str, text: &str, color: u8, may: &[&str]| Rank { name: name.into(), badge: Badge { text: text.into(), color }, may: may.iter().map(|m| m.to_string()).collect() };
             let all: Vec<&str> = MAY.iter().map(|m| m.0).collect();
-            self.list = vec![r(OWNER, "Owner", 0, &all), r("admin", "Admin", 6, &all), r("helper", "Helper", 4, &["order", "ban"]), r("builder", "Builder", 3, &["home"])];
+            self.list = vec![r(OWNER, "Owner", 0, &all), r("admin", "Admin", 6, &all), r("helper", "Helper", 4, &["order", "ban"]), r("builder", "Builder", 3, &["home", "storage"])];
         }
         for (v, n) in [(helpers, "helper"), (builders, "builder")] {
             for k in v.drain(..) {
@@ -38,6 +38,13 @@ impl Ranks {
                     h.push(n.into());
                 }
             }
+        }
+    }
+    /// Something new for ranks that were there before it. Who gives such
+    /// ranks to others gets it too, or they couldn't any more.
+    pub fn allow_too(&mut self, names: &[&str], what: &str) {
+        for r in self.list.iter_mut().filter(|r| (names.contains(&r.name.as_str()) || ["ranks", "home"].iter().all(|w| r.may.iter().any(|m| m == w))) && !r.may.iter().any(|m| m == what)) {
+            r.may.push(what.into());
         }
     }
     fn at(&self, name: &str) -> Option<usize> {
@@ -63,7 +70,7 @@ fn words(may: &[String]) -> String {
 impl State {
     /// Is someone allowed one of the things in MAY?
     pub fn may(&self, key: &str, what: &str) -> bool {
-        self.is_owner(key) || (what == "home" && self.world.homes) || (what == "files" && self.world.open_drops) || self.world.ranks.of(key).any(|r| r.may.iter().any(|m| m == what))
+        self.is_owner(key) || (what == "home" && self.world.homes) || (what == "files" && self.world.open_drops) || (what == "storage" && self.world.store.everyone) || self.world.ranks.of(key).any(|r| r.may.iter().any(|m| m == what))
     }
     /// How high someone stands: 0 for the owner, then down the list.
     pub fn level(&self, key: &str) -> usize {

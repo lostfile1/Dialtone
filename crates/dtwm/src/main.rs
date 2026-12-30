@@ -438,7 +438,11 @@ impl Wm {
         let _ = c.configure_window(win, &ConfigureWindowAux::new().border_width(0));
         let _ = c.reparent_window(win, frame, B as i16, (B + T) as i16);
         let _ = c.change_window_attributes(win, &ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE));
-        let _ = c.grab_button(false, win, EventMask::BUTTON_PRESS, GrabMode::SYNC, GrabMode::ASYNC, x11rb::NONE, x11rb::NONE, ButtonIndex::M1, ModMask::ANY);
+        // the right button brings a window up too: what its menu does may
+        // need the keys
+        for b in [ButtonIndex::M1, ButtonIndex::M3] {
+            let _ = c.grab_button(false, win, EventMask::BUTTON_PRESS, GrabMode::SYNC, GrabMode::ASYNC, x11rb::NONE, x11rb::NONE, b, ModMask::ANY);
+        }
         let _ = c.map_window(win);
         let _ = c.map_window(frame);
         let title = self.title_of(win);

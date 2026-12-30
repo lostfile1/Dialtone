@@ -3,22 +3,24 @@
 //! One folder per window. Click to select, with Ctrl or Shift for several;
 //! double-click or Enter to open; the right button for all that can be
 //! done; drag to another window or folder. At the left are places to go:
-//! some of one's own folders, the Trash, and drives that are plugged in.
+//! some of one's own folders, the Trash, drives that are plugged in, and
+//! what one keeps on the servers of worlds.
 //!
-//! dtfiles [FOLDER | --trash | --drive ID]
+//! dtfiles [FOLDER | --trash | --drive ID | --storage [WORLD]]
 
 mod act;
 mod drag;
 mod draw;
 mod list;
+mod store;
 
-use act::{Dialog, Job, Menu};
+use act::{Dialog, Job, Menu, Todo};
 use drag::{How, In, Out};
 use dtdisks::Disk;
 use dtops::Work;
 use dtui::{pal, Clip, Key, Res, Ui};
 use list::{Entry, Hunt, Sort, Where};
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::{Duration, Instant};
@@ -38,6 +40,10 @@ enum Told {
     /// one can be pulled out
     Out(Disk),
     Wrong(String),
+    /// what a world keeps for us
+    Shelf(String, Result<dtnet::store::Shelf, String>),
+    /// someone it knows: key and name
+    Person(Result<(String, String), String>),
 }
 fn work(rx: Receiver<Ask>, tx: Sender<Told>) {
     let Some(mut b) = dtbus::Bus::system() else { return };
@@ -123,7 +129,17 @@ struct Files {
     menu: Option<Menu>,
     dialog: Option<Dialog>,
     job: Option<Job>,
-    queue: VecDeque<(Work, &'static str)>,
+    queue: VecDeque<(Todo, &'static str)>,
+    told: Sender<Told>,
+    /// worlds we know, and what they keep for us
+    stores: Vec<(String, String)>,
+    shelves: HashMap<String, dtnet::store::Shelf>,
+    /// a question to a world is on its way, and when the last one went
+    looking: bool,
+    asked: Instant,
+    trouble: Option<String>,
+    /// a folder that was just made there, to be named
+    new_one: Option<String>,
     /// what was copied here, or cut
     clip: Option<(bool, Vec<PathBuf>)>,
     press: Option<Press>,
@@ -137,10 +153,11 @@ fn main() -> Res<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let want = args.get(1).filter(|_| args[0] == "--drive").cloned();
     let trash = args.first().is_some_and(|a| a == "--trash");
+    let storage = args.first().is_some_and(|a| a == "--storage");
     let start = args.first().filter(|a| !a.starts_with("--")).map(PathBuf::from).unwrap_or_else(dtui::home);
     dtui::add_own_dir_to_path();
     let ui = Ui::new()?;
-    let (w, h) = (680, 440);
+    let (w, h) = (680, 500);
     let mask = EventMask::EXPOSURE | EventMask::KEY_PRESS | EventMask::BUTTON_PRESS | EventMask::BUTTON_RELEASE | EventMask::BUTTON1_MOTION | EventMask::STRUCTURE_NOTIFY;
     let win = ui.window(0, 0, w as u16, h as u16, pal::FACE, mask, false)?;
     let own = ui.window(-10, -10, 1, 1, pal::FACE, EventMask::NO_EVENT, true)?;
@@ -153,19 +170,27 @@ fn main() -> Res<()> {
     ui.watch_settings();
     let (ask, asks) = channel();
     let (told, rx) = channel();
-    std::thread::spawn(move || work(asks, told));
+    let for_disks = told.clone();
+    std::thread::spawn(move || work(asks, for_disks));
+    std::thread::spawn(store::tidy);
     let sort = match dtui::setting("filesort").as_deref() { Some("date") => Sort::Date, Some("size") => Sort::Size, _ => Sort::Name };
     let mut f = Files {
         a_files: ui.atom("x-special/gnome-copied-files"),
         ui, win, own, buf, w, h, at: Where::Folder("/".into()), entries: vec![], cur: 0, anchor: 0, marked: HashSet::new(), top: 0,
         hidden: dtui::setting("filehidden").as_deref() == Some("on"), sort, note: String::new(), last_click: (0, usize::MAX), seen: None, looked: Instant::now(),
-        disks: vec![], ask, want, edit: None, find: None, menu: None, dialog: None, job: None, queue: VecDeque::new(), clip: None, press: None, out: None, coming: None, a,
+        disks: vec![], ask, want, edit: None, find: None, menu: None, dialog: None, job: None, queue: VecDeque::new(), told, stores: dtnet::bookmarks(), shelves: HashMap::new(), looking: false, asked: Instant::now(), trouble: None, new_one: None, clip: None, press: None, out: None, coming: None, a,
     };
-    if trash { f.go(Where::Trash) } else { f.open_dir(start) }
+    let world = storage.then(|| args.get(1).cloned().or_else(|| dtui::setting("storeworld").filter(|w| f.stores.iter().any(|s| s.0 == *w))).or_else(|| f.stores.last().map(|s| s.0.clone())));
+    if let Some(Some(w)) = &world {
+        f.go_store(store::Spot::root(w));
+    } else if trash { f.go(Where::Trash) } else { f.open_dir(start) }
     if f.seen.is_none() && f.at == Where::Folder("/".into()) {
         let why = std::mem::take(&mut f.note);
         f.open_dir("/".into());
         f.note = why;
+    }
+    if world == Some(None) {
+        f.note = "Storage is on the server of a world. Visit one, then it is at the left.".into();
     }
     f.draw();
     f.ui.flush();
@@ -223,7 +248,7 @@ impl Files {
     fn dir(&self) -> Option<&Path> {
         match &self.at {
             Where::Folder(d) => Some(d),
-            Where::Trash => None,
+            Where::Trash | Where::Stored(_) => None,
         }
     }
     fn drives(&self) -> Vec<PathBuf> {
@@ -235,6 +260,7 @@ impl Files {
     fn go(&mut self, to: Where) {
         match to {
             Where::Folder(d) => self.open_dir(d),
+            Where::Stored(s) => self.go_store(s),
             Where::Trash => {
                 (self.at, self.find, self.edit) = (Where::Trash, None, None);
                 (self.cur, self.anchor, self.top) = (0, 0, 0);
@@ -269,6 +295,7 @@ impl Files {
             let was = self.entries.get(self.cur).map(|e| e.path.clone());
             self.entries = match &self.at {
                 Where::Trash => list::thrown_away(&self.drives()),
+                Where::Stored(_) => self.store_entries(),
                 Where::Folder(d) => {
                     self.seen = d.metadata().and_then(|m| m.modified()).ok();
                     list::folder(d, self.hidden, self.sort).unwrap_or_default()
@@ -285,6 +312,9 @@ impl Files {
         self.top = self.top.min(self.entries.len().saturating_sub(self.rows()));
     }
     fn up(&mut self) {
+        if let Some(s) = self.spot().cloned() {
+            return self.up_store(s);
+        }
         let Some(d) = self.dir().map(Path::to_path_buf) else { return self.open_dir(dtui::home()) };
         if let Some(p) = d.parent() {
             self.open_dir(p.to_path_buf());
@@ -298,6 +328,9 @@ impl Files {
     }
     /// Where we are, with ~ for one's home.
     fn shown(&self) -> String {
+        if let Some(s) = self.spot() {
+            return self.shown_store(s);
+        }
         let Some(d) = self.dir() else { return "Trash".into() };
         short(d)
     }
@@ -337,6 +370,12 @@ impl Files {
         }
         if self.looked.elapsed() > Duration::from_millis(900) && self.edit.is_none() && self.out.is_none() {
             self.looked = Instant::now();
+            self.tick_store();
+            let known = dtnet::bookmarks();
+            if known != self.stores {
+                self.stores = known;
+                dirty = true;
+            }
             let changed = match &self.at {
                 Where::Folder(d) => match d.metadata().and_then(|m| m.modified()) {
                     Ok(t) => self.find.is_none() && Some(t) != self.seen,
@@ -348,6 +387,7 @@ impl Files {
                     }
                 },
                 Where::Trash => list::thrown_away(&self.drives()) != self.entries,
+                Where::Stored(_) => false,
             };
             if changed {
                 self.reload();
@@ -371,6 +411,8 @@ impl Files {
                 self.ui.notify("You can take it out now", &format!("{} is written and closed.", d.name), dtui::Go::Nowhere);
             }
             Told::Wrong(e) => self.note = e,
+            Told::Shelf(a, r) => self.hear_shelf(a, r),
+            Told::Person(r) => self.hear_person(r),
         }
     }
     fn open_disk(&mut self, d: Disk) {
@@ -413,6 +455,10 @@ impl Files {
             self.anchor = i;
         }
         self.cur = i;
+        if self.spot().is_some() {
+            // what is chosen has something to say of its own
+            self.note.clear();
+        }
         self.keep_visible();
     }
     /// What is chosen, in the order it is shown.
@@ -499,7 +545,10 @@ impl Files {
             Key::Backspace | Key::Left => return self.up(),
             Key::Delete => return self.throw_away(shift),
             Key::F(2) => return self.start_edit(),
-            Key::F(5) => return self.reload(),
+            Key::F(5) => {
+                self.look();
+                return self.reload();
+            }
             Key::Escape => {
                 if self.find.is_some() {
                     return self.end_find();
@@ -523,10 +572,10 @@ impl Files {
     // ---- the mouse ----
 
     fn row_at(&self, x: i32, y: i32) -> Option<usize> {
-        if x < SIDE || y < HEAD + 4 || y >= self.h - FOOT - 4 {
+        if x < SIDE || y < self.list_top() + 4 || y >= self.h - FOOT - 4 {
             return None;
         }
-        let i = self.top + ((y - HEAD - 4) / self.row_h()) as usize;
+        let i = self.top + ((y - self.list_top() - 4) / self.row_h()) as usize;
         (i < self.entries.len() && i < self.top + self.rows()).then_some(i)
     }
     fn click(&mut self, e: ButtonPressEvent) {
@@ -557,6 +606,9 @@ impl Files {
                 }
                 if x < SIDE {
                     return self.click_side(x, y);
+                }
+                if y < self.list_top() {
+                    return self.click_tabs(x);
                 }
                 if let Some(f) = &mut self.find {
                     f.typing = false;
@@ -610,6 +662,9 @@ impl Files {
         if i >= 0 && (i as usize) < places.len() {
             return self.go(places[i as usize].1.clone());
         }
+        if let Some(s) = self.store_at(y) {
+            return self.go_store(s);
+        }
         let i = (y - self.disks_at()).div_euclid(rh);
         let Some(d) = usize::try_from(i).ok().and_then(|i| self.disks.get(i)).cloned() else { return };
         if x >= SIDE - 26 && d.at.is_some() { self.take_out(d) } else { self.open_disk(d) }
@@ -631,7 +686,7 @@ impl Files {
             }
             self.press = None;
             self.last_click = (0, usize::MAX);
-            self.out = Out::new(&self.ui, &self.a, self.win, self.chosen_paths(), e.time);
+            self.out = Out::new(&self.ui, &self.a, self.win, self.chosen_paths(), &self.chosen().first().map(|e| e.name.clone()).unwrap_or_default(), e.time);
         }
         if let Some(o) = self.out.as_mut().filter(|o| o.gone.is_none()) {
             o.step(&self.ui, &self.a, self.win, Files::how(u16::from(e.state)), e.time);
@@ -667,14 +722,20 @@ impl Files {
             if i >= 0 && (i as usize) < places.len() {
                 return Some(places[i as usize].1.clone());
             }
+            if let Some(s) = self.store_at(y) {
+                return Some(Where::Stored(s));
+            }
             let i = usize::try_from((y - self.disks_at()).div_euclid(rh)).ok()?;
             return self.disks.get(i)?.at.clone().map(Where::Folder);
         }
         if let Some(e) = self.row_at(x, y).map(|i| &self.entries[i]).filter(|e| e.dir && e.item.is_none()) {
             // not onto what is being dragged itself
             if !self.out.as_ref().is_some_and(|o| o.files.contains(&e.path)) {
-                return Some(Where::Folder(e.path.clone()));
+                return if self.spot().is_some() { self.spot_in(e).filter(|s| s.which == store::Which::Mine).map(Where::Stored) } else { Some(Where::Folder(e.path.clone())) };
             }
+        }
+        if self.spot().is_some_and(|s| s.which != store::Which::Mine) {
+            return None;
         }
         // what was found is in many places
         if self.find.as_ref().is_some_and(|f| f.hunt.is_some()) { None } else { Some(self.at.clone()) }
@@ -711,15 +772,14 @@ impl Files {
         let ok = !v.is_empty() && to.is_some();
         c.done(&self.ui, &self.a, self.win, ok);
         match to {
-            Some(Where::Trash) if !v.is_empty() => self.start(Work::Trash(v), "in the Trash"),
-            Some(Where::Folder(d)) if !v.is_empty() => {
+            Some(w) if !v.is_empty() => {
                 use std::os::unix::fs::MetadataExt;
                 let dev = |p: &Path| p.symlink_metadata().map(|m| m.dev()).ok();
                 let moving = match how {
-                    How::Auto => v.iter().all(|p| dev(p) == dev(&d)),
+                    How::Auto => matches!(&w, Where::Folder(d) if v.iter().all(|p| dev(p) == dev(d))),
                     h => h == How::Move,
                 };
-                self.bring(v, d, moving);
+                self.receive(v, w, moving);
             }
             _ => {}
         }
@@ -732,12 +792,17 @@ impl Files {
         if v.is_empty() || self.at == Where::Trash {
             return;
         }
+        let cut = cut && self.spot().is_none();
+        if self.spot().is_some() {
+            self.note_copied(v.len());
+        } else {
         self.note = format!("{} {}. Paste it where you want it.", act::count(v.len()), if cut { "cut" } else { "copied" });
+        }
         self.clip = Some((cut, v));
         let _ = self.ui.conn.set_selection_owner(self.own, self.ui.atom("CLIPBOARD"), time);
     }
     fn paste(&mut self, time: u32) {
-        if self.dir().is_none() {
+        if self.at == Where::Trash {
             return;
         }
         let _ = self.ui.conn.convert_selection(self.win, self.ui.atom("CLIPBOARD"), self.a_files, self.ui.atom("_DT_PASTE"), time);
@@ -757,13 +822,16 @@ impl Files {
             return;
         };
         let v = list::from_uris(&t);
-        let Some(d) = self.dir().map(Path::to_path_buf) else { return };
+        if self.at == Where::Trash {
+            return;
+        }
         if v.is_empty() {
             self.note = "There are no files to paste.".into();
             return;
         }
-        let cut = e.target == self.a_files && t.lines().next() == Some("cut");
-        self.bring(v, d, cut);
+        // what goes to a server stays here as well
+        let cut = e.target == self.a_files && t.lines().next() == Some("cut") && self.dir().is_some();
+        self.receive(v, self.at.clone(), cut);
         if cut {
             // they are there now, and can't be had a second time
             let _ = self.ui.conn.set_selection_owner(x11rb::NONE, e.selection, e.time);
@@ -817,7 +885,7 @@ impl Files {
     // ---- searching ----
 
     fn start_find(&mut self) {
-        if self.dir().is_none() {
+        if self.at == Where::Trash {
             self.note = "Search in a folder instead.".into();
             return;
         }
@@ -833,6 +901,11 @@ impl Files {
         }
     }
     fn hunt(&mut self) {
+        if self.spot().is_some() {
+            (self.cur, self.anchor, self.top) = (0, 0, 0);
+            self.marked.clear();
+            return self.reload();
+        }
         let Some(d) = self.dir().map(Path::to_path_buf) else { return };
         let hidden = self.hidden;
         let Some(f) = &mut self.find else { return };
@@ -856,3 +929,5 @@ const HEAD: i32 = 34;
 const FOOT: i32 = 26;
 /// the places at the left
 const SIDE: i32 = 150;
+/// the strip above the list, in storage
+const TABS: i32 = 28;
