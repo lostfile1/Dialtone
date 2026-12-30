@@ -89,6 +89,7 @@ pub fn plain_link() -> Link {
 }
 
 pub fn link(b: &mut Bus) -> Option<Link> {
+    b.owner(NM)?; // asking it would try to start it, time and again
     let state = b.prop(NM, ROOT, NM, "State")?.int()?;
     if state == 40 {
         return Some(Link::Joining);

@@ -4,8 +4,9 @@
 //! Changes are written to ~/.config/dialtone/ and take effect at once.
 //!
 //! dtsettings [--themes | --background | --colours | --cursor | --windows |
-//!             --sounds | --screen | --extras | --general]
+//!             --sounds | --screen | --apps | --extras | --general]
 
+mod apps;
 mod colours;
 mod extras;
 mod general;
@@ -38,10 +39,11 @@ pub enum Page {
     Windows,
     Sounds,
     Screen,
+    Apps,
     Extras,
     General,
 }
-const PAGES: [(Page, &str, &str); 9] = [(Page::Themes, "Themes", "--themes"), (Page::Background, "Background", "--background"), (Page::Colours, "Colours", "--colours"), (Page::Cursor, "Cursor", "--cursor"), (Page::Windows, "Windows", "--windows"), (Page::Sounds, "Sounds", "--sounds"), (Page::Screen, "Screen", "--screen"), (Page::Extras, "Extras", "--extras"), (Page::General, "General", "--general")];
+const PAGES: [(Page, &str, &str); 10] = [(Page::Themes, "Themes", "--themes"), (Page::Background, "Background", "--background"), (Page::Colours, "Colours", "--colours"), (Page::Cursor, "Cursor", "--cursor"), (Page::Windows, "Windows", "--windows"), (Page::Sounds, "Sounds", "--sounds"), (Page::Screen, "Screen", "--screen"), (Page::Apps, "Apps", "--apps"), (Page::Extras, "Extras", "--extras"), (Page::General, "General", "--general")];
 
 pub struct App {
     pub ui: Ui,
@@ -63,6 +65,7 @@ pub struct App {
     pub colours: colours::Colours,
     pub general: general::General,
     pub extras: extras::Extras,
+    pub apps: apps::Apps,
     /// pointers that were read
     pub pointers: RefCell<Vec<(Which, Option<Cursor>)>>,
     /// something on the page moves, and since when
@@ -93,7 +96,7 @@ fn main() -> Res<()> {
     ui.conn.map_window(win)?;
     ui.watch_settings();
     let keys = ui.keymap()?;
-    let mut a = App { ui, win, buf, page, theme: String::new(), own: vec![], top: 0, said: String::new(), season: (None, None), thumbs: HashMap::new(), choose: None, colours: Default::default(), general: general::General::new(), extras: Default::default(), pointers: Default::default(), moving: Cell::new(false), began: std::time::Instant::now(), held: None };
+    let mut a = App { ui, win, buf, page, theme: String::new(), own: vec![], top: 0, said: String::new(), season: (None, None), thumbs: HashMap::new(), choose: None, colours: Default::default(), general: general::General::new(), extras: Default::default(), apps: Default::default(), pointers: Default::default(), moving: Cell::new(false), began: std::time::Instant::now(), held: None };
     a.read();
     loop {
         a.moving.set(false);
@@ -222,15 +225,17 @@ impl App {
             Page::Windows => self.draw_windows(),
             Page::Sounds => self.draw_sounds(),
             Page::Screen => self.draw_screen(),
+            Page::Apps => self.draw_apps(),
             Page::Extras => self.draw_extras(),
             Page::General => self.draw_general(),
         }
         if !self.said.is_empty() && self.page != Page::General {
-            ui.text(b, M, H - 28, pal::HOT, pal::FACE, &dtui::Ui::cut(&self.said, ((W - 2 * M) / ui.cw as i32) as usize));
+            self.ui.text(self.buf, M, H - 28, pal::HOT, pal::FACE, &dtui::Ui::cut(&self.said, ((W - 2 * M) / self.ui.cw as i32) as usize));
         }
     }
     fn turn_to(&mut self, i: usize) {
         self.page = PAGES[i % PAGES.len()].0;
+        self.leave_apps();
         self.choose = None;
         self.top = 0;
         self.said.clear();
@@ -255,11 +260,15 @@ impl App {
             Page::Windows => self.click_windows(x, y),
             Page::Sounds => self.click_sounds(x, y),
             Page::Screen => self.click_screen(x, y),
+            Page::Apps => self.click_apps(x, y),
             Page::Extras => self.click_extras(x, y),
             Page::General => self.click_general(x, y),
         }
     }
     fn wheel(&mut self, down: bool) {
+        if self.page == Page::Apps {
+            return self.top = if down { self.top + 3 } else { self.top.saturating_sub(3) };
+        }
         if let Some(c) = &mut self.choose {
             return c.scroll(if down { 3 } else { -3 });
         }

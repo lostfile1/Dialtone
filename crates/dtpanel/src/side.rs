@@ -23,6 +23,7 @@ pub enum Part {
     Power,
     Sound,
     Net,
+    Blue,
     /// one that sits in a window of its own
     Docked(usize),
     Item(usize),
@@ -54,6 +55,7 @@ pub struct Side {
     pub battery: Option<Battery>,
     pub bright: Option<i32>,
     link: Link,
+    blue: Option<dtblue::Glance>,
     pub can: [bool; 3],
     looked: Option<Instant>,
     /// how empty it was when we last said so
@@ -113,6 +115,7 @@ impl Side {
             battery: system::battery(),
             bright: system::bright(),
             link: Link::Nothing,
+            blue: None,
             can: [false; 3],
             looked: None,
             warned: 101,
@@ -149,6 +152,9 @@ const CROSS: [&str; 12] = ["", "", "", "#    #", " #  # ", "  ##  ", "  ##  ", "
 const BOLT: [&str; 7] = ["   #", "  #", " #", "####", "  #", " #", "#"];
 const PLUG: [&str; 13] = ["  ########", "  #      #", "  #      #", "  #      #", "  #      #", "  ########", "     ##", "     ##", " ##########", " #   ##   #", " #   ##   #", "###  ##  ###", "###  ##  ###"];
 const SUN: [&str; 13] = ["      #", "  #   #   #", "   #     #", "     ###", "    #####", "   #######", "## ####### ##", "   #######", "    #####", "     ###", "   #     #", "  #   #   #", "      #"];
+
+/// a little radio mast, for what is near
+const RUNE: [&str; 15] = ["    #", "    ##", "    ###", "#   # ##", "##  #  ##", " ## # ##", "  #####", "   ###", "  #####", " ## # ##", "##  #  ##", "#   # ##", "    ###", "    ##", "    #"];
 
 fn sign(ui: &Ui, d: Drawable, ink: u32, x: i32, y: i32, rows: &[&str]) {
     for (r, l) in rows.iter().enumerate() {
@@ -220,6 +226,9 @@ impl Panel {
         if s.link != Link::Nothing {
             put(Part::Net, PART_W, 0);
         }
+        if s.blue.is_some() {
+            put(Part::Blue, PART_W, 0);
+        }
         // the windows keep at least half
         let most = ((self.ui.main().w / 2 - 200) / PART_W).clamp(2, 16) as usize;
         for i in 0..s.items.len().min(most) {
@@ -254,6 +263,15 @@ impl Panel {
                 Part::Sound => {
                     if let Some(l) = &s.sound {
                         speaker(ui, d, x + 4, (h - 12) / 2, ink, l.loud, l.mute);
+                    }
+                }
+                Part::Blue => {
+                    let on = s.blue != Some(dtblue::Glance::Off);
+                    sign(ui, d, if on { ink } else { pal::SHADE }, x + 8, (h - 15) / 2, &RUNE);
+                    if s.blue == Some(dtblue::Glance::Connected) {
+                        // a dot at either side
+                        ui.fill(d, ink, x + 4, h / 2 - 1, 2, 2);
+                        ui.fill(d, ink, x + 20, h / 2 - 1, 2, 2);
                     }
                 }
                 Part::Net => match s.link {
@@ -300,6 +318,15 @@ impl Panel {
                 system::Told::Link(l) => {
                     dirty |= l != self.side.link;
                     self.side.link = l;
+                }
+                system::Told::Blue(b) => {
+                    dirty |= b != self.side.blue;
+                    self.side.blue = b;
+                }
+                system::Told::Drive(d) => {
+                    let gb = d.size as f64 / 1e9;
+                    let size = if gb >= 1.0 { format!("{gb:.0} GB") } else { format!("{:.0} MB", d.size as f64 / 1e6) };
+                    self.notice(format!("{} is plugged in", d.name), format!("{size}. Click here to open it."), To::Run(format!("dtfiles --drive {}", dtlaunch::quote(&d.id))));
                 }
                 system::Told::Can(c) => self.side.can = c,
                 system::Told::Failed(w, why) => {
@@ -545,10 +572,13 @@ impl Panel {
             }
             (Part::Sound, _) => self.show_pop(Pop::Sound),
             (Part::Power, 1 | 3) => self.show_pop(Pop::Power),
-            (Part::Net, 1 | 3) => match self.tasks.iter().find(|t| t.title == "Network").map(|t| t.win) {
-                Some(w) => self.activate(w),
-                None => dtui::spawn("dtlink"),
-            },
+            (Part::Net | Part::Blue, 1 | 3) => {
+                let (title, program) = if p == Part::Net { ("Network", "dtlink") } else { ("Bluetooth", "dtblue") };
+                match self.tasks.iter().find(|t| t.title == title).map(|t| t.win) {
+                    Some(w) => self.activate(w),
+                    None => dtui::spawn(program),
+                }
+            }
             (Part::Item(i), b) => {
                 let it = self.side.items[i].0.clone();
                 let k = self.ui.conn.size();

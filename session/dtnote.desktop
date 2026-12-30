@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=Dialtone Notepad
+Exec=dtnote %f
+Icon=accessories-text-editor
+Type=Application
+NoDisplay=true

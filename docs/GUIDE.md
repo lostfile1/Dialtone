@@ -572,6 +572,10 @@ They are beside the bell, as far as your computer has them.
 - **Battery:** how full, how long it lasts, and how bright the screen is. You are told at
   15% and at 5%.
 
+- **Bluetooth:** click for what is near. First make the other thing ready to connect: on
+  headphones and controllers one mostly holds a button until a light blinks. It comes
+  back by itself after that. Sound needs PulseAudio or PipeWire with their Bluetooth part.
+
 Tray icons of other programs come beside these. Click one, or use the right button for
 its menu.
 
@@ -581,6 +585,29 @@ Dial > Shut Down has Sleep, Restart and Shut down. A button that is grey isn't p
 this computer, or not allowed to you. It needs systemd-logind or elogind. If you have a
 passphrase, the screen is locked before the computer sleeps, also when you close the lid.
 In a window for testing it isn't there, since it would shut down the real computer.
+
+### Drives
+
+When you plug in a USB drive or a card, a notice tells you; click it to open the drive. In
+Files, drives are at the left under your folders. **Before you pull one out, click the sign
+beside it** and wait until you are told that you can: what you copied may not all be
+written yet. If something still uses it, close that first.
+
+This needs UDisks (`udisks2`), which most systems have. Drives that ask for a passphrase
+can't be opened from here yet.
+
+### Programs: at login, and for your files
+
+Look & Settings > Apps.
+
+- **Open with:** which program is for web links, mail links, pictures, videos, music, PDF
+  files and text. Click one to see what you have. It is kept in `~/.config/mimeapps.list`,
+  so other programs and desktops go by it too.
+- **Start at login:** tick what should start. "Add a program" adds one, for Dialtone only.
+  Programs that set themselves to start, as chat programs do, are listed too. Turning one
+  off counts for Dialtone and leaves other desktops as they are.
+
+What the panel does already, such as other programs' network icons, is off to begin with.
 
 ### Pictures of the screen
 

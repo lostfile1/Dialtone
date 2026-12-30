@@ -8,7 +8,9 @@ license.workspace = true
 dtlaunch = { path = "../dtlaunch" }
 dtui = { path = "../dtui" }
 dtchime = { path = "../dtchime" }
+dtblue = { path = "../dtblue" }
 dtbus = { path = "../dtbus" }
+dtdisks = { path = "../dtdisks" }
 dtlink = { path = "../dtlink" }
 dtsaver = { path = "../dtsaver" }
 x11rb.workspace = true

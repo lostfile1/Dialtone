@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=Dialtone Files
+Exec=dtfiles %f
+Icon=system-file-manager
+Type=Application
+NoDisplay=true

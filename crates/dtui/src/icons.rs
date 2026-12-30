@@ -7,7 +7,7 @@ use x11rb::wrapper::ConnectionExt as _;
 
 /// '#' edge, 'w' white, 'g' grey, 's' shade, 't' title, 'T' stripes,
 /// 'a' accent, 'h' alert, 'b' blue, 'r' red, 'n' brown, 'e' green, 'k' skin
-pub const ICONS: [(&str, [&str; 16]); 26] = [
+pub const ICONS: [(&str, [&str; 16]); 27] = [
     ("globe", ["     ######     ", "   ##bbeebb##   ", "  #bbeeeebbbb#  ", " #bbeeeeebbbbe# ", " #beeeeebbbbee# ", "#bbeeeebbbbbeee#", "#bbbeeebbbbeeee#", "#bbbbeebbbbeeee#", "#bbbbbbbbbbbeee#", "#bbbbbeebbbbbee#", "#bbbbeeeebbbbbb#", " #bbbeeeeebbbb# ", " #bbbbeeeebbbb# ", "  #bbbeeebbbb#  ", "   ##bbebbb##   ", "     ######     "]),
     ("mail", ["                ", "                ", "################", "#ww##########ww#", "#wwww######wwww#", "#w#wwww##wwww#w#", "#ww#wwwwwwww#ww#", "#www##wwww##www#", "#wwwww####wwwww#", "#wwwwwwwwwwwwww#", "#wwwwwwwwwwhhww#", "#wwwwwwwwwwhhww#", "#wwwwwwwwwwwwww#", "################", "                ", "                "]),
     ("calendar", ["                ", "  ##   ##   ##  ", " ############## ", " #hhhhhhhhhhhh# ", " #hhhhhhhhhhhh# ", " ############## ", " #wwwwwwwwwwww# ", " #wsswsswsswww# ", " #wwwwwwwwwwww# ", " #wsswaawsswsw# ", " #wwwwaawwwwww# ", " #wsswsswsswww# ", " #wwwwwwwwwwww# ", " ############## ", "                ", "                "]),
@@ -33,11 +33,12 @@ pub const ICONS: [(&str, [&str; 16]); 26] = [
     ("cart", ["                ", "###             ", "#ss#            ", " ##s############", "  #s#eeeeeeeeee#", "  #s#e#e#e#e#ee#", "   #s#eeeeeeee# ", "   #s#e#e#e#ee# ", "    #s#eeeeee#  ", "    #s#######   ", "    #ssssssss#  ", "     ########   ", "    ##    ##    ", "   #ss#  #ss#   ", "    ##    ##    ", "                "]),
     ("trash", ["      ####      ", "  ############  ", " #gggggggggggg# ", "  ############  ", "  #gggggggggg#  ", "  #gg#gg#gg#g#  ", "  #gg#gg#gg#g#  ", "  #gg#gg#gg#g#  ", "  #gg#gg#gg#g#  ", "  #gg#gg#gg#g#  ", "  #gg#gg#gg#g#  ", "  #gg#gg#gg#g#  ", "  #gggggggggg#  ", "   ##########   ", "                ", "                "]),
     ("power", ["                ", "       ##       ", "       ##       ", "   ##  ##  ##   ", "  #h#  ##  #h#  ", " #h#   ##   #h# ", " #h#   ##   #h# ", "#h#    ##    #h#", "#h#          #h#", "#h#          #h#", " #h#        #h# ", " #h##      ##h# ", "  #hh######hh#  ", "   ##hhhhhh##   ", "     ######     ", "                "]),
+    ("bluetooth", ["    ########    ", "   #bbbbbbbb#   ", "  #bbbbwbbbbb#  ", "  #bbbbwwbbbb#  ", "  #bbbbwbwbbb#  ", "  #bwbbwbbwbb#  ", "  #bbwbwbwbbb#  ", "  #bbbwwwbbbb#  ", "  #bbbwwwbbbb#  ", "  #bbwbwbwbbb#  ", "  #bwbbwbbwbb#  ", "  #bbbbwbwbbb#  ", "  #bbbbwwbbbb#  ", "  #bbbbwbbbbb#  ", "   #bbbbbbbb#   ", "    ########    "]),
     ("waves", ["                ", "    ########    ", "  ##bbbbbbbb##  ", " #bbb######bbb# ", "#bb##      ##bb#", "##   ######   ##", "   ##bbbbbb##   ", "  #bbb####bbb#  ", "  ###      ###  ", "      ####      ", "     #bbbb#     ", "     #b##b#     ", "      ####      ", "      #bb#      ", "      ####      ", "                "]),
 ];
 
 /// Our own programs and their icons.
-pub const OURS: [(&str, &str); 11] = [("dtlink", "waves"), ("dtworld", "globe"), ("dtmail", "mail"), ("dtcal", "calendar"), ("dtfiles", "folder"), ("dtfurn", "sofa"), ("dtsettings", "gear"), ("dtapps", "star"), ("dtnote", "file"), ("dtpaint", "paint"), ("xterm", "terminal")];
+pub const OURS: [(&str, &str); 12] = [("dtlink", "waves"), ("dtblue", "bluetooth"), ("dtworld", "globe"), ("dtmail", "mail"), ("dtcal", "calendar"), ("dtfiles", "folder"), ("dtfurn", "sofa"), ("dtsettings", "gear"), ("dtapps", "star"), ("dtnote", "file"), ("dtpaint", "paint"), ("xterm", "terminal")];
 
 /// Its points, with how solid each is in the top byte.
 pub fn icon(name: &str, t: &Theme) -> Option<[u32; 256]> {

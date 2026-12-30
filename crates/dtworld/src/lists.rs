@@ -396,7 +396,7 @@ impl App {
             (Overlay::Bag, 'o') => {
                 if let Some(BagRow::File(p, _) | BagRow::Dir(p)) = self.bag.rows.get(sel) {
                     let quoted = p.display().to_string().replace('\'', "'\\''");
-                    dtui::spawn(&if p.is_dir() { format!("dtfiles '{quoted}'") } else { format!("xdg-open '{quoted}'") });
+                    dtui::spawn(&if p.is_dir() { format!("dtfiles '{quoted}'") } else { format!("dtopen '{quoted}'") });
                 }
             }
             (Overlay::Bag, 'j') => {

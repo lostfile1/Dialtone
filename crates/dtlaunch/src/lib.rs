@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+pub mod apps;
 mod icons;
 pub use icons::{is_icon, keep as keep_icon, own_dir as own_icons, Picture};
 
@@ -113,16 +114,10 @@ pub fn quote(s: &str) -> String {
     }
 }
 
-/// What opens a file: Notepad for text, Paint for a picture if there is
-/// nothing else, and whatever the computer has for the rest.
+/// What opens a file. It is looked up when it is run, so that a shortcut
+/// goes on being right when one chooses another program.
 pub fn opener(p: &Path) -> String {
-    let q = quote(&p.display().to_string());
-    let ext = p.extension().unwrap_or_default().to_string_lossy().to_lowercase();
-    match ext.as_str() {
-        "txt" | "md" | "theme" | "log" | "ini" | "conf" => format!("dtnote {q}"),
-        "png" | "jpg" | "jpeg" => format!("xdg-open {q} || dtpaint {q}"),
-        _ => format!("xdg-open {q}"),
-    }
+    format!("dtopen {}", quote(&p.display().to_string()))
 }
 
 /// A shortcut that opens a file or folder.
@@ -164,8 +159,8 @@ fn data_dirs() -> Vec<PathBuf> {
     v
 }
 
-/// Split an Exec line into words as the desktop entry rules say, dropping
-/// the placeholders for files to open.
+/// Split an Exec line into words as the desktop entry rules say. The
+/// places for files to open stay; the others are for things we don't pass.
 fn exec_words(exec: &str) -> Vec<String> {
     let mut out: Vec<String> = vec![];
     let mut cur: Option<String> = None;
@@ -179,9 +174,8 @@ fn exec_words(exec: &str) -> Vec<String> {
             }
             '\\' if quoted => cur.get_or_insert_with(String::new).extend(it.next()),
             ' ' | '\t' if !quoted => out.extend(cur.take()),
-            '%' if !quoted => match it.next() {
-                Some('%') => cur.get_or_insert_with(String::new).push('%'),
-                // %f, %U and the rest stand for things we don't pass
+            '%' => match it.next() {
+                Some(k @ ('f' | 'F' | 'u' | 'U' | '%')) => cur.get_or_insert_with(String::new).extend(['%', k]),
                 _ => {}
             },
             c => cur.get_or_insert_with(String::new).push(c),
@@ -214,64 +208,16 @@ fn unescape(s: &str) -> String {
 
 /// Read a .desktop file. None if it is not something to show.
 pub fn parse_entry(text: &str) -> Option<Shortcut> {
-    let mut main = false;
-    let (mut name, mut exec, mut icon) = (None, None, String::new());
-    let (mut app, mut hidden, mut terminal) = (false, false, false);
-    for line in text.lines().map(str::trim) {
-        if line.starts_with('[') {
-            main = line == "[Desktop Entry]";
-            continue;
-        }
-        let Some((k, v)) = line.split_once('=').filter(|_| main && !line.starts_with('#')) else { continue };
-        let v = unescape(v.trim());
-        match k.trim() {
-            "Name" => name = Some(v),
-            "Exec" => exec = Some(v),
-            "Icon" => icon = v,
-            "Type" => app = v == "Application",
-            "NoDisplay" | "Hidden" => hidden |= v == "true",
-            "Terminal" => terminal = v == "true",
-            _ => {}
-        }
-    }
-    let words = exec_words(&exec?);
-    if !app || hidden || words.is_empty() {
+    let e = apps::Entry::read(text);
+    if !e.lists() {
         return None;
     }
-    let cmd = words.iter().map(|w| quote(w)).collect::<Vec<_>>().join(" ");
-    let command = if terminal { format!("xterm -e {cmd} || x-terminal-emulator -e {cmd}") } else { cmd };
-    let name: String = name?.chars().filter(|c| !c.is_control()).collect();
-    Some(Shortcut { name, command, icon, at: None, menu: false })
+    Some(Shortcut { command: e.command(&[])?, name: e.name, icon: e.icon, at: None, menu: false })
 }
 
 /// Every application installed on this computer, by name.
 pub fn installed() -> Vec<Shortcut> {
-    let mut seen = HashSet::new();
-    let mut out = vec![];
-    for d in data_dirs() {
-        let base = d.join("applications");
-        let mut todo = vec![base.clone()];
-        while let Some(dir) = todo.pop() {
-            let Ok(rd) = std::fs::read_dir(&dir) else { continue };
-            for p in rd.flatten().map(|e| e.path()) {
-                if p.is_dir() {
-                    if p.components().count() < base.components().count() + 4 {
-                        todo.push(p);
-                    }
-                    continue;
-                }
-                if p.extension().is_none_or(|x| x != "desktop") {
-                    continue;
-                }
-                // the user's own copy of an entry replaces the system's,
-                // even when it only hides it
-                let id = p.strip_prefix(&base).map(|r| r.display().to_string().replace('/', "-")).unwrap_or_default();
-                if seen.insert(id) {
-                    out.extend(std::fs::read_to_string(&p).ok().and_then(|t| parse_entry(&t)));
-                }
-            }
-        }
-    }
+    let mut out: Vec<Shortcut> = apps::all().into_iter().filter(|(_, e)| e.lists()).filter_map(|(_, e)| Some(Shortcut { command: e.command(&[])?, name: e.name, icon: e.icon, at: None, menu: false })).collect();
     out.sort_by_key(|s| s.name.to_lowercase());
     out.dedup_by(|a, b| a.name == b.name && a.command == b.command);
     out

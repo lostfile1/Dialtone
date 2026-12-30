@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=Dialtone Paint
+Exec=dtpaint %f
+Icon=applications-graphics
+Type=Application
+NoDisplay=true

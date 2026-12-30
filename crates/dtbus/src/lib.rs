@@ -51,6 +51,8 @@ pub struct Bus {
     buf: Vec<u8>,
     waiting: VecDeque<Msg>,
     serial: u32,
+    /// questions whose answers come by way of `next`
+    asked: Vec<u32>,
     /// our own name on it
     pub name: String,
     dead: bool,
@@ -112,7 +114,7 @@ impl Bus {
             return None;
         }
         sock.write_all(b"BEGIN\r\n").ok()?;
-        let mut bus = Bus { sock, buf: vec![], waiting: VecDeque::new(), serial: 0, name: String::new(), dead: false };
+        let mut bus = Bus { sock, buf: vec![], waiting: VecDeque::new(), serial: 0, asked: vec![], name: String::new(), dead: false };
         bus.name = bus.call(BUS, "/org/freedesktop/DBus", BUS, "Hello", vec![]).ok()?.first()?.text();
         Some(bus)
     }
@@ -156,14 +158,21 @@ impl Bus {
                     let said = m.arg(0).text();
                     return Err(if said.is_empty() { m.error } else { said });
                 }
-                Some(m) if matches!(m.kind, Kind::Call | Kind::Signal) => self.waiting.push_back(m),
+                Some(m) if matches!(m.kind, Kind::Call | Kind::Signal) || self.asked.contains(&m.reply_to) => self.waiting.push_back(m),
                 Some(_) => {}
                 None if self.dead || left.is_zero() => return Err("no answer".into()),
                 None => {}
             }
         }
     }
-    /// Ask and don't wait.
+    /// Ask, and have the answer come with what `next` gives, by this number.
+    /// For what takes long, or asks us something back meanwhile.
+    pub fn ask(&mut self, to: &str, at: &str, iface: &str, member: &str, args: Vec<V>) -> u32 {
+        let n = self.send(1, false, vec![(1, path(at)), (2, s(iface)), (3, s(member)), (6, s(to))], &args);
+        self.asked.push(n);
+        n
+    }
+    /// Say something and expect no answer.
     pub fn tell(&mut self, to: &str, at: &str, iface: &str, member: &str, args: Vec<V>) {
         self.send(1, true, vec![(1, path(at)), (2, s(iface)), (3, s(member)), (6, s(to))], &args);
     }
@@ -172,9 +181,11 @@ impl Bus {
             self.send(2, true, vec![(5, V::U32(to.serial)), (6, s(&to.sender))], &args);
         }
     }
+    /// `why` is a word that all know, or a whole name for one that not all do.
     pub fn refuse(&mut self, to: &Msg, why: &str) {
         if to.wants {
-            self.send(3, true, vec![(4, s(format!("org.freedesktop.DBus.Error.{why}"))), (5, V::U32(to.serial)), (6, s(&to.sender))], &[s(why)]);
+            let name = if why.contains('.') { why.into() } else { format!("org.freedesktop.DBus.Error.{why}") };
+            self.send(3, true, vec![(4, s(name)), (5, V::U32(to.serial)), (6, s(&to.sender))], &[s(why)]);
         }
     }
     pub fn signal(&mut self, at: &str, iface: &str, member: &str, args: Vec<V>) {
@@ -200,9 +211,11 @@ impl Bus {
         self.call(to, at, PROPS, "GetAll", vec![s(iface)]).ok()?.into_iter().next()
     }
 
-    /// The next call or signal, if one comes in time.
+    /// The next call or signal, or the answer to what was asked, if one
+    /// comes in time.
     pub fn next(&mut self, wait: Duration) -> Option<Msg> {
         if let Some(m) = self.waiting.pop_front() {
+            self.asked.retain(|n| *n != m.reply_to);
             return Some(m);
         }
         let until = Instant::now() + wait;
@@ -215,6 +228,10 @@ impl Bus {
                         self.reply(&m, vec![]);
                         continue;
                     }
+                    return Some(m);
+                }
+                Some(m) if self.asked.contains(&m.reply_to) => {
+                    self.asked.retain(|n| *n != m.reply_to);
                     return Some(m);
                 }
                 Some(_) => {}
@@ -326,6 +343,10 @@ mod tests {
             b.reply(&m, vec![V::I64(m.arg(0).int().unwrap() * 2), V::Bytes(vec![5; 200_000])]);
             let m = b.next(Duration::from_secs(5)).unwrap();
             b.refuse(&m, "UnknownMethod");
+            // one that asks back before it answers
+            let m = b.next(Duration::from_secs(5)).unwrap();
+            let r = b.call(&m.sender, "/me", "org.dialtone.Me", "Sure", vec![]).unwrap();
+            b.reply(&m, r);
         });
         rx.recv().unwrap();
         let mut b = Bus::at(&addr).unwrap();
@@ -336,6 +357,12 @@ mod tests {
         assert_eq!(b.call("org.dialtone.Test", "/x", "org.dialtone.Test", "What", vec![]).unwrap_err(), "UnknownMethod");
         let m = b.next(Duration::from_secs(5)).unwrap();
         assert!(m.kind == Kind::Signal && m.member == "Asked");
+        let n = b.ask("org.dialtone.Test", "/x", "org.dialtone.Test", "Slow", vec![]);
+        let m = b.next(Duration::from_secs(5)).unwrap();
+        assert!(m.kind == Kind::Call && m.is("org.dialtone.Me", "Sure"));
+        b.reply(&m, vec![s("yes")]);
+        let m = b.next(Duration::from_secs(5)).unwrap();
+        assert!(m.kind == Kind::Reply && m.reply_to == n && m.arg(0).str() == Some("yes"));
         t.join().unwrap();
         let _ = d.kill();
         let _ = d.wait();

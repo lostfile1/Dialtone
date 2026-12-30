@@ -24,6 +24,9 @@ pub enum Ask {
 }
 pub enum Told {
     Link(Link),
+    Blue(Option<dtblue::Glance>),
+    /// one was plugged in
+    Drive(dtdisks::Disk),
     /// which of the ways out there are here
     Can([bool; 3]),
     Failed(Way, String),
@@ -136,6 +139,8 @@ pub fn start() -> (Sender<Ask>, Receiver<Told>) {
         let ours = !in_a_window();
         let mut bus: Option<Bus> = None;
         let mut wait: Option<Wait> = None;
+        // the drives there are, and when to look again
+        let (mut drives, mut news): (Option<Vec<dtdisks::Disk>>, Option<Instant>) = (None, None);
         let (mut tried, mut looked) = (None::<Instant>, None::<Instant>);
         loop {
             if bus.as_ref().is_some_and(|b| b.dead()) {
@@ -151,7 +156,20 @@ pub fn start() -> (Sender<Ask>, Receiver<Told>) {
                     if ours && dtsaver::has_lock() {
                         wait = Wait::new();
                     }
+                    if ours {
+                        dtdisks::listen(b);
+                        drives = dtdisks::list(b);
+                    }
                 }
+            }
+            if let Some(b) = bus.as_mut().filter(|_| news.is_some_and(|t| t.elapsed() > Duration::from_millis(700))) {
+                news = None;
+                let now = dtdisks::list(b).unwrap_or_default();
+                // of a drive with several parts, each has files of its own
+                for d in now.iter().filter(|d| d.at.is_none() && !drives.iter().flatten().any(|o| o.id == d.id)) {
+                    let _ = told.send(Told::Drive(d.clone()));
+                }
+                drives = Some(now);
             }
             if looked.is_none_or(|t| t.elapsed() > Duration::from_secs(3)) {
                 looked = Some(Instant::now());
@@ -159,6 +177,7 @@ pub fn start() -> (Sender<Ask>, Receiver<Told>) {
                 if told.send(Told::Link(l)).is_err() {
                     return;
                 }
+                let _ = told.send(Told::Blue(bus.as_mut().and_then(dtblue::glance)));
                 if ours && bus.is_some() && wait.is_none() && dtsaver::has_lock() {
                     wait = Wait::new();
                 }
@@ -188,7 +207,11 @@ pub fn start() -> (Sender<Ask>, Receiver<Told>) {
                 std::thread::sleep(Duration::from_millis(120));
                 continue;
             };
-            if let Some(m) = b.next(Duration::from_millis(120)).filter(|m| m.is(MANAGER, "PrepareForSleep")) {
+            let Some(m) = b.next(Duration::from_millis(120)) else { continue };
+            if ours && dtdisks::is_news(&m) {
+                news = Some(Instant::now());
+            }
+            if m.is(MANAGER, "PrepareForSleep") {
                 if m.arg(0).bool() == Some(true) && ours && dtsaver::has_lock() {
                     let _ = Command::new("dtsaver").arg("--lock").status();
                     std::thread::sleep(Duration::from_millis(500));

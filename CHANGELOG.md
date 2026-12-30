@@ -1,5 +1,17 @@
 # What's new
 
+## 0.10.0
+
+- **Start programs at login**: Look & Settings > Apps. What you had set up to start in
+  another desktop starts here too, and can be turned off for Dialtone alone.
+- **Choose what opens** your links, pictures, videos, music, PDF files and text. Other
+  programs go by it as well.
+- **USB drives and cards**: you are told when one is plugged in, and Files has them at the
+  left. The sign beside one writes what is left and lets you take it out.
+- **Bluetooth**: connect headphones, controllers, keyboards and more from the panel, with
+  how full their batteries are.
+- Files has places at the left: your folders and drives.
+
 ## 0.9.0
 
 **What a desktop needs every day**

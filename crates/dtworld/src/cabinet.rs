@@ -403,7 +403,7 @@ impl App {
                 let here = self.kept(&v.id).map(|k| k.dir.join(&f.path)).filter(|p| proto::cabinet::path_ok(&f.path) && p.is_file());
                 match here {
                     Some(_) if v.cal => dtui::spawn(&format!("dtcal --show {}", v.id)),
-                    Some(p) => dtui::spawn(&format!("xdg-open '{}'", p.display().to_string().replace('\'', "'\\''"))),
+                    Some(p) => dtui::spawn(&format!("dtopen '{}'", p.display().to_string().replace('\'', "'\\''"))),
                     None => self.say(pal::TITLE, "That file isn't on this computer yet. K keeps the folder here.".into()),
                 }
             }

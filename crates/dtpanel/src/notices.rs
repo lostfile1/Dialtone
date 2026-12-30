@@ -17,6 +17,7 @@ const KEPT: usize = 50;
 pub enum To {
     Go(Go),
     Folder(String),
+    Run(String),
     /// of another program, which is told; and whether it minds a click
     App(u32, bool),
 }
@@ -351,6 +352,7 @@ impl Panel {
         let go = match to {
             To::Go(go) => go,
             To::Folder(d) => return dtui::spawn(&format!("dtfiles {}", dtlaunch::quote(&d))),
+            To::Run(c) => return dtui::spawn(&c),
             To::App(id, minds) => {
                 if minds {
                     let _ = self.notices.ask.send(apps::Ask::Act(id, "default".into()));

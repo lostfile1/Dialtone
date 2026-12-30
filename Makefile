@@ -1,5 +1,5 @@
 PREFIX ?= /usr/local
-BINS = dtwm dtpanel dtworld dtfiles dtsettings dtmail dtdesk dtapps dtfurn dtnote dtpaint dtwidgets dtsaver dtsync dtcal dtbot dtlink dtshot
+BINS = dtwm dtpanel dtworld dtfiles dtsettings dtmail dtdesk dtapps dtfurn dtnote dtpaint dtwidgets dtsaver dtsync dtcal dtbot dtlink dtshot dtblue dtopen
 
 all:
 	cargo build --release
@@ -9,7 +9,7 @@ install: all
 	cd target/release && install -m755 $(BINS) $(DESTDIR)$(PREFIX)/bin/
 	install -m755 session/dialtone-session session/dialtone-window $(DESTDIR)$(PREFIX)/bin/
 	install -m644 session/dialtone.desktop $(DESTDIR)/usr/share/xsessions/
-	install -m644 session/dialtone-window.desktop $(DESTDIR)/usr/share/applications/
+	install -m644 session/dialtone-window.desktop session/dtnote.desktop session/dtpaint.desktop session/dtfiles.desktop session/dialtone-mimeapps.list $(DESTDIR)/usr/share/applications/
 
 # Try the whole desktop in a window without logging out (needs Xephyr).
 # make try ARGS="--as anna --size 1024x768"

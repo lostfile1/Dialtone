@@ -1,0 +1,5 @@
+[Default Applications]
+inode/directory=dtfiles.desktop
+text/plain=dtnote.desktop
+text/markdown=dtnote.desktop
+text/x-log=dtnote.desktop
