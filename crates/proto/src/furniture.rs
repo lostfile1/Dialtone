@@ -82,7 +82,7 @@ pub const MADE_PER_KEY: usize = 60;
 
 use Kind::*;
 /// (kind, name, w, h, up, what it is), in the order of the picture sheet.
-pub const BUILTIN: [(&str, &str, i32, i32, i32, Kind); 91] = [
+pub const BUILTIN: [(&str, &str, i32, i32, i32, Kind); 100] = [
     ("chair", "Chair", 1, 1, 0, Seat),
     ("armchair", "Armchair", 1, 1, 0, Seat),
     ("sofa", "Sofa", 2, 1, 0, Seat),
@@ -140,6 +140,15 @@ pub const BUILTIN: [(&str, &str, i32, i32, i32, Kind); 91] = [
     ("frame", "Picture frame", 2, 1, 1, Rug),
     ("safe", "Safe", 1, 1, 1, Solid),
     ("fileshelf", "Shelf with files", 2, 1, 1, Solid),
+    ("lever", "Lever", 1, 1, 0, Solid),
+    ("pushbutton", "Button", 1, 1, 0, Solid),
+    ("plate", "Floor plate", 1, 1, 0, Rug),
+    ("signallamp", "Signal lamp", 1, 1, 1, Solid),
+    ("sounder", "Sounder", 1, 1, 0, Solid),
+    ("gate", "Gate", 1, 1, 1, Solid),
+    ("hiddendoor", "Hidden door", 2, 1, 1, Solid),
+    ("secretwall", "Secret wall", 1, 1, 0, Solid),
+    ("bigscreen", "Big screen", 3, 1, 1, Solid),
     // the seasons: spring, summer, autumn, winter
     ("cherrytree", "Cherry tree", 2, 1, 1, Solid),
     ("tulips", "Box of tulips", 2, 1, 0, Solid),
@@ -177,13 +186,17 @@ pub const BUILTIN: [(&str, &str, i32, i32, i32, Kind); 91] = [
     ("rockets", "Box of rockets", 1, 1, 0, Solid),
 ];
 /// where the pieces for the seasons begin, and how many each has
-pub const SEASONAL: usize = 57;
+pub const SEASONAL: usize = 66;
 pub const SEASONS: [(&str, usize); 4] = [("spring", 8), ("summer", 8), ("autumn", 8), ("winter", 10)];
 /// The season a piece is for, if it is for one.
 pub fn season(kind: &str) -> Option<&'static str> {
     let mut i = BUILTIN.iter().position(|b| b.0 == kind)?.checked_sub(SEASONAL)?;
     SEASONS.iter().find(|s| if i < s.1 { true } else { i -= s.1; false }).map(|s| s.0)
 }
+
+/// Pieces that look different while they are on; their pictures come after
+/// all others.
+pub const LIT: [&str; 9] = ["lever", "pushbutton", "plate", "signallamp", "sounder", "gate", "hiddendoor", "secretwall", "bigscreen"];
 
 pub fn builtin(kind: &str) -> Option<FurnDef> {
     BUILTIN.iter().find(|b| b.0 == kind).map(|b| FurnDef { name: b.1.into(), w: b.2, h: b.3, up: b.4, is: b.5 })

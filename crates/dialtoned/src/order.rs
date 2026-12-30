@@ -148,7 +148,7 @@ impl State {
     pub fn role(&self, id: u32) -> S2C {
         {
             let key = &self.clients[&id].player.key;
-            S2C::Role { can_build: self.builds_here(id), staff: self.rank(key) > 0, bans: self.may(key, "ban"), ranks: self.may(key, "ranks"), storage: self.may_keep(key) }
+            S2C::Role { can_build: self.builds_some(id), staff: self.rank(key) > 0, bans: self.may(key, "ban"), ranks: self.may(key, "ranks"), storage: self.may_keep(key) }
         }
     }
     /// How long someone is still muted for.
@@ -216,7 +216,7 @@ impl State {
         }
         self.world.order.mutes.retain(|_, m| m.0 > t);
         self.dirty = true;
-        if self.is_owner(&key) || self.world.ranks.any(&key) {
+        if self.is_owner(&key) || self.world.ranks.any(&key) || self.may_keep(&key) {
             self.tell(id, &self.role(id));
         }
         if let Some(left) = self.muted(&key) {
@@ -412,6 +412,7 @@ impl State {
                         }
                         self.world.ranks.forget(&k);
                         self.world.order.said.retain(|s| s.key != k);
+                        self.unsay_all(&k);
                         self.world.order.banned.insert(k.clone(), Ban { name: n.clone(), time: now(), from });
                         self.note(&me, format!("banned {n}{why}"));
                         self.put_out(&k, &format!("You were banned from this world{why}."));
@@ -456,6 +457,7 @@ impl State {
             // they can still write to those who keep order
             C2S::Whisper { to_key, .. } | C2S::MailSend { to_key, .. } => self.rank(to_key) == 0,
             C2S::FileOffer { .. } | C2S::DropFile { .. } | C2S::HoldFile { .. } | C2S::AddTrack { .. } | C2S::Upload { .. } | C2S::Draw { .. } | C2S::Wipe | C2S::Erase { .. } | C2S::Queue { .. } | C2S::Club { ask: proto::club::Ask::Guess { .. } | proto::club::Ask::Stroke { .. } } => true,
+            C2S::Say { .. } => true,
             C2S::Voice { .. } => return true,
             _ => false,
         };

@@ -40,7 +40,9 @@ pub fn builtin_made(kind: &str) -> Option<Made> {
         let (w, _, px, _) = decode(&include_bytes!("furniture.png")[..], 4096).expect("built-in furniture sheet");
         (w as usize, px)
     });
-    let i = BUILTIN.iter().position(|b| b.0 == kind)?;
+    // `lever+` is one that is on
+    let (kind, on) = kind.strip_suffix('+').map_or((kind, false), |k| (k, true));
+    let i = if on { BUILTIN.len() + proto::furniture::LIT.iter().position(|b| *b == kind)? } else { BUILTIN.iter().position(|b| b.0 == kind)? };
     let def = builtin(kind)?;
     let (w, h) = def.picture();
     let per = sw / CELL.0;

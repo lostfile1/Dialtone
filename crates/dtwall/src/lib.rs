@@ -700,6 +700,21 @@ fn png(data: &[u8]) -> Result<Image, String> {
     if px.len() != w * h { return Err("it ends too soon".into()) }
     Ok(Image { w, h, px })
 }
+/// A small picture from someone else: it has to be as large as it should be.
+pub fn tile(data: &[u8], w: usize, h: usize) -> Option<Image> {
+    let (a, b) = if data.starts_with(b"\x89PNG") {
+        let r = png::Decoder::new(data).read_info().ok()?;
+        (r.info().width as usize, r.info().height as usize)
+    } else {
+        let mut d = jpeg_decoder::Decoder::new(data);
+        d.read_info().ok()?;
+        d.info().map(|i| (i.width as usize, i.height as usize))?
+    };
+    if (a, b) != (w, h) {
+        return None;
+    }
+    if data.starts_with(b"\x89PNG") { png(data) } else { jpeg(data) }.ok()
+}
 pub fn jpeg(data: &[u8]) -> Result<Image, String> {
     use jpeg_decoder::PixelFormat as P;
     let mut d = jpeg_decoder::Decoder::new(data);

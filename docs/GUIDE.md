@@ -111,6 +111,33 @@ it, and Esc comes back.
 - **Worlds...** (Ctrl+T) joins another in a new tab. Tab goes to the next one, and the cross or
   Ctrl+W leaves. A name in red has something new. Closing the window leaves all of them.
 
+#### Channels
+
+Under the tabs are **Nearby**, which is what is said around you, and the channels of that world. What is
+said in a channel reaches everyone in the world, in any room and in the chat only, and its last 100 lines
+stay for those who come later. Click one, or use Ctrl+Up and Ctrl+Down. One in red has lines you haven't
+read. If someone says your name there, you get a notice.
+
+`/unsay` takes back your last line there, and for those who keep order, `/unsay NAME` somebody else's.
+`/channel` lists them. For whoever may give ranks:
+
+- `/channel new NAME TOPIC`, `/channel topic NAME TEXT`, `/channel up NAME`, `/channel clear NAME`,
+  `/channel remove NAME`
+- `/channel write news admin` lets only admins (and the owner) write in #news; `everyone` opens it again.
+- `/channel read staff admin, helper` hides #staff from all others.
+
+#### From a phone
+
+If a world's owner has typed `/phones on`, its chat is also a web page: `http://` and the world's address
+with its port, such as `http://example.net:4040`. It has the channels and what is said outside.
+
+- Anyone can choose a name there. They are shown with "(phone)", and mutes and bans count for them.
+- To be yourself there, type `/phone` in that world's chat and open the link on your phone within ten
+  minutes. `/phone off` unlinks your phones. A phone can only talk: no commands, no building, no private messages.
+- `/phones linked` lets in only phones that are linked, and `/phones off` ends it.
+- The page isn't encrypted, so others on the same Wi-Fi could read along, or speak as that phone.
+  [Running a server](../server/README.md) says how to put it behind HTTPS.
+
 ### Ranks
 
 ![Ranks](screenshot-ranks.png)
@@ -167,6 +194,12 @@ places made with `/land` or opened with `/roof`. A builder's home still gets its
 **In homes**, only those they belong to, and the owner of the world. **In the world's own
 rooms**, ranks with `rooms`, and whoever `/keeper NAME` lets in that one. Fishing, digging and
 planting are for everyone.
+
+**Areas** let a rank build in one part of the land and nowhere else out there. Whoever builds outside and
+may give ranks presses B, chooses **Area** and drags over the land. It is for the lowest rank at first.
+`/area` lists them, `/area area1 for builder, artist` says for whom, `/area area1 name Market` names it,
+and `/area Market remove` takes it away; what was built stays. While building, dashed lines show where
+your areas are.
 
 ### Deleting and undoing
 
@@ -329,7 +362,7 @@ A visitor can have a room to decorate in two ways:
 ![room](screenshot-room.png)
 
 Press B to build, then F (or U at any time) for the furniture list. There are
-43 pieces to start with.
+66 pieces to start with, and more for the seasons.
 
 - **Click** puts the piece down, and again for another. The outline is red
   where it won't fit. **R** turns it round.
@@ -347,6 +380,34 @@ to 3 tiles each way, plus one more in height for tall things. You can use any
 paint program instead. A world keeps up to 400 made pieces, 60 from each
 person. Whoever made one can remove it when no room uses it; the owner can
 remove it at any time, from every room.
+
+#### Things that react
+
+Under Standard are a **lever** (stays as you put it), a **button** (on for four seconds) and a **floor plate**
+(on while someone, or a bot, stands on it). They work a **signal lamp**, a **sounder**, a **gate**, a
+**hidden door** that looks like a bookshelf and a **secret wall** that looks like brick.
+
+- **Connect** (W) while building: click a lever, then what it should work. Again takes the line away.
+  One lever can work many things, and many levers one.
+- With a lamp, sounder or gate chosen, **A** changes between "any of them is on" and "all of them are on",
+  and **N** turns it round: a gate that closes, a lamp that goes out. **S** changes what a sounder
+  sounds like: bell, knock, creak, thunder, wind, magic, beep or door.
+- With a lever chosen, **R** makes it fall back once nobody is in the room, so that a puzzle is there
+  for the next ones.
+- Lamps and gates can work others in turn.
+- Click a lever or button to go there and work it, or press Space beside it. Everyone can.
+- A gate never closes on someone. Connections go along when you move a piece in the same room, and
+  come back with undo. A copy of a place comes without them.
+
+#### Big screens
+
+A **big screen** (under Standard) shows everyone in the room what one of you puts on it. Click it. **Show
+something...** offers your whole screen, each open window, or a picture. A window is shown even while others
+are in front of it. **Stop** ends it, and so does closing that window or leaving the room.
+
+Who builds there can show, and can press **Others may show**. The lit screen in the room shows that
+something is on. It is up to 1280 by 720 and about four pictures a second: good for a talk, a drawing or
+a slow game, not for films, and it has no sound. The host could see what you show; nothing of it is kept.
 
 #### For the seasons
 
@@ -902,6 +963,10 @@ Other programs leave theirs here too, with buttons if they have any. An urgent o
 until you click it. Nothing pops up over a film or a game in full screen unless it is
 urgent; it is in the list afterwards.
 
+**While you are out**, the worlds in your list are asked every few minutes for letters, files people gave
+you, rings and lines at your home, events that begin, and your name in a channel. So their hosts can tell
+that you are logged in. **Worlds** in Settings, General turns it off.
+
 ### Keys
 
 | Shortcut | Does |
@@ -945,7 +1010,10 @@ Everything else about you is in `~/.config/dialtone/`.
   lose that much. Erasing a board or document erases its history.
 - Documents are plain text. Letters the desktop's font lacks (Chinese,
   Japanese, emoji) are kept but show as `?`, and can be pasted but not typed.
-- Notices come from the world browser, so it has to be running.
+- Notices while you are out come within about three minutes, not at once.
+- What a phone says can be read, and that phone imitated, by others on its way, unless the page is behind
+  HTTPS. A linked phone can talk as you, and nothing else.
+- A world has up to 20 channels, 60 areas, 100 phones and 20 screens in use at once, and a room 400 connections.
 - A world remembers up to a million changed tiles of its endless land, and holds 500
   homes (`dialtoned --homes`) of 32 rooms (`--rooms`).
 - A swap shelf holds 30 things. A picture for a frame is made to fit in

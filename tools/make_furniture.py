@@ -426,6 +426,76 @@ for x, c in ((4, BLU), (7, RED), (10, TEAL)): d.rectangle((x, 20, x + 2, 23), fi
 d.polygon([(16, 21), (20, 21), (21, 22), (28, 22), (28, 27), (16, 27)], fill=YEL, outline=K); d.line((17, 23, 27, 23), fill=CRM)
 box(d, 7, 0, 24, 4, WHT); d.line((10, 2, 21, 2), fill=BLU)
 
+# lever, button, plate, lamp, sounder, gate, hidden door, wall, screen; then
+# the same while they are on, after everything else
+def lever(on):
+    im, d = piece(1, 1)
+    box(d, 3, 9, 12, 15, GRY2, hi=GRY3); d.line((5, 12, 10, 12), fill=K)
+    a = (12, 2) if on else (3, 2)
+    d.line((7, 11) + a, fill=K, width=3); d.line((7, 11) + a, fill=GRY3)
+    d.ellipse((a[0] - 2, a[1] - 2, a[0] + 2, a[1] + 2), fill=GRN3 if on else RED, outline=K)
+def pushbutton(on):
+    im, d = piece(1, 1)
+    box(d, 6, 8, 9, 15, GRY2, hi=GRY); box(d, 2, 2, 13, 11, GRY, hi=GRY3, lo=GRY2)
+    d.ellipse((4, 4, 11, 10) if on else (4, 3, 11, 9), fill=RED2 if on else RED, outline=K)
+    if not on: d.line((6, 5, 8, 5), fill=RED3)
+def plate(on):
+    im, d = piece(1, 1)
+    box(d, 1, 1, 14, 14, GRY2 if on else GRY, hi=K if on else GRY3, lo=GRY if on else GRY2)
+    box(d, 4, 4, 11, 11, GRY if on else GRY3, edge=GRY2)
+    dots(im, YEL if on else GRY2, (7, 7), (8, 7), (7, 8), (8, 8))
+def signallamp(on):
+    im, d = piece(1, 2)
+    if on: d.ellipse((0, 0, 15, 14), fill=(255, 238, 150))
+    d.rectangle((7, 13, 8, 28), fill=GRY2, outline=None); d.line((6, 14, 6, 28), fill=K); d.line((9, 14, 9, 28), fill=K); box(d, 3, 28, 12, 31, GRY2, hi=GRY)
+    d.ellipse((3, 2, 12, 12), fill=YEL if on else (92, 84, 70), outline=K); d.line((6, 4, 7, 4), fill=WHT if on else GRY); box(d, 5, 11, 10, 14, GRY)
+def sounder(on):
+    im, d = piece(1, 1)
+    box(d, 2, 1, 13, 15, WOOD, hi=WOOD3, lo=WOOD2); d.ellipse((4, 6, 11, 13), fill=(60, 56, 52), outline=K); d.ellipse((6, 8, 9, 11), fill=GRY if on else GRY2, outline=None)
+    dots(im, GRN3 if on else RED2, (7, 3), (8, 3))
+    if on: d.line((0, 5, 0, 10), fill=TEAL3); d.line((15, 5, 15, 10), fill=TEAL3)
+def gate(on):
+    im, d = piece(1, 2)
+    if on:
+        d.rectangle((0, 4, 2, 31), fill=GRY2, outline=K); d.rectangle((13, 4, 15, 31), fill=GRY2, outline=K); d.line((1, 6, 1, 30), fill=GRY3); d.line((14, 6, 14, 30), fill=GRY3)
+        return
+    for x in (1, 4, 7, 10, 13): d.line((x, 6, x, 31), fill=K); d.line((x + 1, 6, x + 1, 31), fill=GRY); dots(im, GRY3, (x, 4), (x, 5), (x + 1, 5))
+    for y in (10, 24): d.rectangle((0, y, 15, y + 2), fill=GRY2, outline=K)
+    d.rectangle((6, 16, 10, 20), fill=YEL2, outline=K); dots(im, K, (8, 18))
+def hiddendoor(on):
+    im, d = piece(2, 2)
+    x0 = 24 if on else 0
+    box(d, x0, 2, 31, 31, WOOD2, hi=WOOD3)
+    if on:
+        d.line((27, 5, 27, 29), fill=WOOD3); d.rectangle((0, 28, 23, 31), fill=(44, 34, 28)); d.line((0, 28, 23, 28), fill=K)
+        return
+    for y in (5, 14, 23):
+        d.rectangle((2, y, 29, y + 7), fill=(60, 38, 24))
+        x = 3
+        for c, w, h in ((RED, 2, 6), (TEAL, 3, 7), (CRM, 2, 5), (VIO, 3, 6), (GRN, 2, 7), (YEL2, 3, 5), (BLU, 2, 6), (RED2, 3, 7)):
+            if y == 14: c = {RED: GRN, TEAL: BLU, CRM: RED, VIO: CRM}.get(c, c)
+            d.rectangle((x, y + 7 - h + 1, x + w - 1, y + 7), fill=c); x += w + (1 if (x + y) % 3 else 0)
+def secretwall(on):
+    im, d = piece(1, 1)
+    if on:
+        d.rectangle((0, 0, 1, 15), fill=(154, 90, 72)); d.rectangle((14, 0, 15, 15), fill=(154, 90, 72)); d.line((2, 0, 2, 15), fill=K); d.line((13, 0, 13, 15), fill=K); d.line((3, 15, 12, 15), fill=(94, 51, 40)); return
+    d.rectangle((0, 0, 15, 15), fill=(154, 90, 72))
+    for r in range(4):
+        d.line((0, r * 4 + 3, 15, r * 4 + 3), fill=(94, 51, 40)); x = 4 if r % 2 == 0 else 12; d.line((x, r * 4, x, r * 4 + 3), fill=(94, 51, 40))
+    d.line((0, 0, 15, 0), fill=(192, 122, 100))
+def bigscreen(on):
+    im, d = piece(3, 2)
+    box(d, 0, 0, 47, 26, (44, 46, 54), hi=GRY2); d.rectangle((2, 2, 45, 24), fill=TEAL2 if on else (18, 22, 30))
+    if on:
+        d.rectangle((2, 2, 45, 5), fill=VIO); d.rectangle((5, 8, 22, 21), fill=WHT, outline=K); d.line((5, 9, 22, 9), fill=VIO3); d.rectangle((26, 9, 41, 19), fill=CRM, outline=K)
+        for y in (12, 15, 18): d.line((8, y, 18, y), fill=GRY)
+        for i, h in enumerate((3, 6, 4, 8)): d.rectangle((28 + i * 3, 18 - h, 29 + i * 3, 18), fill=RED)
+    else:
+        d.line((6, 5, 14, 5), fill=(40, 48, 62)); d.line((5, 6, 9, 6), fill=(40, 48, 62))
+    dots(im, GRN3 if on else RED2, (44, 25)); d.rectangle((8, 27, 11, 30), fill=GRY2, outline=K); d.rectangle((36, 27, 39, 30), fill=GRY2, outline=K); d.line((5, 31, 14, 31), fill=K); d.line((33, 31, 42, 31), fill=K)
+REACT = (lever, pushbutton, plate, signallamp, sounder, gate, hiddendoor, secretwall, bigscreen)
+for f in REACT: f(False)
+
 # ---- the seasons ----
 LEAF, LEAF2, LEAF3 = (232, 120, 40), (176, 70, 28), (246, 178, 64)
 BLO, BLO2, BLO3 = (244, 168, 196), (214, 112, 156), (255, 214, 226)
@@ -682,6 +752,8 @@ im, d = piece(1, 1)
 for x, c, y in ((3, RED, 1), (7, BLU, 0), (11, VIO, 2)):
     d.line((x + 1, y + 7, x + 1, 13), fill=WOOD3); d.rectangle((x, y + 3, x + 2, y + 8), fill=c, outline=None); d.polygon([(x - 1, y + 3), (x + 1, y), (x + 3, y + 3)], fill=YEL); d.line((x, y + 5, x + 2, y + 5), fill=WHT); d.line((x - 1, y + 4, x - 1, y + 8), fill=K); d.line((x + 3, y + 4, x + 3, y + 8), fill=K)
 box(d, 1, 10, 14, 15, WOOD, hi=WOOD3); d.line((4, 13, 11, 13), fill=RED); dots(im, YEL, (5, 12), (8, 12), (10, 12))
+
+for f in REACT: f(True)
 
 ROWS = (len(cells) + 7) // 8
 sheet = Image.new("RGBA", (8 * 48, ROWS * 64), (0, 0, 0, 0))

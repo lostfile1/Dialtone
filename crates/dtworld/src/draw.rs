@@ -677,6 +677,9 @@ impl App {
         }
         if self.overlay == Overlay::None {
             self.draw_carry(s, cx, cy);
+            if s.build {
+                self.draw_areas(cx, cy);
+            }
             self.draw_tool(s, cx, cy);
             self.draw_placing(s, cx, cy);
         }
@@ -707,10 +710,10 @@ impl App {
             let fb = furniture_button(ui);
             ui.bevel(b, 4, 2, fb.0 + fb.1 + 2, 30, true, pal::FACE);
             ui.button(b, fb.0, 5, fb.1, 24, "Furniture", self.furnish.carry.is_some());
-            let tools = tools::tool_buttons(ui, w);
+            let tools = tools::tool_buttons(ui, w, self.wired.runs_areas);
             let end = tools[tools.len() - 1].0 + tools[tools.len() - 1].2;
             ui.bevel(b, tools[0].0 - 4, tools[0].1 - 3, end - tools[0].0 + 8, 30, true, pal::FACE);
-            for (i, t) in tools.iter().enumerate() {
+            for (i, t) in tools.iter().enumerate().filter(|t| t.1.2 > 0) {
                 let (name, tool) = tools::TOOLS[i];
                 ui.button(b, t.0, t.1, t.2, 24, name, tool == Some(s.tool) && self.furnish.carry.is_none());
             }
@@ -741,17 +744,20 @@ impl App {
                 tools::Tool::Erase => &["Click or drag: delete", "Shift+drag: a whole box", "Z: undo", "Esc: back to the brush"],
                 tools::Tool::Box => &["Drag: a filled box", "Shift+drag: only its edge", "Z: undo", "Esc: back to the brush"],
                 tools::Tool::Fill => &["Click: fill all that is joined up", "Z: undo", "Esc: back to the brush"],
+                tools::Tool::Wire => &[],
+                tools::Tool::Area => &["Drag over the land that a rank may build on", "/area: names and ranks", "Esc: back to the brush"],
                 tools::Tool::Copy => &["Drag over what to copy", "Esc: back to the brush"],
                 tools::Tool::Paste => &["Click: put it there", "Z: undo", "Esc: put it away"],
-                tools::Tool::Brush => &["Click or drag: paint", "Z: undo", "1-8: tile", "F: furniture", "Right-click: move", "B: stop building"],
+                tools::Tool::Brush => &["Click or drag: paint", "Z: undo", "1-8: tile", "F: furniture", "W: connect", "Right-click: move", "B: stop building"],
             }
         } else if s.can_build {
             &["Enter: chat", "V: talk", "B: build", "U: furniture", "I: inventory", "Tab: wardrobe", "F: friends", "M: mail", "H: homes", "N: map", "E: explore", "C: finds"]
         } else {
             &["Enter: chat", "V: talk", "I: inventory", "Tab: wardrobe", "F: friends", "M: mail", "H: homes", "N: map", "E: explore", "C: finds"]
         };
-        let near = if s.build || self.furnish.carry.is_some() { None } else if self.shelf_near().is_some() { Some("Space: look at it") } else { self.field_here().map(|f| f.1) };
-        let all: Vec<&str> = near.into_iter().chain(all.iter().copied()).collect();
+        let near = if s.build || self.furnish.carry.is_some() { None } else if self.shelf_near().is_some() { Some("Space: look at it") } else if self.screen_near().is_some() { Some("Space: the big screen") } else if self.lever_near().is_some() { Some("Space: work it") } else { self.field_here().map(|f| f.1) };
+        let wired = if s.build && s.tool == tools::Tool::Wire && self.furnish.carry.is_none() { self.wire_hint() } else { vec![] };
+        let all: Vec<&str> = near.into_iter().chain(wired.iter().map(|w| w.as_str())).chain(all.iter().copied()).collect();
         let hint = &dtui::hints(&all, per);
         match self.log.iter().rev().find(|l| talk::for_all(&l.1)).filter(|_| self.heard.1.elapsed() < FRESH) {
             Some((col, text)) => ui.text(b, 10, mh + 5, *col, pal::FACE, &dtui::Ui::cut(dtnet::talk::split_badge(text).0, per)),

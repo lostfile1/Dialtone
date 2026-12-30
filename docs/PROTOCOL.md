@@ -29,6 +29,8 @@ together:
 - 4 added homes and land without end.
 - 5 added boards, guestbooks and doorbells.
 - 6 added pets, fishing, digging and growing, swap shelves, picture frames and home pages.
+- 7 to 10 added undo and ranks, chat only, building many tiles at once, and storage.
+- 11 added pieces that react, channels, big screens and areas.
 - A saved world has a `format`. A server refuses to open one newer than it
   knows, rather than lose part of it.
 
@@ -106,6 +108,35 @@ Files that people keep on a server travel on a connection of their own: `Login` 
   After `Go { at }` the client sends from there on, and after `Here { bytes }` the server.
 - The server checks who may have a file each time it is asked for. That it is locked as well means
   that a mistake there, or a stolen disk, gives away nothing.
+
+## Pieces that react
+
+`Wires` asks what is connected, `Link` connects two pieces or parts them, `How` sets one's behaviour and
+`Pull` works a lever or button. The server works out what is on, and tells all in the room with `Lit`, and
+`Rang` for a sounder. A gate is solid unless it is in `Lit`.
+
+## Channels
+
+`Channels` lists those someone can see, with the number of the last line in each. `Read` brings the lines
+(`Heard`), `Say` adds one (`Word`), and `Unsay` takes one back (`Unsaid`). Lines are numbered through the
+whole world, so a client only has to remember the last number it has shown.
+
+After a quiet login, `News` tells what waits for someone, without using it up.
+
+## Phones
+
+A connection that begins with `GET`, `HEAD` or `POST` is answered as HTTP, if the owner has turned that on.
+`/` is the page. It makes a secret and keeps it in the browser. `POST /listen` with that secret and a name
+answers with one JSON message to a line, for as long as it stays open; `POST /say` hands in a `Chat`,
+`Say`, `Read` or `Unsay`. The server knows a phone by a hash of its secret, and `POST /link` with a code
+from `/phone` ties that to somebody's key.
+
+## Big screens
+
+`Screen` gives someone in the room a pass. With it, a second connection (a login for folders) sends `Cast`
+questions: `Show` hands in the tiles of 160 by 90 that have changed, as PNG or JPEG, and `Watch` asks for
+all that is newer than what one has. The answer is held back until there is something, for three seconds at
+most. The server keeps only the newest of each tile, in memory. A pass is good while its owner is in that room.
 
 ## Who is a bot
 

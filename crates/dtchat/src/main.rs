@@ -46,10 +46,29 @@ struct Tab {
     back: usize,
     /// we heard what was said here ourselves
     heard: bool,
+    chans: Vec<Room>,
+    /// the channel in front, or what is said nearby
+    chan: Option<String>,
+    /// how far each was read
+    read: BTreeMap<String, u64>,
+    /// we may take back what others said
+    tidy: bool,
+}
+/// A channel here.
+struct Room {
+    is: Chan,
+    rows: Vec<Row>,
+    asked: bool,
+    back: usize,
+}
+enum Row {
+    Word(Word),
+    /// an answer from the world to something typed here
+    Note(u32, String),
 }
 impl Tab {
     fn new(name: String, key: String, addr: String, from: From) -> Tab {
-        Tab { name, key, addr, from, log: vec![], people: vec![], news: false, typed: String::new(), back: 0, heard: false }
+        Tab { name, key, addr, from, log: vec![], people: vec![], news: false, typed: String::new(), back: 0, heard: false, chans: vec![], chan: None, read: BTreeMap::new(), tidy: false }
     }
     fn say(&mut self, col: u32, text: String) {
         let text = match text.strip_prefix(talk::EARLIER) {
@@ -57,11 +76,53 @@ impl Tab {
             Some(t) => t.to_string(),
             None => text,
         };
+        // answers are wanted where the question was
+        if col != pal::BLACK && col != pal::SHADE {
+            if let Some(r) = self.room() {
+                r.rows.push(Row::Note(col, text.clone()));
+            }
+        }
         self.log.push((col, text));
         if self.log.len() > LOG_MAX {
             self.log.drain(0..200);
         }
         self.news = true;
+    }
+    fn room(&mut self) -> Option<&mut Room> {
+        let c = self.chan.as_ref()?;
+        self.chans.iter_mut().find(|r| r.is.name == *c)
+    }
+    /// Lines there that were not read yet.
+    fn unread(&self, r: &Room) -> bool {
+        self.chan.as_ref() != Some(&r.is.name) && r.is.last > self.read.get(&r.is.name).copied().unwrap_or(0)
+    }
+    fn send(&mut self, browsers: &mut HashMap<u32, UnixStream>, m: C2S) {
+        match &mut self.from {
+            From::Own(o) => o.send(&m),
+            From::Browser(n, _) => {
+                if let Some(s) = browsers.get_mut(n) {
+                    let _ = talk::send(s, &FromChat::Passed { m });
+                }
+            }
+            _ => {}
+        }
+    }
+    /// A channel is in front: get what was said there, and note it as read.
+    fn look(&mut self, browsers: &mut HashMap<u32, UnixStream>) {
+        let key = self.key.clone();
+        let Some(r) = self.room() else {
+            self.chan = None;
+            return;
+        };
+        let (name, last, ask) = (r.is.name.clone(), r.is.last, !r.asked);
+        r.asked = true;
+        if self.read.get(&name).is_none_or(|n| *n < last) {
+            self.read.insert(name.clone(), last);
+            talk::mark_read(&key, &name, last);
+        }
+        if ask {
+            self.send(browsers, C2S::Read { channel: name });
+        }
     }
 }
 
@@ -287,6 +348,9 @@ impl App {
     fn front(&mut self, i: usize) {
         self.at = i;
         self.pick = None;
+        if let Some(t) = self.tabs.get_mut(i) {
+            t.look(&mut self.browsers);
+        }
     }
 
     /// Next to the world if there is room, and as tall.
@@ -335,6 +399,8 @@ impl App {
                             (t.name, t.key, t.people) = (name, o.world_key.clone(), talk::here(o.players.values()));
                             t.say(pal::TITLE, format!("You are in the chat of {}. You hear what is said outside there.", t.name));
                             t.from = From::Own(Box::new(o));
+                            t.chans.clear();
+                            t.read = talk::read_marks(&t.key);
                             self.keep_world(i);
                         }
                         Err(e) => {
@@ -402,8 +468,12 @@ impl App {
                     }
                 }
                 self.pick = None;
-                if let Some(t) = self.tab_of(n).map(|i| &self.tabs[i]) {
+                if let Some(i) = self.tab_of(n) {
+                    let t = &mut self.tabs[i];
+                    t.chans.clear();
+                    t.read = talk::read_marks(&t.key);
                     dtui::set_setting("chatworld", &t.addr);
+                    t.send(&mut self.browsers, C2S::Channels);
                 }
             }
             ToChat::Gone => self.stay(n),
@@ -417,6 +487,11 @@ impl App {
                     for (c, l) in lines {
                         self.tabs[i].say(c, l);
                     }
+                }
+            }
+            ToChat::Passed { m } => {
+                if let Some(i) = self.tab_of(n) {
+                    self.channel_msg(i, m);
                 }
             }
             ToChat::Raise { typed } => {
@@ -471,7 +546,97 @@ impl App {
         }
         any
     }
+    fn channel_msg(&mut self, i: usize, m: S2C) {
+        let me = self.ident.public_hex();
+        let front = i == self.at && self.pick.is_none();
+        let t = &mut self.tabs[i];
+        let mut tell = None;
+        match m {
+            S2C::Channels { list, tidy } => {
+                t.tidy = tidy;
+                let mut old = std::mem::take(&mut t.chans);
+                t.chans = list.into_iter().take(40).map(|mut c| {
+                    (c.name, c.topic) = (clean_text(&c.name, 16), clean_text(&c.topic, 200));
+                    match old.iter().position(|o| o.is.name == c.name).map(|i| old.remove(i)) {
+                        Some(o) => Room { is: c, ..o },
+                        None => Room { is: c, rows: vec![], asked: false, back: 0 },
+                    }
+                }).collect();
+            }
+            S2C::Heard { channel, lines } => {
+                if let Some(r) = t.chans.iter_mut().find(|r| r.is.name == channel) {
+                    r.rows = lines.into_iter().map(Row::Word).collect();
+                }
+            }
+            S2C::Word { channel, line } => {
+                let Some(r) = t.chans.iter_mut().find(|r| r.is.name == channel) else { return };
+                r.is.last = r.is.last.max(line.n);
+                if self.ignored.contains_key(&line.key) {
+                    return;
+                }
+                if line.key != me && matches!(t.from, From::Own(_)) && talk::names(&line.text, &dtnet::nick()) {
+                    tell = Some((format!("{} mentioned you in #{channel}", talk::said_by(&line.from, &line.key)), clean_text(&line.text, 200)));
+                }
+                if r.back > 0 {
+                    r.back += 1;
+                }
+                r.rows.push(Row::Word(line));
+                if r.rows.len() > 400 {
+                    r.rows.drain(..100);
+                }
+                t.news = true;
+            }
+            S2C::Unsaid { channel, ns } => {
+                if let Some(r) = t.chans.iter_mut().find(|r| r.is.name == channel) {
+                    r.rows.retain(|r| !matches!(r, Row::Word(w) if ns.contains(&w.n)));
+                }
+            }
+            S2C::PhoneCode { code } => {
+                let (_, a) = dtnet::split_addr(&t.addr);
+                let a = if a.contains(':') { a.to_string() } else { format!("{a}:{DEFAULT_PORT}") };
+                let to = format!("http://{a}/#{}", code.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>());
+                self.clip.copy(&self.ui, self.win, to.clone(), x11rb::CURRENT_TIME);
+                self.tabs[i].say(pal::TITLE, format!("Within ten minutes, open this on your phone: {to}  It is copied. From then on you are yourself there. What goes over that page is not encrypted."));
+                return;
+            }
+            _ => return,
+        }
+        if front {
+            self.tabs[i].look(&mut self.browsers);
+        }
+        if let Some((a, b)) = tell.filter(|_| self.ui.active_window() != self.win) {
+            self.ui.notify(&a, &b, dtui::Go::Window(self.win));
+        }
+    }
+    /// The one before or after, with what is said nearby as the first.
+    fn step_channel(&mut self, by: i32) {
+        let Some(t) = self.tabs.get_mut(self.at) else { return };
+        let n = t.chans.len() as i32 + 1;
+        let now = t.chan.as_ref().and_then(|c| t.chans.iter().position(|r| r.is.name == *c)).map_or(0, |i| i as i32 + 1);
+        let i = (now + by).rem_euclid(n);
+        t.chan = (i > 0).then(|| t.chans[i as usize - 1].is.name.clone());
+        t.look(&mut self.browsers);
+    }
+    /// `/unsay` takes back our last line here, or somebody's.
+    fn unsay(&mut self, who: &str) {
+        let me = self.ident.public_hex();
+        let Some(t) = self.tabs.get_mut(self.at) else { return };
+        let tidy = t.tidy;
+        let Some(r) = t.room() else { return self.say(pal::HOT, "That works in a channel. What is said nearby can't be taken back.".into()) };
+        let who = who.to_lowercase();
+        let n = r.rows.iter().rev().find_map(|r| match r { Row::Word(w) if if who.is_empty() { w.key == me } else { w.from.to_lowercase().starts_with(&who) } => Some(w.n), _ => None });
+        let channel = r.is.name.clone();
+        match n {
+            Some(n) if who.is_empty() || tidy => t.send(&mut self.browsers, C2S::Unsay { channel, n }),
+            Some(_) => self.say(pal::HOT, "Only those who keep order can take back what others said.".into()),
+            None => self.say(pal::HOT, "There is no such line here.".into()),
+        }
+    }
+
     fn take_in(&mut self, i: usize, m: S2C) {
+        if matches!(m, S2C::Channels { .. } | S2C::Heard { .. } | S2C::Word { .. } | S2C::Unsaid { .. } | S2C::PhoneCode { .. }) {
+            return self.channel_msg(i, m);
+        }
         let mut tell = None;
         let mut past: Vec<String> = vec![];
         let me = self.ident.public_hex();
@@ -562,6 +727,20 @@ impl App {
         let line = std::mem::take(&mut t.typed);
         if let Some(a) = line.trim().strip_prefix("/join ") {
             return self.join(&a.to_string());
+        }
+        if line.trim() == "/unsay" || line.trim().starts_with("/unsay ") {
+            return self.unsay(line.trim()[6..].trim());
+        }
+        if !line.starts_with('/') {
+            if let Some(r) = t.room() {
+                r.back = 0;
+                let channel = r.is.name.clone();
+                if !r.is.write {
+                    t.typed = line;
+                    return self.say(pal::HOT, format!("You can read #{channel}, but not write there."));
+                }
+                return t.send(&mut self.browsers, C2S::Say { channel, text: line });
+            }
         }
         match &t.from {
             From::Browser(n, _) => {
@@ -695,6 +874,10 @@ impl App {
     }
     fn scroll(&mut self, by: i32) {
         if let Some(t) = self.tabs.get_mut(self.at) {
+            if let Some(r) = t.room() {
+                r.back = (r.back as i32 + by).max(0) as usize;
+                return;
+            }
             t.back = (t.back as i32 + by).max(0) as usize;
         }
     }
@@ -742,6 +925,8 @@ impl App {
                     let _ = self.ui.conn.send_event(false, self.ui.root, EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY, ev);
                 }
             }
+            Key::Up if ctrl => self.step_channel(-1),
+            Key::Down if ctrl => self.step_channel(1),
             Key::Up => self.scroll(1),
             Key::Down => self.scroll(-1),
             Key::PageUp => self.scroll(10),
@@ -763,6 +948,24 @@ impl App {
         }).collect();
         v.push((self.w - 6 - more, more));
         v
+    }
+    /// Where each channel is: x, y and width, what is said nearby first. In
+    /// as many rows as they take.
+    fn chips(&self) -> Vec<(i32, i32, i32)> {
+        let Some(t) = self.tabs.get(self.at).filter(|t| !t.chans.is_empty() && self.pick.is_none()) else { return vec![] };
+        let (mut x, mut y) = (6, BAR + 2);
+        std::iter::once("Nearby".to_string()).chain(t.chans.iter().map(|r| format!("#{}", r.is.name))).map(|n| {
+            let w = self.ui.text_w(&n) + 12;
+            if x + w > self.w - 6 && x > 6 {
+                (x, y) = (6, y + self.ui.ch as i32 + 8);
+            }
+            x += w + 2;
+            (x - w - 2, y, w)
+        }).collect()
+    }
+    /// Where the talk begins, below the tabs and channels.
+    fn below(&self) -> i32 {
+        self.chips().last().map_or(BAR, |c| c.1 + self.ui.ch as i32 + 6)
     }
     fn press(&mut self, x: i32, y: i32, button: u8) {
         match button {
@@ -786,6 +989,11 @@ impl App {
             return;
         }
         let ch = self.ui.ch as i32;
+        if let Some(i) = self.chips().iter().position(|c| (c.0..c.0 + c.2).contains(&x) && (c.1..c.1 + ch + 6).contains(&y)) {
+            let t = &mut self.tabs[self.at];
+            t.chan = (i > 0).then(|| t.chans[i - 1].is.name.clone());
+            return t.look(&mut self.browsers);
+        }
         if let Some((v, i, _)) = &mut self.pick {
             let n = (y - self::pick_top(ch)).div_euclid(ch + 8);
             if n >= 0 && (n as usize) < v.len() && y < self.h - 2 * ch - 40 {
@@ -860,6 +1068,15 @@ impl App {
     fn draw_talk(&mut self) {
         let (b, w, h) = (self.buf, self.w, self.h);
         let (ch, cw) = (self.ui.ch as i32, self.ui.cw as i32);
+        let (chips, bar) = (self.chips(), self.below());
+        if let Some(t) = self.tabs.get(self.at) {
+            for (i, (x, y, cw)) in chips.iter().enumerate() {
+                let (name, on, new) = if i == 0 { ("Nearby".to_string(), t.chan.is_none(), false) } else { let r = &t.chans[i - 1]; (format!("#{}", r.is.name), t.chan.as_ref() == Some(&r.is.name), t.unread(r)) };
+                let bg = if on { pal::PAPER } else { pal::FACE };
+                self.ui.bevel(b, *x, *y, *cw, ch + 6, !on, bg);
+                self.ui.text(b, x + 6, y + 3, if new { pal::HOT } else { pal::BLACK }, bg, &name);
+            }
+        }
         let per = ((w - 28) / cw).max(8) as usize;
         let Some(t) = self.tabs.get_mut(self.at) else {
             self.ui.text(b, 12, BAR + 8, pal::SHADE, pal::FACE, "Looking for a world...");
@@ -873,7 +1090,7 @@ impl App {
         // names one by one, in two rows at most, so that files can be let go
         // on them
         let mut faces: Vec<(i32, i32, i32, String, String)> = vec![];
-        let mut here = vec![(12, BAR + 4, who)];
+        let mut here = vec![(12, bar + 4, who)];
         let mut x = 12 + 6 * cw;
         let mut row = 0;
         for (i, (n, k)) in t.people.iter().enumerate() {
@@ -881,12 +1098,12 @@ impl App {
             let nw = (n.chars().count() as i32 + 1) * cw;
             if x + nw + (row * (more.len() as i32 + 1) * cw) > w - 12 {
                 if row == 1 {
-                    here.push((x, BAR + 4 + ch + 2, more));
+                    here.push((x, bar + 4 + ch + 2, more));
                     break;
                 }
                 (x, row) = (12, 1);
             }
-            let y = BAR + 4 + row * (ch + 2);
+            let y = bar + 4 + row * (ch + 2);
             here.push((x, y, format!("{n}{}", if i + 1 < t.people.len() { "," } else { "" })));
             faces.push((x, y, nw - cw, k.clone(), dtnet::true_name(n.trim_end_matches(" (chat)"), k)));
             x += nw + cw;
@@ -895,16 +1112,41 @@ impl App {
         let typed = dtui::wrap(&format!("{}_", t.typed), per);
         let typed = &typed[typed.len().saturating_sub(3)..];
         let in_h = typed.len() as i32 * (ch + 2) + 8;
-        let top = BAR + 4 + (row + 1) * (ch + 2) + 4;
+        if let Some(r) = t.room() {
+            let topic = if r.is.topic.is_empty() { format!("#{}", r.is.name) } else { r.is.topic.clone() };
+            let topic = if r.is.write { topic } else { format!("{topic} (only to read)") };
+            (faces, here, row) = (vec![], vec![(12, bar + 4, dtui::Ui::cut(&topic, per))], 0);
+        }
+        let top = bar + 4 + (row + 1) * (ch + 2) + 4;
         let log_h = (h - top - in_h - 14).max(ch + 10);
         let rows = ((log_h - 10) / (ch + 2)).max(1) as usize;
         let mut lines: Vec<(u32, String, Option<(usize, u32)>)> = vec![];
-        for (col, text) in &t.log {
+        let ignored = &self.ignored;
+        let mut back = t.back;
+        let said: Vec<(u32, String)> = match t.room() {
+            None => t.log.clone(),
+            Some(r) => {
+                back = r.back;
+                r.rows.iter().filter_map(|r| match r {
+                    Row::Word(w) if ignored.contains_key(&w.key) => None,
+                    Row::Word(w) => Some((pal::BLACK, talk::word(w))),
+                    Row::Note(c, t) => Some((*c, t.clone())),
+                }).collect()
+            }
+        };
+        for (col, text) in &said {
             let (text, mut badge) = talk::split_badge(text);
             lines.extend(dtui::wrap(text, per).into_iter().map(|l| (*col, l, badge.take())));
         }
-        t.back = t.back.min(lines.len().saturating_sub(rows));
-        let end = lines.len() - t.back;
+        if lines.is_empty() && t.chan.is_some() {
+            lines.push((pal::SHADE, "Nothing was said here yet.".into(), None));
+        }
+        back = back.min(lines.len().saturating_sub(rows));
+        match t.room() {
+            Some(r) => r.back = back,
+            None => t.back = back,
+        }
+        let end = lines.len() - back;
         let start = end.saturating_sub(rows);
 
         let self_people = t.people.clone();
@@ -928,8 +1170,8 @@ impl App {
                 }
             }
         }
-        if t.back > 0 {
-            let more = format!(" {} newer below ", t.back);
+        if back > 0 {
+            let more = format!(" {back} newer below ");
             ui.text(b, w - 14 - ui.text_w(&more), top + log_h - ch - 4, pal::BLACK, ui.theme.accent, &more);
         }
         // nobody gives themselves anything

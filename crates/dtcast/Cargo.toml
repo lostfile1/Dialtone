@@ -1,0 +1,14 @@
+[package]
+name = "dtcast"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+proto = { path = "../proto" }
+dtnet = { path = "../dtnet" }
+dtui = { path = "../dtui" }
+dtwall = { path = "../dtwall" }
+x11rb.workspace = true
+png.workspace = true
+jpeg-encoder = "0.6"

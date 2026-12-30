@@ -22,10 +22,15 @@ pub enum Fx {
     Rain,
     /// the bell at the door of a home: ding, dong
     Bell,
+    /// an old door, a storm, and something out there
+    Creak,
+    Thunder,
+    Wind,
+    Knock,
 }
 
 #[cfg(test)]
-pub const ALL: [Fx; 14] = [Fx::StepSoft, Fx::StepHard, Fx::StepSand, Fx::Door, Fx::Portal, Fx::Thud, Fx::Lift, Fx::Take, Fx::Click, Fx::ToneLow, Fx::ToneHigh, Fx::Crash, Fx::Rain, Fx::Bell];
+pub const ALL: [Fx; 18] = [Fx::StepSoft, Fx::StepHard, Fx::StepSand, Fx::Door, Fx::Portal, Fx::Thud, Fx::Lift, Fx::Take, Fx::Click, Fx::ToneLow, Fx::ToneHigh, Fx::Crash, Fx::Rain, Fx::Bell, Fx::Creak, Fx::Thunder, Fx::Wind, Fx::Knock];
 
 fn noise(i: usize, salt: u32) -> f32 {
     let mut h = (i as u32).wrapping_add(salt).wrapping_mul(0x9e3779b1);
@@ -51,6 +56,10 @@ pub fn render(fx: Fx) -> Vec<f32> {
         Fx::Crash => 0.4,
         Fx::Rain => 2.2,
         Fx::Bell => 1.3,
+        Fx::Creak => 1.4,
+        Fx::Thunder => 2.6,
+        Fx::Wind => 3.0,
+        Fx::Knock => 0.75,
     };
     let n = (secs * sr) as usize;
     let mut low = 0.0f32;
@@ -91,6 +100,21 @@ pub fn render(fx: Fx) -> Vec<f32> {
                 let hit = |f: f32, u: f32| if u < 0.0 { 0.0 } else { ((f * u * TAU).sin() + (f * 2.76 * u * TAU).sin() * 0.25 * (-u * 6.0).exp()) * (-u * 4.5).exp() * 0.45 };
                 hit(659.0, t) + hit(523.0, t - 0.45)
             }
+            Fx::Creak => {
+                // a hinge that sticks and gives, slower and slower
+                let f = 24.0 + 30.0 * (x * 3.0).sin().abs();
+                let stick = (f * t).fract();
+                ((310.0 + 90.0 * x) * t * TAU).sin() * (1.0 - stick).powi(5) * 0.5 * (x * std::f32::consts::PI).sin()
+            }
+            Fx::Knock => {
+                let k = t % 0.24;
+                if t > 0.7 { 0.0 } else { ((170.0 * k * TAU).sin() * 0.9 + hush(900.0, 14)) * (-k * 34.0).exp() }
+            }
+            Fx::Thunder => {
+                let roll = 0.55 + 0.45 * (t * 9.0).sin() * (t * 5.3).cos();
+                (((hush(260.0, 11) * 2.6 * roll + hush(3000.0, 12) * 1.2 * (-t * 9.0).exp()) * (-t * 1.5).exp()) * 1.1).tanh() * 0.75
+            }
+            Fx::Wind => (hush(420.0 + 260.0 * (t * 2.1).sin(), 13) * 1.5 + ((300.0 + 130.0 * (t * 1.7).sin()) * t * TAU).sin() * 0.06) * (x * std::f32::consts::PI).sin(),
             Fx::Lift => ((160.0 + 500.0 * x) * t * TAU).sin() * 0.35 * (x * std::f32::consts::PI).sin(),
             Fx::Take => {
                 let f = if t < 0.09 { 659.0 } else { 988.0 };

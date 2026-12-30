@@ -1,5 +1,35 @@
 # What's new
 
+## 0.16.0
+
+**Things that react.** Levers, buttons and floor plates can work lamps, sounders, gates, a hidden
+door behind a bookshelf and a wall that opens. Put them down, choose **Connect** while building (W),
+click one and then what it should work. A lamp or gate can want all of several, or be the other way
+round, so puzzles and haunted houses need no programming.
+
+**Channels in the chat.** #general, #help and #trading are heard by everyone in the world, wherever
+they are, and keep the last 100 lines each. New ones stand out until you have read them. The owner
+makes more with `/channel`, and says which ranks can write in one or see it. `/unsay` takes a line back.
+
+**Chat from a phone.** `/phones on` gives a world a chat page for any browser, at the world's own
+address. Friends without Dialtone choose a name; `/phone` links your own phone to you. It is off until
+the owner turns it on, and not encrypted unless you put it behind HTTPS.
+
+**Big screens.** Put one up, click it, and show your whole screen, one window or a picture to those in
+the room.
+
+**Notices while you are out.** Letters, files, rings at your door, events and your name in a channel now
+reach you with no world open. Settings, General, "Worlds" turns that off.
+
+**Areas for ranks.** Drag over a part of the land with **Area** while building, and a rank can build
+there and nowhere else outside. `/area` names them and says for whom.
+
+**Mended:** with `/storage all`, people without a rank weren't told that they have storage when they came
+in, so files dropped on someone went the old way.
+
+These need this version on the server too. Someone with an older one can still visit; they don't
+see the new pieces, channels or screens.
+
 ## 0.15.0
 
 **Storage: keep files on a world's server.** It is in the Dial menu, and at the left in Files

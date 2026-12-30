@@ -90,7 +90,7 @@ impl Bot {
         format!("{} (bot)", self.name)
     }
     fn player(&self, world: &str) -> Player {
-        Player { id: self.id, name: self.title(), key: sha256_hex(format!("bot|{world}|{}", self.id).as_bytes()), x: self.x, y: self.y, look: self.look, held: None, sprite: None, bot: 2, badge: None, away: false }
+        Player { id: self.id, name: self.title(), key: sha256_hex(format!("bot|{world}|{}", self.id).as_bytes()), x: self.x, y: self.y, look: self.look, held: None, sprite: None, bot: 2, badge: None, away: false, phone: false }
     }
     /// In one line, for the console.
     pub fn line(&self) -> String {
@@ -135,6 +135,9 @@ impl State {
         self.tell(id, &S2C::Grant { item });
     }
 
+    pub fn folk_at(&self, room: &str, x: i32, y: i32) -> bool {
+        self.world.folk.iter().any(|b| b.room == room && (b.x, b.y) == (x, y))
+    }
     /// Someone took a step or came in: is there one to greet them?
     pub fn folk_see(&mut self, id: u32) {
         let c = &self.clients[&id];
@@ -231,6 +234,7 @@ impl State {
                     let (id, room) = (b.id, b.room.clone());
                     (self.world.folk[i].x, self.world.folk[i].y) = (x, y);
                     self.cast(&room, &S2C::Move { id, x, y });
+                    self.react(&room);
                 }
             }
             let b = &self.world.folk[i];

@@ -382,6 +382,10 @@ impl Ui {
     pub fn notify_shared(&self, title: &str, text: &str, addr: &str) {
         self.leave_notice(title, text, &format!("shared={addr}"))
     }
+    /// A click on this one opens the chat of a world, or goes into it.
+    pub fn notify_place(&self, title: &str, text: &str, addr: &str, chat: bool) {
+        self.leave_notice(title, text, &format!("{}={addr}", if chat { "chat" } else { "world" }))
+    }
     fn leave_notice(&self, title: &str, text: &str, go: &str) {
         let owner = self.conn.get_selection_owner(self.atom(PANEL_SELECTION)).ok().and_then(|c| c.reply().ok()).map_or(0, |r| r.owner);
         if owner == 0 {

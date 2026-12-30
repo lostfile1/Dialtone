@@ -22,6 +22,7 @@ mod outside;
 mod pages;
 mod ranks;
 mod shelves;
+mod wires;
 mod stored;
 mod sky;
 mod tour;
@@ -137,6 +138,7 @@ enum News {
 struct App {
     /// the picture and size of our world, as last told to the saver
     view: Option<[u32; 3]>,
+    wired: wires::Wired,
     voice: voice::Voice,
     sky: sky::Sky,
     homes: homes::Homes,
@@ -370,6 +372,7 @@ fn main() -> Res<()> {
     let (news_tx, news_rx) = channel();
     let mut app = App {
         view: None,
+        wired: Default::default(),
         voice: voice::Voice::new(&keys), sky: sky::Sky::new(&ui, win)?, homes: Default::default(), boards: Default::default(), out: Default::default(), shelves: Default::default(), pages, newer: None, bye: None, leaving: None, tour: tour::Tour::default(), cab: cabinet::Cab::default(), addr: String::new(),
         games: games::Games::new(&ui, &keys)?, sound: music::Sound::new(), a_reload: ui.atom("_DT_RELOAD"), talk: Default::default(), taker, for_shelf: None, clip: None, shift: false, desk, furnish, ranks: Default::default(), log: vec![], alerts: vec![], heard: (0, Instant::now()), pos: (44, 58),
         ui, win, buf, w, h, ident, me, nick: dtnet::nick(), screen: Screen::Menu, bookmarks: dtnet::bookmarks(), friends: dtnet::friends(), whereabouts: vec![],
@@ -615,6 +618,7 @@ impl App {
                 self.boards_moved_on();
                 self.outside_moved_on();
                 self.shelves_moved_on();
+                self.wires_moved_on();
                 self.pages_moved_on();
                 let h = self.holding.clone();
                 self.hold(h);
@@ -971,6 +975,7 @@ impl App {
                     s.motion.clear();
                     s.trail.clear();
                     self.furnish.carry = None;
+                    self.wired = Default::default();
                     self.furniture_changed();
                     self.sound_here(dtsound::Fx::Door, 0.55);
                     self.games_left_behind();
@@ -1095,6 +1100,18 @@ impl App {
             m @ (S2C::Placed { .. } | S2C::Unplaced { .. } | S2C::Catalogue { .. } | S2C::Uploaded { .. } | S2C::Discarded { .. } | S2C::Made { .. }) => self.furn_msg(m),
             m @ (S2C::Pin { .. } | S2C::Porch { .. } | S2C::Ring { .. } | S2C::Missed { .. } | S2C::Soon { .. }) => self.boards_msg(m),
             m @ (S2C::Land | S2C::Chunk { .. } | S2C::Far { .. } | S2C::Houses { .. } | S2C::HouseLit { .. } | S2C::Homes { .. } | S2C::HomePlan { .. }) => self.homes_msg(m),
+            m @ (S2C::Lit { .. } | S2C::Rang { .. } | S2C::Wires { .. } | S2C::Areas { .. } | S2C::Showing { .. } | S2C::Screen { .. }) => self.wires_msg(m),
+            m @ (S2C::Channels { .. } | S2C::Heard { .. } | S2C::Word { .. } | S2C::Unsaid { .. } | S2C::PhoneCode { .. }) => {
+                if let S2C::Word { channel, line } = &m {
+                    if line.key != self.ident.public_hex() && !self.voice.ignores(&line.key) && dtnet::talk::names(&line.text, &self.nick) {
+                        self.alerts.push((format!("{} mentioned you in #{}", dtnet::talk::said_by(&line.from, &line.key), clean_text(channel, 20)), clean_text(&line.text, 200), talk));
+                    }
+                }
+                self.talk.passed.push(m);
+                if self.talk.passed.len() > 200 {
+                    self.talk.passed.drain(..100);
+                }
+            }
             S2C::Field { news } => self.field_msg(news),
             S2C::Files { shelf, place } => self.shelf_opened(shelf, place),
             S2C::Given { by, name, id, meta } => self.was_given(&by, &name, &id, &meta),
@@ -1314,6 +1331,11 @@ impl App {
         if let Key::F(n) = k {
             return self.function(n);
         }
+        if let Key::Char(c) = k {
+            if matches!(&self.screen, Screen::World(s) if s.build && s.tool == tools::Tool::Wire) && self.wire_key(c.to_ascii_lowercase()) {
+                return;
+            }
+        }
         match &mut self.screen {
             Screen::Menu => match k {
                 Key::Char('d') | Key::Char('D') if ctrl => {
@@ -1348,6 +1370,7 @@ impl App {
                     _ => None,
                 };
                 if let Some((dx, dy)) = go {
+                    self.wired.toward = None;
                     s.path.clear();
                     if let Some(p) = s.players.get(&s.you) {
                         let m = C2S::Move { x: p.x + dx, y: p.y + dy };
@@ -1389,7 +1412,7 @@ impl App {
                         }
                         c @ '1'..='8' if s.build => {
                             s.brush = c as u8 - b'1';
-                            if matches!(s.tool, tools::Tool::Erase | tools::Tool::Copy | tools::Tool::Paste) {
+                            if !matches!(s.tool, tools::Tool::Brush | tools::Tool::Box | tools::Tool::Fill) {
                                 s.tool = tools::Tool::Brush;
                             }
                         }
@@ -1403,6 +1426,7 @@ impl App {
                         'p' if s.build => self.take_tool(tools::Tool::Paste),
                         'z' if s.build => self.undo(false),
                         'y' if s.build => self.undo(true),
+                        'w' if s.build => self.take_tool(tools::Tool::Wire),
                         'x' if s.build => self.take_tool(tools::Tool::Erase),
                         ' ' | 'g' => self.take(),
                         'i' => self.function(5),
@@ -1446,6 +1470,12 @@ impl App {
                 }
                 if self.safe_near() {
                     return self.open_safe();
+                }
+                if let Some(piece) = self.screen_near() {
+                    return self.send(C2S::Screen { piece });
+                }
+                if let Some(piece) = self.lever_near() {
+                    return self.send(C2S::Pull { piece });
                 }
                 if !self.field_use() {
                     self.send(C2S::Take);
@@ -1579,7 +1609,7 @@ impl App {
             if y < 34 && x >= fx.0 && x < fx.0 + fx.1 {
                 return self.open_furnish();
             }
-            if let Some(i) = tools::tool_buttons(&self.ui, self.w).iter().position(|t| x >= t.0 && x < t.0 + t.2 && y >= t.1 && y < t.1 + 28) {
+            if let Some(i) = tools::tool_buttons(&self.ui, self.w, self.wired.runs_areas).iter().position(|t| x >= t.0 && x < t.0 + t.2 && y >= t.1 && y < t.1 + 28) {
                 return match tools::TOOLS[i].1 { Some(t) => self.take_tool(t), None => self.undo(tools::TOOLS[i].0 == "Redo") };
             }
             if self.furnish.carry.is_some() {
@@ -1591,7 +1621,7 @@ impl App {
                 let i = ((x - 8).max(0) / 30) as u8;
                 if let Screen::World(s) = &mut self.screen {
                     s.brush = i.min(TILE_COUNT - 1);
-                    if matches!(s.tool, tools::Tool::Erase | tools::Tool::Copy | tools::Tool::Paste) {
+                    if !matches!(s.tool, tools::Tool::Brush | tools::Tool::Box | tools::Tool::Fill) {
                         s.tool = tools::Tool::Brush;
                     }
                 }
@@ -1630,6 +1660,12 @@ impl App {
         if self.safe_at(tx, ty) {
             return self.open_safe();
         }
+        if let Some(piece) = self.screen_at(tx, ty) {
+            return self.send(C2S::Screen { piece });
+        }
+        if let Some(l) = self.lever_at(tx, ty) {
+            return self.work_lever(l);
+        }
         if self.field_click(tx, ty) {
             return;
         }
@@ -1663,6 +1699,7 @@ impl App {
 
     /// Take the next step of a clicked route.
     fn walk(&mut self) {
+        self.at_lever();
         let Screen::World(s) = &mut self.screen else { return };
         if s.path.is_empty() || s.last_step.elapsed() < Duration::from_millis(90) {
             return;

@@ -90,6 +90,8 @@ impl Panel {
                 "mail" => To::Go(Go::Mail),
                 "calendar" => To::Go(Go::Calendar),
                 "update" => To::Go(Go::Update),
+                g if g.starts_with("chat=") => To::Run(format!("dtchat {}", dtlaunch::quote(&g[5..]))),
+                g if g.starts_with("world=") => To::Run(format!("dtworld {}", dtlaunch::quote(&g[6..]))),
                 g => match (g.strip_prefix("folder="), g.strip_prefix("shared=")) {
                     (Some(d), _) => To::Folder(d.into()),
                     (_, Some(a)) => To::Run(format!("dtfiles --storage {} --shared", dtlaunch::quote(a))),

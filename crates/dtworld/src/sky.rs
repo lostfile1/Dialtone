@@ -93,6 +93,8 @@ impl App {
                 "pumpkin" | "ninecandles" | "feast" | "barbecue" => 6,
                 "campfire" => 9,
                 "lamp" | "fireplace" => 8,
+                "signallamp" if self.wired.lit.contains(&f.id) => 8,
+                "bigscreen" if self.wired.showing.contains_key(&f.id) => 6,
                 "phonebox" => 7,
                 "fountain" => 6,
                 "homeboard" | "mapboard" | "eventboard" | "noticeboard" => 6,

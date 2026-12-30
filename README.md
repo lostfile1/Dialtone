@@ -73,6 +73,9 @@ full screen, several monitors, a lock.
 **Storage** on a world's server: put files in Private, Friends or Public, drop them on a person, or on a
 shelf in your home. Private ones are locked before they leave your computer.
 
+**Levers, plates and hidden doors** you connect yourself, for puzzles and haunted houses. **Big screens** to show
+your desktop to a room. **Chat channels**, also from a phone's browser.
+
 Also: your real files as your inventory, sealed letters and private messages,
 talking out loud to those near you, daily backups, and tools to keep order.
 
@@ -112,10 +115,11 @@ talking out loud to those near you, daily backups, and tools to keep order.
 | `dtlink`     | Network window |
 | `dtblue`     | Bluetooth window |
 | `dtshot`     | Pictures of the screen |
+| `dtcast`     | Big screens: shows your screen, a window or a picture to a room |
 | `dtopen`     | Opens a file with the program chosen for it, and starts programs at login |
 | `dtapps`     | Picks applications to make shortcuts to, and their icons |
 | `dtfurn`     | Furniture Maker, a small pixel editor |
-| `dtsync`     | Keeps shared folders in step and gives reminders, in the background |
+| `dtsync`     | Keeps shared folders in step, gives reminders, and tells what waits in your worlds, in the background |
 | `dtcal`      | Calendar: your own and those you share |
 | `dtbot`      | Lets a program of yours be in a world |
 | `dtfiles`    | File manager |

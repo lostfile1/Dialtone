@@ -409,18 +409,23 @@ pub struct Peek {
 pub fn lobby(addr: &str, id: &Identity, letter: Option<(&str, &str)>) -> Result<Peek, String> {
     let mut w = dial(addr, None, Duration::from_secs(4))?;
     let me = Me { nick: nick(), ..Me::default() };
-    let S2C::Lobby { name, here, friends, mails } = login(&mut w, addr, id, &me, true)? else { return Err("unexpected reply".into()) };
-    let name = clean_text(&name, 40);
-    let new_mail = keep_mail(id, &name, &mails).map_err(|e| format!("could not save mail: {e}"))?;
-    if !mails.is_empty() {
-        w.send(&C2S::MailAck)?;
-    }
+    let peek = peek(&mut w, addr, id, &me)?;
     if let Some((to, text)) = letter {
         let data = pm_seal(id, to, text).ok_or("that person's key is not usable")?;
         w.send(&C2S::MailSend { to_key: to.into(), data })?;
         if let S2C::Error { text } = w.recv()? {
             return Err(text);
         }
+    }
+    Ok(peek)
+}
+/// Look in and take our mail. The line stays open for more.
+pub fn peek(w: &mut Wire, addr: &str, id: &Identity, me: &Me) -> Result<Peek, String> {
+    let S2C::Lobby { name, here, friends, mails } = login(w, addr, id, me, true)? else { return Err("unexpected reply".into()) };
+    let name = clean_text(&name, 40);
+    let new_mail = keep_mail(id, &name, &mails).map_err(|e| format!("could not save mail: {e}"))?;
+    if !mails.is_empty() {
+        w.send(&C2S::MailAck)?;
     }
     Ok(Peek { name, here, friends, new_mail })
 }

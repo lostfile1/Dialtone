@@ -62,10 +62,10 @@ impl Furnish {
 }
 
 /// Which tiles solid furniture blocks.
-pub fn blocked(list: &[Furn], f: &Furnish) -> HashSet<(i32, i32)> {
+pub fn blocked(list: &[Furn], f: &Furnish, open: &HashSet<u32>) -> HashSet<(i32, i32)> {
     let mut t = HashSet::new();
     for p in list {
-        if let Some(d) = f.def(&p.kind).filter(|d| d.is == Kind::Solid) {
+        if let Some(d) = f.def(&p.kind).filter(|d| d.is == Kind::Solid && !(open.contains(&p.id) && proto::wires::gadget(&p.kind) == Some(proto::wires::Gadget::Way))) {
             t.extend((0..d.h).flat_map(|b| (0..d.w).map(move |a| (a, b))).map(|(a, b)| (p.x + a, p.y + b)));
         }
     }
@@ -128,7 +128,7 @@ impl App {
     pub fn prepare_furniture(&mut self) {
         let mut want: Vec<(String, bool, bool)> = vec![];
         if let Screen::World(s) = &self.screen {
-            want.extend(s.furniture.iter().map(|f| (f.kind.clone(), f.flip, false)));
+            want.extend(s.furniture.iter().map(|f| (self.looks(f), f.flip, false)));
         }
         want.extend(self.furnish.carry.iter().map(|c| (c.kind.clone(), c.flip, false)));
         want.extend(self.clip.iter().flat_map(|c| &c.furniture).map(|f| (f.0.clone(), f.3, false)));
@@ -141,10 +141,14 @@ impl App {
         }
     }
 
+    /// The picture it shows now: some have another one while they are on.
+    fn looks(&self, f: &Furn) -> String {
+        if self.wired.lit.contains(&f.id) || self.wired.showing.contains_key(&f.id) { format!("{}+", f.kind) } else { f.kind.clone() }
+    }
     /// Draw one standing piece; (cx, cy) is the camera.
     pub fn draw_piece(&self, f: &Furn, cx: i32, cy: i32) {
         match self.furnish.def(&f.kind) {
-            Some(d) => self.stamp(&f.kind, f.flip, false, f.x * TS - cx, (f.y - d.up) * TS - cy),
+            Some(d) => self.stamp(&self.looks(f), f.flip, false, f.x * TS - cx, (f.y - d.up) * TS - cy),
             // still on its way: a plain crate-coloured square
             None => self.ui.bevel(self.buf, f.x * TS - cx + 4, f.y * TS - cy + 4, TS - 8, TS - 8, true, 0xb0a080),
         }
@@ -212,7 +216,7 @@ impl App {
         }
         self.fetch(want);
         if let Screen::World(s) = &mut self.screen {
-            s.blocked = blocked(&s.furniture, &self.furnish);
+            s.blocked = blocked(&s.furniture, &self.furnish, &self.wired.lit);
         }
     }
 

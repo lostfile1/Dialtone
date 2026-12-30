@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<meta name="theme-color" content="#4c2a8a">
+<title>Dialtone chat</title>
+<style>
+:root{--desk:#1f7a7a;--face:#c4c0b8;--title:#4c2a8a;--title2:#17a29b;--accent:#f0b43c;--hot:#c21a60;--ink:#161412;--shade:#5f5b54;--paper:#fcfaee}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--desk);color:var(--ink);font:16px/1.4 "DejaVu Sans Mono","Liberation Mono",Menlo,Consolas,monospace}
+[hidden]{display:none!important}
+.win{background:var(--face);border:2px solid;border-color:#fff #55524c #55524c #fff}
+h1{margin:3px;padding:6px 10px;font-size:16px;color:#fff;background:linear-gradient(90deg,var(--title) 60%,var(--title2));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+button{font:inherit;color:var(--ink);background:var(--face);border:2px solid;border-color:#fff #55524c #55524c #fff;padding:8px 12px;min-height:44px;cursor:pointer}
+button:active{border-color:#55524c #fff #fff #55524c}
+button:focus-visible,input:focus-visible{outline:2px solid var(--title);outline-offset:1px}
+input{font:inherit;color:var(--ink);padding:8px 10px;min-height:44px;border:2px solid;border-color:#55524c #fff #fff #55524c;background:#fff;min-width:0;width:100%;border-radius:0}
+#gate{max-width:420px;margin:8vh auto;width:calc(100% - 24px)}
+#gate form,#gate details{padding:12px}
+#gate label{display:block;margin-bottom:6px}
+#gate button{margin-top:10px;width:100%}
+.dim{color:var(--shade);font-size:14px}.bad{color:var(--hot);font-weight:700}
+#chat{height:100dvh;max-width:900px;margin:auto;display:flex;flex-direction:column}
+#tabs{display:flex;gap:2px;overflow-x:auto;padding:4px 6px 0;scrollbar-width:none;flex:none}
+#tabs::-webkit-scrollbar{display:none}
+#tabs button{flex:none;border-bottom:0;padding:6px 12px}
+#tabs button[aria-selected=true]{background:var(--paper)}
+#tabs button.new{color:var(--hot);font-weight:700}
+#tabs button.new::after{content:" •"}
+#about{padding:4px 10px;flex:none;background:var(--paper);margin:0 6px;border:2px solid;border-color:#55524c #fff transparent #55524c;border-bottom:0}
+#log{flex:1;min-height:0;overflow-y:auto;background:var(--paper);margin:0 6px;border:2px solid;border-color:transparent #fff #fff #55524c;border-top:1px solid #d8d2be;padding:6px 8px;overscroll-behavior:contain}
+.line{padding:3px 0;overflow-wrap:anywhere}
+.line b{font-weight:700}.line time{color:var(--shade);font-size:13px;margin-left:6px}
+.line .tag{color:var(--shade);font-size:13px;font-weight:400}
+.badge{font-weight:700}
+.line.me b{color:var(--title)}.line.call{background:#fbe7a8}
+.line button{min-height:0;padding:0 7px;font-size:13px;margin-left:6px}
+.note,.none{color:var(--shade)}
+#say{display:flex;gap:6px;padding:6px;padding-bottom:max(6px,env(safe-area-inset-bottom));flex:none}
+#say input{flex:1}
+#state{padding:2px 12px;flex:none}
+#top{display:flex;align-items:center}
+#top h1{flex:1;min-width:0}
+#top button{min-height:36px;padding:2px 10px;margin-right:4px}
+#who{background:var(--paper);margin:0 6px;padding:8px 10px;max-height:40dvh;overflow:auto;flex:none;border:2px solid;border-color:#55524c #fff #fff #55524c}
+</style>
+<section id="gate" class="win"><h1>Dialtone chat</h1>
+<form id="enter"><label for="nick">Your name here</label><input id="nick" maxlength="16" autocomplete="nickname" autocapitalize="off" spellcheck="false" required>
+<button>Go in</button><p id="why" class="bad" role="alert" hidden></p>
+<p class="dim">You can read and write in this world's chat from here. What goes over this page is not encrypted unless its address begins with https, so don't write secrets.</p></form>
+<details id="linkbox"><summary>I have Dialtone, and want to be myself here</summary><form id="link" style="padding:10px 0 0"><label for="code">Type <b>/phone</b> in this world's chat, and put the code here</label><input id="code" maxlength="20" autocapitalize="off" autocomplete="off" spellcheck="false" required><button>Link this phone</button></form></details>
+</section>
+<main id="chat" class="win" hidden>
+<div id="top"><h1 id="name">...</h1><button id="people" aria-expanded="false">Here: 0</button><button id="out">Leave</button></div>
+<div id="who" hidden></div>
+<div id="tabs" role="tablist"></div>
+<div id="about" class="dim"></div>
+<div id="log" role="log" aria-live="polite"></div>
+<div id="state" class="bad" role="alert" hidden></div>
+<form id="say"><input id="text" maxlength="400" autocomplete="off" enterkeyhint="send" aria-label="What to say"><button>Send</button></form>
+</main>
+<script>
+"use strict";
+const $=i=>document.getElementById(i),OUT="";
+const el=(t,text,cls)=>{const e=document.createElement(t);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e};
+const keep={get(k){try{return localStorage.getItem(k)||""}catch(e){return this[k]||""}},set(k,v){this[k]=v;try{localStorage.setItem(k,v)}catch(e){}}};
+let secret=keep.get("dt-secret");
+if(!secret){secret=[...crypto.getRandomValues(new Uint8Array(32))].map(b=>b.toString(16).padStart(2,"0")).join("");keep.set("dt-secret",secret)}
+const seen=JSON.parse(keep.get("dt-seen")||"{}");
+const LOG=300,COLORS=["#b82c2c","#a04c10","#7a6000","#2a7a30","#10757a","#2a54b8","#6a3cb0","#b82c80","#606060"];
+let me={},people=new Map(),chans=[],logs={[OUT]:[]},at=OUT,fresh={},stop=null,wait=1000,on=false,tidy=false;
+const post=(path,body)=>fetch(path,{method:"POST",body:JSON.stringify({s:secret,...body})});
+async function send(m){
+  try{const r=await post("say",{m});if(!r.ok){note(at,await r.text(),1);return false}return true}
+  catch(e){note(at,"That did not get through. Try again.",1);return false}
+}
+function note(c,text,bad){add(c,{note:text,bad})}
+function add(c,l){
+  (logs[c]=logs[c]||[]).push(l);if(logs[c].length>LOG)logs[c].splice(0,50);
+  if(c==at){const e=$("log");e.querySelector(".none")?.remove();const low=e.scrollHeight-e.scrollTop-e.clientHeight<60;e.append(line(l));while(e.children.length>LOG)e.firstChild.remove();if(low||l.key==me.key)e.scrollTop=e.scrollHeight}
+}
+const short=n=>{const m=/^(.*)#([0-9a-f]+)(.*)$/.exec(n);return m?[m[1],"#"+m[2]+m[3]]:[n,""]};
+const when=t=>{const d=new Date(t*1000),o={hour:"2-digit",minute:"2-digit"};return Date.now()/1000-t>72000?d.toLocaleDateString([],{day:"numeric",month:"short"})+" "+d.toLocaleTimeString([],o):d.toLocaleTimeString([],o)};
+const calls=t=>me.nick&&t.toLowerCase().split(/[^\p{L}\p{N}_-]+/u).includes(me.nick);
+function line(l){
+  if(l.note)return el("div",l.note,"line "+(l.bad?"bad":"note"));
+  const mine=l.from==me.name,e=el("div",null,"line"+(mine?" me":calls(l.text)?" call":""));
+  if(l.badge&&l.badge.text){const b=el("span","["+l.badge.text+"] ","badge");b.style.color=COLORS[l.badge.color%COLORS.length];e.append(b)}
+  const [n,t]=short(l.from);const b=el("b",n);b.append(el("span",t,"tag"));e.append(b,": "+l.text);
+  if(l.time)e.append(el("time",when(l.time)));
+  if(l.n&&(mine||tidy)){const x=el("button","×");x.setAttribute("aria-label","Take this back");x.onclick=()=>{if(confirm("Take this line back?"))send({t:"Unsay",channel:l.c,n:l.n})};e.append(x)}
+  return e;
+}
+function show(){const e=$("log"),v=logs[at]||[];e.replaceChildren(...(v.length?v.map(line):[el("div","Nothing was said here yet.","none")]));e.scrollTop=e.scrollHeight}
+function tabs(){
+  const all=[{name:OUT,topic:"What is said outside in this world, by those who are there now",write:true},...chans];
+  if(!all.some(c=>c.name==at)){at=OUT;show()}
+  $("tabs").replaceChildren(...all.map(c=>{const b=el("button",c.name?"#"+c.name:"Outside");b.setAttribute("role","tab");b.setAttribute("aria-selected",c.name==at);if(fresh[c.name]&&c.name!=at)b.className="new";b.onclick=()=>go(c.name);return b}));
+  const c=all.find(c=>c.name==at);$("about").textContent=c.topic||"#"+c.name;
+  $("text").disabled=!c.write;$("text").placeholder=c.write?"Say something":"You can only read here";
+  const n=Object.keys(fresh).length;document.title=(n?"("+n+") ":"")+(me.world||"Dialtone")+" - chat";
+}
+function mark(c){delete fresh[c.name];if(c.last>(seen[c.name]||0)){seen[c.name]=c.last;keep.set("dt-seen",JSON.stringify(seen))}}
+function go(c){at=c;delete fresh[c];const ch=chans.find(x=>x.name==c);if(ch){mark(ch);if(!logs[c]){logs[c]=[];send({t:"Read",channel:c})}}tabs();show()}
+function here(){
+  const v=[...people.values()].map(p=>p.name).sort((a,b)=>a.localeCompare(b));
+  $("people").textContent="Here: "+v.length;$("who").textContent=v.join(", ")||"Nobody";
+}
+function hear(m){
+  switch(m.t){
+    case "You":me={id:m.id,name:m.name,nick:short(m.name)[0].toLowerCase(),world:m.world,linked:m.linked};people=new Map(m.people.map(p=>[p.id,p]));people.set(m.id,{id:m.id,name:m.name});logs={[OUT]:[]};on=true;wait=1000;
+      $("name").textContent=m.world;$("gate").hidden=true;$("chat").hidden=false;$("state").hidden=true;here();tabs();show();break;
+    case "Join":people.set(m.player.id,m.player);here();break;
+    case "Leave":people.delete(m.id);here();break;
+    case "Past":m.lines.forEach(l=>add(OUT,l));break;
+    case "Chat":add(OUT,{from:m.from,text:m.text,badge:m.badge,time:Date.now()/1000});if(at!=OUT){fresh[OUT]=1;tabs()}break;
+    case "Channels":chans=m.list;tidy=m.tidy;fresh=Object.fromEntries(Object.entries(fresh).filter(f=>f[0]==OUT));
+      chans.forEach(c=>{if(c.name==at)mark(c);else if(c.last>(seen[c.name]||0))fresh[c.name]=1});
+      if(at&&!logs[at])go(at);else tabs();break;
+    case "Heard":logs[m.channel]=m.lines.map(l=>({...l,c:m.channel}));if(at==m.channel)show();break;
+    case "Word":{const c=chans.find(c=>c.name==m.channel);if(!c)break;c.last=m.line.n;if(logs[m.channel])add(m.channel,{...m.line,c:m.channel});if(at==c.name&&!document.hidden)mark(c);else{fresh[c.name]=1;tabs()}break}
+    case "Unsaid":if(logs[m.channel]){logs[m.channel]=logs[m.channel].filter(l=>!m.ns.includes(l.n));if(at==m.channel)show()}break;
+    case "Info":case "Error":note(at,m.text,m.t=="Error");break;
+  }
+}
+async function listen(){
+  const nick=keep.get("dt-nick");if(!nick)return;
+  const c=stop=new AbortController();let why="",dead=0;
+  // the world says something at least every twenty seconds
+  const watch=setInterval(()=>{if(Date.now()-dead>45000)c.abort()},5000);dead=Date.now();
+  try{
+    const r=await fetch("listen",{method:"POST",body:JSON.stringify({s:secret,nick}),signal:c.signal});
+    if(!r.ok){why=await r.text();throw 0}
+    const rd=r.body.getReader(),dec=new TextDecoder();let left="";
+    for(;;){
+      const {done,value}=await rd.read();if(done)break;dead=Date.now();
+      const v=(left+dec.decode(value,{stream:true})).split("\n");left=v.pop();
+      for(const l of v)if(l.trim())hear(JSON.parse(l));
+    }
+  }catch(e){}
+  clearInterval(watch);
+  if(stop!=c)return;
+  if(why){on=false;$("chat").hidden=true;$("gate").hidden=false;$("why").hidden=false;$("why").textContent=why;if(/linked/.test(why))$("linkbox").open=true;return}
+  if(!on){$("why").hidden=false;$("why").textContent="The world doesn't answer. Trying again..."}
+  $("state").hidden=false;$("state").textContent="The connection was lost. Trying again...";
+  setTimeout(()=>{if(stop==c)listen()},wait);wait=Math.min(wait*2,20000);
+}
+$("enter").onsubmit=e=>{e.preventDefault();const n=$("nick").value.trim();if(!n)return;keep.set("dt-nick",n);$("why").hidden=true;listen()};
+$("link").onsubmit=async e=>{e.preventDefault();link($("code").value)};
+async function link(code){
+  let t="The world doesn't answer.";
+  try{const r=await post("link",{code});if(r.ok){if(!keep.get("dt-nick"))keep.set("dt-nick","me");$("why").hidden=true;$("code").value="";return listen()}t=await r.text()}catch(e){}
+  $("why").hidden=false;$("why").textContent=t;
+}
+$("say").onsubmit=async e=>{e.preventDefault();const t=$("text").value.trim();if(!t)return;$("text").value="";
+  if(t[0]=="/"&&at==OUT)return note(at,"Commands only work in Dialtone itself.",1);
+  if(!await send(at==OUT?{t:"Chat",text:t.slice(0,200)}:{t:"Say",channel:at,text:t}))$("text").value=$("text").value||t};
+$("people").onclick=()=>{const w=$("who");w.hidden=!w.hidden;$("people").setAttribute("aria-expanded",!w.hidden)};
+$("out").onclick=()=>{const c=stop;stop=null;if(c)c.abort();on=false;keep.set("dt-nick","");$("chat").hidden=true;$("gate").hidden=false;$("why").hidden=true};
+document.addEventListener("visibilitychange",()=>{if(!document.hidden){const c=chans.find(c=>c.name==at);if(c)mark(c);delete fresh[at];if(on)tabs()}});
+$("nick").value=keep.get("dt-nick");
+// a link with a code in it, from /phone
+const code=location.hash.slice(1);
+if(code){history.replaceState(null,"",location.pathname);link(code)}else listen();
+</script>
+</html>

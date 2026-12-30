@@ -72,10 +72,11 @@ impl Me {
         std::thread::sleep(Duration::from_millis(500));
         self.send(C2S::Chat { text: text.into() });
     }
+    #[track_caller]
     fn hear<T>(&mut self, what: &str, f: impl Fn(&S2C) -> Option<T>) -> T {
         let mut said = vec![];
         for _ in 0..300 {
-            let m = self.w.recv().unwrap_or_else(|e| panic!("waiting for {what}: {e}; {said:?}"));
+            let m = self.w.recv().map_err(|e| format!("waiting for {what}: {e}; {said:?}")).unwrap();
             if let S2C::Role { can_build, .. } | S2C::Room { can_build, .. } = &m {
                 self.can = *can_build;
             }
@@ -88,6 +89,7 @@ impl Me {
         }
         panic!("it never came: {what}; {said:?}");
     }
+    #[track_caller]
     fn told(&mut self, part: &str) {
         self.hear(part, |m| matches!(m, S2C::Info { text } if text.contains(part)).then_some(()));
     }
@@ -602,4 +604,135 @@ fn what_was_said_before() {
     a.say("/who");
     let none = a.hear("nothing", |m| match m { S2C::Past { .. } => Some(false), S2C::Info { text } if text.starts_with("Here now") => Some(true), _ => None });
     assert!(none);
+}
+
+fn lit(b: &mut Me) -> Vec<u32> {
+    b.hear("lights", |m| match m { S2C::Lit { on } => Some(on.clone()), _ => None })
+}
+fn went(b: &mut Me, nick: &str) {
+    b.at = b.hear("the way", |m| match m { S2C::Room { players, .. } => players.iter().find(|p| p.name.starts_with(nick)).map(|p| (p.x, p.y)), S2C::Move { x, y, .. } => Some((*x, *y)), _ => None });
+}
+
+#[test]
+fn levers_work_things() {
+    use proto::wires::How;
+    let boss = someone();
+    let w = World::new(&boss);
+    let mut b = Me::new(&w, &boss, "boss");
+    b.say("/warp 300 300");
+    went(&mut b, "boss");
+    let (x, y) = b.at;
+    b.send(C2S::Paint { spots: (-4..6).flat_map(|i| (-3..4).map(move |j| (x + i, y + j))).collect(), tile: T_FLOOR });
+    painted(&mut b);
+    let lever = b.put("lever", x - 1, y);
+    let gate = b.put("gate", x + 1, y);
+    let lamp = b.put("signallamp", x - 1, y - 2);
+    let bell = b.put("sounder", x - 2, y - 2);
+    let plate = b.put("plate", x + 2, y);
+    let links = |b: &mut Me| b.hear("wires", |m| match m { S2C::Wires { links, hows } => Some((links.clone(), hows.clone())), _ => None });
+    for to in [gate.id, lamp.id, bell.id] {
+        b.send(C2S::Link { from: lever.id, to });
+        links(&mut b);
+    }
+    // a lever follows nobody
+    b.send(C2S::Link { from: lamp.id, to: lever.id });
+    b.told("start things");
+    b.send(C2S::How { piece: bell.id, how: How { sound: 3, ..Default::default() } });
+    assert_eq!(links(&mut b).0.len(), 3);
+    // the gate is shut
+    b.send(C2S::Move { x: x + 1, y });
+    std::thread::sleep(Duration::from_millis(100));
+    b.send(C2S::Pull { piece: lever.id });
+    let mut on = lit(&mut b);
+    on.sort();
+    assert_eq!(on, [lever.id, gate.id, lamp.id, bell.id]);
+    assert_eq!(b.hear("the bell", |m| match m { S2C::Rang { piece, sound } => Some((*piece, *sound)), _ => None }), (bell.id, 3));
+    walk(&mut b, &[(1, 0)]);
+    // it does not close on someone
+    b.send(C2S::Pull { piece: lever.id });
+    assert_eq!(lit(&mut b), [gate.id]);
+    walk(&mut b, &[(1, 0)]);
+    assert_eq!(lit(&mut b), [plate.id]);
+    // both: the plate and the lever, or the other way round
+    b.send(C2S::Link { from: plate.id, to: lamp.id });
+    let l = lit(&mut b);
+    assert!(l.contains(&lamp.id) && !l.contains(&bell.id));
+    b.send(C2S::How { piece: lamp.id, how: How { all: true, ..Default::default() } });
+    assert_eq!(lit(&mut b), [plate.id]);
+    b.send(C2S::How { piece: lamp.id, how: How { all: true, not: true, ..Default::default() } });
+    assert!(lit(&mut b).contains(&lamp.id));
+    // taken away and brought back it is still connected
+    b.send(C2S::Unplace { id: gate.id });
+    b.unplaced();
+    let gate = b.put("gate", x + 1, y - 1);
+    b.send(C2S::Wires);
+    assert!(links(&mut b).0.contains(&(lever.id, gate.id)));
+    b.send(C2S::Pull { piece: lever.id });
+    b.told("too far away");
+    // a ring that never comes to rest does no harm
+    b.send(C2S::Link { from: lamp.id, to: bell.id });
+    b.send(C2S::Link { from: bell.id, to: lamp.id });
+    b.send(C2S::How { piece: bell.id, how: How { not: true, ..Default::default() } });
+    b.say("/time");
+    // a button goes out by itself
+    let button = b.put("pushbutton", x + 3, y);
+    b.send(C2S::Pull { piece: button.id });
+    b.hear("on", |m| matches!(m, S2C::Lit { on } if on.contains(&button.id)).then_some(()));
+    b.hear("off", |m| matches!(m, S2C::Lit { on } if !on.contains(&button.id)).then_some(()));
+    // strangers work levers, but connect nothing
+    let mut a = Me::new(&w, &someone(), "ann");
+    a.send(C2S::Link { from: 1, to: 2 });
+    a.send(C2S::Wires);
+    a.send(C2S::Pull { piece: lever.id });
+    a.told("far away");
+}
+
+#[test]
+fn a_part_for_builders() {
+    let (boss, ann) = (someone(), someone());
+    let w = World::new(&boss);
+    let (mut b, mut a) = (Me::new(&w, &boss, "boss"), Me::new(&w, &ann, "ann"));
+    a.send(C2S::Area { x: 0, y: 0, w: 5, h: 5 });
+    a.told("Only those who");
+    b.say("/rank new mason");
+    b.told("The rank mason is there");
+    b.say("/rank give ann mason");
+    a.told("rank mason here now");
+    b.send(C2S::Area { x: 300, y: 300, w: 10, h: 10 });
+    b.told("area1 is made");
+    b.say("/area area1 for mason");
+    b.told("mason can build in area1");
+    a.hear("the right", |m| matches!(m, S2C::Role { can_build: true, .. }).then_some(()));
+    let z = a.hear("the area", |m| match m { S2C::Areas { areas, runs: false } if !areas.is_empty() => Some(areas.clone()), _ => None });
+    assert_eq!((z[0].x, z[0].w, z[0].name.as_str()), (300, 10, "area1"));
+    // half of it is outside: that half is left out
+    a.send(C2S::Paint { spots: (295..305).map(|x| (x, 302)).collect(), tile: T_FLOOR });
+    assert!(painted(&mut a).iter().all(|t| t.0 >= 300));
+    a.send(C2S::SetTile { x: 299, y: 302, tile: T_FLOOR });
+    a.told("outside the area");
+    a.send(C2S::Place { kind: "lamp".into(), x: 299, y: 302, flip: false });
+    a.told("outside the area");
+    a.put("lamp", 301, 302);
+    a.send(C2S::Paint { spots: (300..310).map(|x| (x, 304)).collect(), tile: T_FLOOR });
+    painted(&mut a);
+    // nor may a big piece stick out
+    a.send(C2S::Place { kind: "fileshelf".into(), x: 309, y: 304, flip: false });
+    a.told("outside the area");
+    b.send(C2S::SetTile { x: 299, y: 304, tile: T_FLOOR });
+    b.send(C2S::Place { kind: "lamp".into(), x: 299, y: 304, flip: false });
+    let far = b.hear("the lamp", |m| match m { S2C::Placed { piece } if piece.x == 299 => Some(piece.clone()), _ => None });
+    a.send(C2S::Unplace { id: far.id });
+    a.told("outside the area");
+    for m in [C2S::Delete { x: 299, y: 304 }, C2S::DeleteAll { spots: vec![(299, 304), (298, 304)] }, C2S::Paste { x: 280, y: 302, clip: Clip { w: 2, h: 1, tiles: hex(&[T_FLOOR, T_FLOOR]), furniture: vec![] } }] {
+        std::thread::sleep(Duration::from_millis(900));
+        a.send(m);
+        a.told("outside the area");
+    }
+    b.say("/area area1 name Market");
+    b.told("called Market");
+    b.say("/area market remove");
+    b.told("no longer an area");
+    a.hear("the end of it", |m| matches!(m, S2C::Role { can_build: false, .. }).then_some(()));
+    a.send(C2S::SetTile { x: 303, y: 302, tile: T_FLOOR });
+    a.told("Only");
 }

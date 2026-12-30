@@ -274,6 +274,20 @@ impl State {
         self.dirty = true;
     }
     /// Someone arrived: what happened at their home?
+    /// What begins now or in a few minutes, that someone would want to know.
+    pub fn events_for(&self, key: &str) -> Vec<(u64, String)> {
+        let t = now();
+        let mut v: Vec<(u64, String)> = vec![];
+        for (name, r) in &self.world.rooms {
+            for (_, b) in r.pins.iter().filter(|(p, _)| r.furniture.iter().any(|f| f.id == **p && f.kind == "eventboard")) {
+                v.extend(b.lines.iter().filter(|l| l.when + 900 > t && l.when < t + 600 && (name == MAIN || l.marks.iter().any(|m| m.0 == key))).map(|l| (l.when, l.text.clone())));
+            }
+        }
+        v.sort();
+        v.truncate(5);
+        v
+    }
+
     pub fn tell_news(&mut self, id: u32) {
         let c = &self.clients[&id];
         let (key, ver) = (c.player.key.clone(), c.ver);

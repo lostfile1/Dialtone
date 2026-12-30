@@ -54,6 +54,9 @@ impl Ranks {
         let held = self.held.get(key);
         self.list.iter().filter(move |r| held.is_some_and(|h| h.contains(&r.name)))
     }
+    pub fn names(&self) -> Vec<String> {
+        self.list.iter().map(|r| r.name.clone()).collect()
+    }
     pub fn any(&self, key: &str) -> bool {
         self.of(key).next().is_some()
     }
@@ -101,6 +104,8 @@ impl State {
                 self.cast(&room, &S2C::Badge { id, badge });
             }
             self.tell(id, &self.role(id));
+            self.show_channels(id);
+            self.show_areas(id);
         }
         let desks: HashSet<String> = self.clients.values().filter_map(|c| c.desk.clone()).collect();
         for d in desks {

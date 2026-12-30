@@ -565,6 +565,16 @@ pub fn attend(state: &Mutex<State>, key: &str, name: &str, sealer: &mut Sealer, 
     loop {
         let (id, ask) = match opener.recv(rd) {
             Ok(C2S::Cab { id, ask }) => (id, ask),
+            Ok(C2S::Cast { ask }) => {
+                while !asks.take() {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                if state.lock().unwrap().world.bans.iter().any(|b| b == key) {
+                    return Ok(());
+                }
+                casts::answer(state, key, name, ask, sealer, out)?;
+                continue;
+            }
             Ok(C2S::Store { ask }) => {
                 while !asks.take() {
                     std::thread::sleep(Duration::from_millis(10));

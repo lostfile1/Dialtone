@@ -88,9 +88,9 @@ function show(d){
         btn("Ban",()=>{const w=prompt("Ban "+p.name+"? You can say why.");if(w!==null)run("ban "+n+" "+w)}),give(p,n,d.ranks))}
     return e}),"Nobody is here.");
   // only when something changed, so that what is being used stays put
-  const now=JSON.stringify([d.order.closed,d.order.silent,d.order.recent,d.storage,d.homes,d.drops,d.name]);
+  const now=JSON.stringify([d.order.closed,d.order.silent,d.order.recent,d.phones,d.storage,d.homes,d.drops,d.name]);
   if(now!=sets&&(sets=now))$("sets").replaceChildren(
-    toggle("Let newcomers in",!d.order.closed,"newcomers"),toggle("Talking out loud",!d.order.silent,"voices"),toggle("Show what was said lately",d.order.recent,"recent"),toggle("Storage for everyone",d.storage.everyone,"storage "+(d.storage.everyone?"ranks":"all")),
+    toggle("Let newcomers in",!d.order.closed,"newcomers"),toggle("Talking out loud",!d.order.silent,"voices"),choose("Chat page for phones: "+d.phones,["on","linked","off"],"phones"),toggle("Show what was said lately",d.order.recent,"recent"),toggle("Storage for everyone",d.storage.everyone,"storage "+(d.storage.everyone?"ranks":"all")),
     (()=>{const x=el("div",null,"set");x.append(el("span","Storage: "+d.storage.used+" of "+d.storage.total+", "+d.storage.each+" each"+(d.storage.on?"":" (off)")),btn("Each",()=>{const n=prompt("How much can each person keep?",d.storage.each);if(n)run("storage each "+n)}),btn("Total",()=>{const n=prompt("How much can all keep together?",d.storage.total);if(n)run("storage total "+n)}));return x})(),toggle("Everyone can make a home",d.homes,"homes"),toggle("Anyone can drop files",d.drops,"drops"),
     choose("Weather",["auto","clear","rain","snow","fog"],"weather"),choose("Time of day",["quick","real","morning","day","evening","night"],"time"),
     (()=>{const x=el("div",null,"set");x.append(el("span","Name of the world"),btn("Change",()=>{const n=prompt("What should it be called?",d.name);if(n&&n!=d.name)run("name "+n)}));return x})(),

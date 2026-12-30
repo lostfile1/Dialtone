@@ -111,6 +111,24 @@ well under a second, 47 MB on disk, and about 4 seconds for a backup of the same
 size. Around a dozen backups are kept, so that is what fills a disk first. Dropped
 files, songs and cabinets come on top, and what people keep in storage.
 
+### The chat on phones
+
+`/phones on` in the chat, or the web page, turns on a chat page for any browser, on the world's own port:
+`http://YOUR-ADDRESS:4040`. `/phones linked` is only for phones that people of this world have linked to
+themselves. Mutes, bans and `/newcomers` count for phones too.
+
+The page isn't encrypted by itself. If you have a domain, put it behind something that adds HTTPS, and
+give people that address. With [Caddy](https://caddyserver.com), all it takes is this in its `Caddyfile`:
+
+```
+chat.example.net {
+    reverse_proxy 127.0.0.1:4040
+}
+```
+
+All phones then seem to come from your own machine, so a ban can't tell a banned person's place from
+others; `/phones linked` is the safer choice there.
+
 ### Storage
 
 People can keep files on your server: at first admins and builders, 1 GB each and 10 GB for all

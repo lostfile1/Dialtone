@@ -8,6 +8,7 @@ use super::*;
 
 /// How many steps back one can go.
 const STEPS: usize = 200;
+const BEYOND: &str = "That is outside the area where you can build.";
 
 /// What was on a piece when it was taken away.
 #[derive(Default)]
@@ -15,10 +16,11 @@ pub struct On {
     pub pin: Option<(proto::pins::Kind, pins::Board)>,
     pub shelf: Option<(bool, Vec<shelves::Kept>)>,
     pub cab: Option<String>,
+    pub wires: Option<wires::Loose>,
 }
 impl On {
     fn is_empty(&self) -> bool {
-        self.pin.is_none() && self.shelf.is_none() && self.cab.is_none()
+        self.pin.is_none() && self.shelf.is_none() && self.cab.is_none() && self.wires.is_none()
     }
 }
 
@@ -89,10 +91,14 @@ impl State {
         }
         if self.is_outside(room) { self.may(key, "outside") } else { keeps || self.may(key, "rooms") }
     }
-    /// May this player build in the room they are in?
+    /// The same for one place: there may be an area for some there.
+    pub fn builds_at(&self, key: &str, room: &str, x: i32, y: i32) -> bool {
+        self.builds_in(key, room) || self.area_lets(key, room, x, y)
+    }
+    /// May this player build where they stand?
     pub fn builds_here(&self, id: u32) -> bool {
         let c = &self.clients[&id];
-        self.builds_in(&c.player.key, &c.room)
+        self.builds_at(&c.player.key, &c.room, c.player.x, c.player.y)
     }
     /// Why not, for someone who tried.
     pub fn why_not(&self, id: u32) -> &'static str {
@@ -209,6 +215,9 @@ impl State {
     /// Put a piece down. It takes what its maker has in hand for it.
     fn put(&mut self, id: u32, room: &str, kind: String, (x, y): (i32, i32), flip: bool) -> Result<Furn, &'static str> {
         let d = self.def(&kind).ok_or("This world doesn't have that piece.")?;
+        if !self.builds_under(id, &kind, x, y) {
+            return Err(BEYOND);
+        }
         // far-out numbers are simply not floor
         if x.unsigned_abs() > land::EDGE as u32 || y.unsigned_abs() > land::EDGE as u32 {
             return Err("It needs clear floor.");
@@ -224,12 +233,14 @@ impl State {
         }
         self.pin_placed(id, room, piece.id);
         self.shelf_placed(id, room, piece.id);
+        self.wires_placed(id, room, &piece);
         if piece.kind == "frame" {
             self.show_hung(room, None);
         }
         self.settle(room);
         self.dirty = true;
         self.cast(room, &S2C::Placed { piece: piece.clone() });
+        self.react(room);
         Ok(piece)
     }
 
@@ -239,16 +250,18 @@ impl State {
         self.cab_lifted(id, room, piece);
         self.pin_lifted(id, room, piece);
         self.shelf_lifted(id, room, piece);
+        self.wires_lifted(id, room, &f);
         self.world.rooms.get_mut(room).unwrap().furniture.retain(|f| f.id != piece);
         self.settle(room);
         self.dirty = true;
         self.cast(room, &S2C::Unplaced { id: piece });
+        self.react(room);
         Some(f)
     }
     /// Swap what someone has in hand for something else.
     fn in_hand(&mut self, id: u32, on: On) -> On {
         let c = self.clients.get_mut(&id).unwrap();
-        On { pin: std::mem::replace(&mut c.held_pin, on.pin), shelf: std::mem::replace(&mut c.held_shelf, on.shelf), cab: std::mem::replace(&mut c.lifted, on.cab) }
+        On { pin: std::mem::replace(&mut c.held_pin, on.pin), shelf: std::mem::replace(&mut c.held_shelf, on.shelf), cab: std::mem::replace(&mut c.lifted, on.cab), wires: std::mem::replace(&mut c.held_wires, on.wires) }
     }
     /// The same, with what was on it kept apart.
     fn take_whole(&mut self, id: u32, room: &str, piece: u32) -> Option<(Furn, On)> {
@@ -260,9 +273,25 @@ impl State {
 
     // ---- what people ask for ----
 
+    /// Leave out what is not in an area of theirs. False if nothing is left.
+    fn within<T>(&self, id: u32, spots: &mut Vec<T>, at: impl Fn(&T) -> (i32, i32)) -> bool {
+        let c = &self.clients[&id];
+        if !self.builds_in(&c.player.key, &c.room) {
+            spots.retain(|s| { let (x, y) = at(s); self.builds_at(&c.player.key, &c.room, x, y) });
+            if spots.is_empty() {
+                self.info(id, BEYOND);
+                return false;
+            }
+        }
+        true
+    }
+
     pub fn set_tile(&mut self, id: u32, x: i32, y: i32, tile: u8) {
-        if !self.builds_here(id) {
+        if !self.builds_some(id) {
             return self.info(id, self.why_not(id));
+        }
+        if !self.within(id, &mut vec![(x, y)], |p| *p) {
+            return;
         }
         let room = self.clients[&id].room.clone();
         match self.lay_tile(&room, x, y, tile) {
@@ -272,7 +301,7 @@ impl State {
         }
     }
     pub fn put_furniture(&mut self, id: u32, kind: String, x: i32, y: i32, flip: bool) {
-        if !self.builds_here(id) {
+        if !self.builds_some(id) {
             return self.info(id, self.why_not(id));
         }
         let room = self.clients[&id].room.clone();
@@ -282,10 +311,13 @@ impl State {
         }
     }
     pub fn lift_furniture(&mut self, id: u32, piece: u32) {
-        if !self.builds_here(id) {
+        if !self.builds_some(id) {
             return self.info(id, self.why_not(id));
         }
         let room = self.clients[&id].room.clone();
+        if self.world.rooms[&room].furniture.iter().any(|f| f.id == piece && !self.builds_under(id, &f.kind, f.x, f.y)) {
+            return self.info(id, BEYOND);
+        }
         match self.take_away(id, &room, piece) {
             Some(f) => {
                 self.keep_step(id, What::Took(f, On::default()));
@@ -309,9 +341,12 @@ impl State {
             n => self.info(id, &format!("{n} places were left as they are. {why}")),
         }
     }
-    pub fn paint(&mut self, id: u32, spots: Vec<(i32, i32)>, tile: u8) {
-        if !self.builds_here(id) {
+    pub fn paint(&mut self, id: u32, mut spots: Vec<(i32, i32)>, tile: u8) {
+        if !self.builds_some(id) {
             return self.info(id, self.why_not(id));
+        }
+        if !self.within(id, &mut spots, |p| *p) {
+            return;
         }
         let room = self.clients[&id].room.clone();
         let (did, not, why) = self.lay_all(&room, spots.into_iter().take(BULK_MAX).map(|(x, y)| (x, y, tile)));
@@ -322,7 +357,7 @@ impl State {
     }
     /// Everything that hangs together with a tile and is of its kind.
     pub fn fill_in(&mut self, id: u32, x: i32, y: i32, tile: u8) {
-        if !self.builds_here(id) {
+        if !self.builds_some(id) {
             return self.info(id, self.why_not(id));
         }
         let room = self.clients[&id].room.clone();
@@ -342,6 +377,10 @@ impl State {
                 return self.info(id, "That place isn't closed off, or it is very big. Draw round it first, or use Box.");
             }
         }
+        let mut seen: Vec<(i32, i32)> = seen.into_iter().collect();
+        if !self.within(id, &mut seen, |p| *p) {
+            return;
+        }
         let (did, not, why) = self.lay_all(&room, seen.into_iter().map(|(x, y)| (x, y, tile)));
         if !did.is_empty() {
             self.keep_step(id, What::Tiles(did));
@@ -349,7 +388,7 @@ impl State {
         self.left_out(id, not, why);
     }
     pub fn paste(&mut self, id: u32, x: i32, y: i32, c: Clip) {
-        if !self.builds_here(id) {
+        if !self.builds_some(id) {
             return self.info(id, self.why_not(id));
         }
         let Some(t) = unhex(&c.tiles).filter(|t| (1..=500).contains(&c.w) && (1..=500).contains(&c.h) && t.len() == (c.w * c.h) as usize && t.len() <= BULK_MAX) else { return };
@@ -357,7 +396,11 @@ impl State {
             return;
         }
         let room = self.clients[&id].room.clone();
-        let (did, mut not, mut why) = self.lay_all(&room, t.iter().enumerate().filter(|t| *t.1 < TILE_COUNT).map(|(i, t)| (x + i as i32 % c.w, y + i as i32 / c.w, *t)));
+        let mut tiles: Vec<(i32, i32, u8)> = t.iter().enumerate().filter(|t| *t.1 < TILE_COUNT).map(|(i, t)| (x + i as i32 % c.w, y + i as i32 / c.w, *t)).collect();
+        if !tiles.is_empty() && !self.within(id, &mut tiles, |t| (t.0, t.1)) {
+            return;
+        }
+        let (did, mut not, mut why) = self.lay_all(&room, tiles.into_iter());
         let mut all = if did.is_empty() { vec![] } else { vec![What::Tiles(did)] };
         // nothing in our hands goes into the copies
         let had = self.in_hand(id, On::default());
@@ -374,13 +417,16 @@ impl State {
         self.left_out(id, not, why);
     }
     pub fn delete_all(&mut self, id: u32, mut spots: Vec<(i32, i32)>) {
-        if !self.builds_here(id) {
+        if !self.builds_some(id) {
             return self.info(id, self.why_not(id));
         }
         if spots.len() == 1 {
             return self.delete_at(id, spots[0].0, spots[0].1);
         }
         spots.truncate(BULK_MAX);
+        if !self.within(id, &mut spots, |p| *p) {
+            return;
+        }
         let room = self.clients[&id].room.clone();
         let mut all = vec![];
         // pieces and what lies there; a big one that was hit twice goes once
@@ -397,6 +443,9 @@ impl State {
         let out = self.outdoors(&room);
         let tiles: Vec<(i32, i32, u8)> = ground.iter().filter(|p| !r.items.iter().any(|i| (i.x, i.y) == **p) && !r.special(p.0, p.1)).map(|p| (p.0, p.1, r.plain(p.0, p.1, out))).collect();
         for p in pieces {
+            if self.world.rooms[&room].furniture.iter().any(|f| f.id == p && !self.builds_under(id, &f.kind, f.x, f.y)) {
+                continue;
+            }
             if let Some((f, on)) = self.take_whole(id, &room, p) {
                 all.push(What::Took(f, on));
             }
@@ -432,15 +481,21 @@ impl State {
     /// Take away the topmost thing on a tile: furniture, what lies there,
     /// or what was painted on the ground.
     pub fn delete_at(&mut self, id: u32, x: i32, y: i32) {
-        if !self.builds_here(id) {
+        if !self.builds_some(id) {
             return self.info(id, self.why_not(id));
         }
         let room = self.clients[&id].room.clone();
         let r = &self.world.rooms[&room];
+        if !self.within(id, &mut vec![(x, y)], |p| *p) {
+            return;
+        }
         if room == MAIN && self.in_a_house(x, y) {
             return self.info(id, "That is somebody's house. /unhome NAME removes a home.");
         }
         if let Some(piece) = self.piece_on(r, x, y) {
+            if r.furniture.iter().any(|f| f.id == piece && !self.builds_under(id, &f.kind, f.x, f.y)) {
+                return self.info(id, BEYOND);
+            }
             if let Some((f, on)) = self.take_whole(id, &room, piece) {
                 self.keep_step(id, What::Took(f, on));
             }
@@ -516,7 +571,7 @@ impl State {
                 }
                 let had = self.in_hand(id, std::mem::take(on));
                 // a piece that was lifted left its things in our hands
-                let bare = { let c = &self.clients[&id]; c.held_pin.is_none() && c.held_shelf.is_none() && c.lifted.is_none() };
+                let bare = { let c = &self.clients[&id]; c.held_pin.is_none() && c.held_shelf.is_none() && c.lifted.is_none() && c.held_wires.is_none() };
                 let had = if bare { self.in_hand(id, had); None } else { Some(had) };
                 let r = self.put(id, room, f.kind.clone(), (f.x, f.y), f.flip);
                 if let Some(had) = had {
@@ -562,7 +617,7 @@ impl State {
 
     /// Take back the last thing we did in this room, or do it again.
     pub fn undo(&mut self, id: u32, again: bool) {
-        if !self.builds_here(id) {
+        if !self.builds_some(id) {
             return self.info(id, self.why_not(id));
         }
         let (key, room) = { let c = &self.clients[&id]; (c.player.key.clone(), c.room.clone()) };

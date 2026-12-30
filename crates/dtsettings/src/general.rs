@@ -19,14 +19,15 @@ pub struct General {
     said: String,
 }
 
-const SWITCHES: [(&str, &str, &str); 5] = [
+const SWITCHES: [(&str, &str, &str); 6] = [
     ("popups", "Pop-ups", "Small notices beside the panel"),
+    ("watch", "Worlds", "Say what waits for you there, also when you are out"),
     ("news", "Updates", "Say when a new version is out"),
     ("fx", "Effects", "Footsteps, doors and rain in worlds"),
     ("music", "Music", "The jukebox"),
     ("voices", "Voices", "People talking out loud"),
 ];
-const NICK_Y: i32 = TOP + 22 + 5 * 32 + 30;
+const NICK_Y: i32 = TOP + 22 + 6 * 32 + 30;
 const KEY_Y: i32 = NICK_Y + 78;
 
 fn on(k: &str) -> bool {

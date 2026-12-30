@@ -5,6 +5,7 @@
 //! single time, and `dtsync --status` says how each folder is doing.
 
 mod folder;
+mod watch;
 
 use dtnet::shared::{self, Kept, Status};
 use dtnet::{Me, Wire};
@@ -597,6 +598,10 @@ fn main() {
         }
         std::thread::sleep(Duration::from_secs(3600));
     });
+    let (watch_tx, watched) = channel();
+    if ui.is_some() {
+        std::thread::spawn(move || watch::run(watch_tx));
+    }
     let (tx, rx) = channel();
     let mut tending: HashMap<String, std::thread::JoinHandle<()>> = HashMap::new();
     loop {
@@ -615,6 +620,14 @@ fn main() {
         // the desktop we belong to has been closed
         if let Some(ui) = &ui {
             reminders.give(ui);
+            for n in watched.try_iter() {
+                match &n.go {
+                    watch::Go::Mail => ui.notify(&n.title, &n.text, dtui::Go::Mail),
+                    watch::Go::Shared(a) => ui.notify_shared(&n.title, &n.text, a),
+                    watch::Go::Chat(a) => ui.notify_place(&n.title, &n.text, a, true),
+                    watch::Go::World(a) => ui.notify_place(&n.title, &n.text, a, false),
+                }
+            }
             for v in news.try_iter() {
                 ui.notify(&format!("Dialtone {v} is out"), &format!("You have {}. Click here to put it in.", dtnet::news::HERE), dtui::Go::Update);
             }

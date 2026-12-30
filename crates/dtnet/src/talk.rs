@@ -23,6 +23,8 @@ pub enum ToChat {
     },
     /// Colour and text of new lines.
     Lines { lines: Vec<(u32, String)> },
+    /// Something about channels, as the world said it.
+    Passed { m: proto::S2C },
     /// Come to the front, with this on the line to type on if there is any.
     Raise { typed: Option<String> },
 }
@@ -31,6 +33,7 @@ pub enum ToChat {
 pub enum FromChat {
     Here { win: u32 },
     Line { text: String },
+    Passed { m: proto::C2S },
 }
 
 /// Where the chat listens. Each screen has its own.
@@ -68,11 +71,40 @@ pub fn split_badge(line: &str) -> (&str, Option<(usize, u32)>) {
 /// Stands before what was said before we came, so that a chat that was there
 /// already can leave it out.
 pub const EARLIER: char = '\u{3}';
+/// Who said something, by their key, and whether as a bot or from a phone.
+pub fn said_by(from: &str, key: &str) -> String {
+    let how = [" (bot)", " (phone)"].into_iter().find(|h| from.ends_with(h)).unwrap_or("");
+    format!("{}{how}", crate::true_name(from, key))
+}
+/// A line of a channel, for the log.
+pub fn word(l: &proto::Word) -> String {
+    let badge = l.badge.as_ref().map(|b| Badge { text: b.plain(), color: b.color });
+    let old = if proto::now().saturating_sub(l.time) > 600 { format!("  ({})", crate::ago(l.time)) } else { String::new() };
+    with_badge(badge.as_ref(), format!("<{}> {}{old}", said_by(&l.from, &l.key), proto::clean_text(&l.text, 400)))
+}
+
+fn read_path() -> PathBuf {
+    proto::config_dir().join("read")
+}
+/// How far we have read the channels of a world.
+pub fn read_marks(world: &str) -> BTreeMap<String, u64> {
+    std::fs::read_to_string(read_path()).unwrap_or_default().lines().filter_map(|l| {
+        let mut p = l.split('\t');
+        (p.next()? == world).then_some(())?;
+        Some((p.next()?.to_string(), p.next()?.parse().ok()?))
+    }).collect()
+}
+pub fn mark_read(world: &str, channel: &str, n: u64) {
+    let old = std::fs::read_to_string(read_path()).unwrap_or_default();
+    let mine = format!("{world}\t{channel}\t");
+    let text: String = old.lines().filter(|l| !l.starts_with(&mine)).map(|l| format!("{l}\n")).collect();
+    let _ = crate::write_file(&read_path(), &format!("{text}{mine}{n}\n"));
+}
+
 /// A line said before we came.
 pub fn earlier(l: &proto::Said) -> String {
     let badge = l.badge.as_ref().map(|b| Badge { text: b.plain(), color: b.color });
-    let bot = if l.from.ends_with(" (bot)") { " (bot)" } else { "" };
-    let line = format!("<{}{bot}> {}  ({})", crate::true_name(&l.from, &l.key), proto::clean_text(&l.text, 200), crate::ago(l.time));
+    let line = format!("<{}> {}  ({})", said_by(&l.from, &l.key), proto::clean_text(&l.text, 200), crate::ago(l.time));
     format!("{EARLIER}{}", with_badge(badge.as_ref(), line))
 }
 
@@ -112,6 +144,7 @@ pub fn save_ignored(i: &BTreeMap<String, String>) {
 pub fn honest(mut p: proto::Player) -> proto::Player {
     p.name = match p.bot {
         // people can't have brackets in their names, so this can't be faked
+        0 if p.phone => format!("{} (phone)", crate::true_name(&p.name, &p.key)),
         0 => crate::true_name(&p.name, &p.key),
         2 => proto::clean_text(&p.name, 30),
         _ => format!("{} (bot)", crate::true_name(&p.name, &p.key)),
@@ -123,7 +156,7 @@ pub fn honest(mut p: proto::Player) -> proto::Player {
 /// Those here, for the line above the chat.
 /// The second is their key, or empty for one without.
 pub fn here<'a>(players: impl Iterator<Item = &'a proto::Player>) -> Vec<(String, String)> {
-    let mut v: Vec<(String, String)> = players.map(|p| (format!("{}{}", p.name.split('#').next().unwrap_or(""), if p.away { " (chat)" } else { "" }), if p.bot == 0 { p.key.clone() } else { String::new() })).collect();
+    let mut v: Vec<(String, String)> = players.map(|p| (format!("{}{}", p.name.split('#').next().unwrap_or(""), if p.phone { " (phone)" } else if p.away { " (chat)" } else { "" }), if p.bot == 0 { p.key.clone() } else { String::new() })).collect();
     v.sort();
     v
 }

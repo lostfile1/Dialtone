@@ -12,9 +12,13 @@ pub enum Tool {
     Copy,
     Paste,
     Erase,
+    /// lines between levers and what they work
+    Wire,
+    /// a part of the land for a rank
+    Area,
 }
 /// Their buttons, and two that do something at once.
-pub const TOOLS: [(&str, Option<Tool>); 8] = [("Brush", Some(Tool::Brush)), ("Box", Some(Tool::Box)), ("Fill", Some(Tool::Fill)), ("Copy", Some(Tool::Copy)), ("Paste", Some(Tool::Paste)), ("Delete", Some(Tool::Erase)), ("Undo", None), ("Redo", None)];
+pub const TOOLS: [(&str, Option<Tool>); 10] = [("Brush", Some(Tool::Brush)), ("Box", Some(Tool::Box)), ("Fill", Some(Tool::Fill)), ("Copy", Some(Tool::Copy)), ("Paste", Some(Tool::Paste)), ("Delete", Some(Tool::Erase)), ("Connect", Some(Tool::Wire)), ("Area", Some(Tool::Area)), ("Undo", None), ("Redo", None)];
 
 /// The mouse is held down over the land.
 pub struct Drag {
@@ -25,9 +29,10 @@ pub struct Drag {
 }
 
 /// x, y and width of each: beside the furniture, or below in a narrow window.
-pub fn tool_buttons(ui: &Ui, w: i32) -> [(i32, i32, i32); TOOLS.len()] {
+/// Areas are only for some, and have no width for the others.
+pub fn tool_buttons(ui: &Ui, w: i32, areas: bool) -> [(i32, i32, i32); TOOLS.len()] {
     let f = furniture_button(ui);
-    let wide = |t: &str| ui.text_w(t) + 18;
+    let wide = |t: &str| if t == "Area" && !areas { -4 } else { ui.text_w(t) + 18 };
     let all: i32 = TOOLS.iter().map(|t| wide(t.0) + 4).sum();
     let (mut x, y) = if f.0 + f.1 + 8 + all < w - 8 { (f.0 + f.1 + 8, 5) } else { (8, 37) };
     TOOLS.map(|t| {
@@ -66,7 +71,7 @@ impl App {
         if had && t == Tool::Erase {
             return;
         }
-        let need = match t { Tool::Brush => 0, Tool::Erase => 7, _ => 9 };
+        let need = match t { Tool::Brush => 0, Tool::Erase => 7, Tool::Wire | Tool::Area => 11, _ => 9 };
         if s.ver < need {
             return self.say(pal::HOT, "This world runs an older Dialtone, which can't do that.".into());
         }
@@ -75,6 +80,9 @@ impl App {
         }
         s.tool = if s.tool == t { Tool::Brush } else { t };
         s.drag = None;
+        if s.tool == Tool::Wire {
+            self.wires_wanted();
+        }
     }
     pub fn undo(&mut self, again: bool) {
         if matches!(&self.screen, Screen::World(s) if s.ver < 7) {
@@ -99,6 +107,7 @@ impl App {
                     self.send(C2S::Paste { x, y, clip: c });
                 }
             }
+            Tool::Wire => self.wire_click(at.0, at.1),
             // that world only knows one at a time
             Tool::Brush if old => self.send(C2S::SetTile { x: at.0, y: at.1, tile: brush }),
             Tool::Erase if old => self.erase_one(at),
@@ -144,7 +153,8 @@ impl App {
             Tool::Erase if d.spots.len() == 1 => self.erase_one(d.at),
             Tool::Erase => self.send(C2S::DeleteAll { spots: d.spots.into_iter().take(BULK_MAX).collect() }),
             Tool::Copy => self.copy(area),
-            Tool::Fill | Tool::Paste => {}
+            Tool::Area => self.send(C2S::Area { x: area.0, y: area.1, w: area.2, h: area.3 }),
+            Tool::Fill | Tool::Paste | Tool::Wire => {}
         }
         self.tried(tour::BUILD);
     }
@@ -205,9 +215,10 @@ impl App {
                 }
                 line(b, if big { RED } else { LIGHT });
             }
-            (Some(d), Tool::Copy) => line(boxed(d.from, d.at), LIGHT),
+            (Some(d), Tool::Copy | Tool::Area) => line(boxed(d.from, d.at), LIGHT),
             (Some(d), Tool::Erase) if self.shift => line(boxed(d.from, d.at), RED),
             (Some(d), Tool::Erase) => d.spots.iter().for_each(|p| line((p.0, p.1, 1, 1), RED)),
+            (_, Tool::Wire) => self.draw_wires(s, cx, cy),
             (_, Tool::Paste) => {
                 let Some(c) = &self.clip else { return };
                 let (x, y) = Self::paste_at(self.under_mouse(s), c);

@@ -27,6 +27,8 @@ pub struct Talk {
     people: Vec<(String, String)>,
     /// something to type on, once it is there
     want: Option<Option<String>>,
+    /// what the world said about channels, for the chat
+    pub passed: Vec<S2C>,
     tried: Option<Instant>,
     looked: Option<Instant>,
     /// when a command was last typed there
@@ -92,6 +94,7 @@ impl App {
             self.talk.world = key;
             self.talk.looked = None;
         }
+        say.extend(std::mem::take(&mut self.talk.passed).into_iter().map(|m| ToChat::Passed { m }));
         let from = self.talk.sent.min(self.log.len());
         if from < self.log.len() {
             say.push(ToChat::Lines { lines: self.log[from..].iter().map(|(c, l)| (*c, l.trim_start_matches(ONLY).to_string())).collect() });
@@ -118,6 +121,7 @@ impl App {
         let Some((s, rx)) = &mut self.talk.link else { return false };
         let mut ok = say.iter().all(|m| send(s, m).is_ok());
         let mut any = false;
+        let mut ask = vec![];
         loop {
             match rx.try_recv() {
                 Ok(FromChat::Here { win }) => self.talk.win = Some(win),
@@ -125,12 +129,20 @@ impl App {
                     self.pending.push(text);
                     any = true;
                 }
+                Ok(FromChat::Passed { m }) => {
+                    if matches!(m, C2S::Say { .. } | C2S::Read { .. } | C2S::Unsay { .. } | C2S::Channels) {
+                        ask.push(m);
+                    }
+                }
                 Err(std::sync::mpsc::TryRecvError::Empty) => break,
                 Err(_) => {
                     ok = false;
                     break;
                 }
             }
+        }
+        if matches!(&self.screen, Screen::World(s) if s.ver >= 11) {
+            ask.into_iter().for_each(|m| self.send(m));
         }
         if !ok {
             self.talk = Talk { want: self.talk.want.take(), tried: Some(Instant::now()), ..Talk::default() };

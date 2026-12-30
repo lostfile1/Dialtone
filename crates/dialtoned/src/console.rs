@@ -12,7 +12,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 pub const CONSOLE: &str = "console";
 
 /// What makes sense without standing anywhere.
-pub const WORKS: [&str; 36] = ["storage", "rollback", "recent", "update", "rank", "ranks", "admin", "admins", "homelist", "unhome", "who", "say", "rooms", "name", "homes", "drops", "builder", "builders", "helper", "helpers", "voices", "backup", "backups", "mute", "unmute", "mutes", "kick", "ban", "unban", "bans", "newcomers", "log", "time", "weather", "bots", "help"];
+pub const WORKS: [&str; 38] = ["storage", "phones", "channel", "rollback", "recent", "update", "rank", "ranks", "admin", "admins", "homelist", "unhome", "who", "say", "rooms", "name", "homes", "drops", "builder", "builders", "helper", "helpers", "voices", "backup", "backups", "mute", "unmute", "mutes", "kick", "ban", "unban", "bans", "newcomers", "log", "time", "weather", "bots", "help"];
 
 impl State {
     /// Do what a line says and give back what a person would have read.
@@ -38,6 +38,8 @@ impl State {
                     "newcomers                let in only people who were here before, or all",
                     "homelist, unhome NAME    everyone's homes, the longest unvisited first; remove one",
                     "homes, drops, voices     turn on or off: homes for visitors, dropping files, talking out loud",
+                    "channel                  chat channels: new, write, read, topic, remove",
+                    "phones on, linked, off   the chat as a web page, for phones",
                     "storage                  who may keep files here, and how much",
                     "recent                   show people who come in what was said lately, or not",
                     "update                   look for a newer version and put it in",
@@ -65,8 +67,8 @@ impl State {
         let (raw, rx) = channel();
         let id = self.next_id;
         self.next_id += 1;
-        let player = Player { id, name: "The console".into(), key: CONSOLE.into(), x: 0, y: 0, look: Look::default(), held: None, sprite: None, bot: 0, badge: None, away: false };
-        self.clients.insert(id, Client { tx: Queue { tx: raw, waiting: Arc::default() }, player, room: MAIN.into(), visible_to: vec![], desk: None, feeds: VecDeque::new(), table: None, spoke: None, listens: false, coin: None, lifted: None, pin: None, held_pin: None, shelf: None, held_shelf: None, knows_storage: true, sock: None, place: IpAddr::from([127, 0, 0, 1]), ver: PROTO, land_at: None, ranks_open: false });
+        let player = Player { id, name: "The console".into(), key: CONSOLE.into(), x: 0, y: 0, look: Look::default(), held: None, sprite: None, bot: 0, badge: None, away: false, phone: false };
+        self.clients.insert(id, Client { ver: PROTO, ..Client::unseen(Queue { tx: raw, waiting: Arc::default() }, player) });
         command(self, id, true, &format!("{verb} {rest}"));
         self.clients.remove(&id);
         rx.try_iter()
@@ -89,7 +91,8 @@ impl State {
             "name": self.world.name, "key": self.ident.public_hex(), "version": env!("CARGO_PKG_VERSION"), "up": began.elapsed().as_secs(), "now": now(), "max": self.max_players,
             "people": people, "rooms": self.world.rooms.values().filter(|r| !r.at_home).count(), "bots": self.world.folk.iter().map(|b| b.line()).collect::<Vec<_>>(),
             "homes": self.world.homes, "places": self.homes_status(), "drops": self.world.open_drops, "time": self.time_words(), "weather": self.weather().name(),
-            "ranks": self.ranks_status(), "storage": self.storage_status(), "backups": backups, "backup_trouble": self.backup.failed, "order": self.order_status(),
+            "ranks": self.ranks_status(), "phones": format!("{:?}", self.world.phones.open).to_lowercase(),
+        "storage": self.storage_status(), "backups": backups, "backup_trouble": self.backup.failed, "order": self.order_status(),
         })
     }
 }

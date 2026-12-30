@@ -30,6 +30,8 @@ pub mod pins;
 pub mod ranks;
 pub mod shelf;
 pub mod store;
+pub mod wires;
+pub mod cast;
 pub mod sky;
 use furniture::{Furn, FurnDef, Made};
 
@@ -219,6 +221,28 @@ pub struct Said {
     pub badge: Option<ranks::Badge>,
 }
 
+/// Something said in a channel. Each has a number, which only grows.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Word {
+    pub n: u64,
+    pub time: u64,
+    pub key: String,
+    pub from: String,
+    pub text: String,
+    #[serde(default)]
+    pub badge: Option<ranks::Badge>,
+}
+/// A channel as someone sees it.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Chan {
+    pub name: String,
+    pub topic: String,
+    /// may we write there?
+    pub write: bool,
+    /// the number of the newest line
+    pub last: u64,
+}
+
 // ---- messages ----
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Player {
@@ -246,6 +270,9 @@ pub struct Player {
     /// here for the chat only, and not standing anywhere
     #[serde(default)]
     pub away: bool,
+    /// they chat from a phone, and nothing proves who they are
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub phone: bool,
 }
 
 pub const SPRITE_HEX: usize = 16 * 16 * 3 * 2;
@@ -305,7 +332,8 @@ pub struct Portal {
 /// 8: being there for the chat only.
 /// 9: building many tiles at once, and what was said before we came.
 /// 10: storage.
-pub const PROTO: u32 = 10;
+/// 11: pieces that react, channels, screens and building areas.
+pub const PROTO: u32 = 11;
 fn first() -> u32 {
     1
 }
@@ -352,6 +380,25 @@ pub enum C2S {
     /// While in step: something about the cabinet `id`.
     Cab { id: String, ask: cabinet::Ask },
     Store { ask: store::Ask },
+    /// Which channels are there, what was said in one, and say something.
+    Channels,
+    Read { channel: String },
+    Say { channel: String, text: String },
+    Unsay { channel: String, n: u64 },
+    /// After a quiet login: what there is for us, since a time.
+    News { since: u64 },
+    /// Go up to a big screen; and, after a login for folders, show or watch.
+    Screen { piece: u32 },
+    Cast { ask: cast::Ask },
+    /// Make this a part where a rank can build.
+    Area { x: i32, y: i32, w: i32, h: i32 },
+    /// Work a lever or a button.
+    Pull { piece: u32 },
+    /// What is connected to what here? Then connect two pieces, or part
+    /// them, and say how one behaves.
+    Wires,
+    Link { from: u32, to: u32 },
+    How { piece: u32, how: wires::How },
     /// Open a shelf with files.
     Files { piece: u32 },
     /// Look into a cabinet here; `mark` is from the last look.
@@ -477,6 +524,16 @@ pub enum C2S {
     /// `data` is hex of a chunk sealed with the two players' own key; the
     /// world relays it but cannot read it.
     FileChunk { xfer: u32, data: String, last: bool },
+}
+
+/// A part of a room for some to build in.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Zone {
+    pub name: String,
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -629,6 +686,24 @@ pub enum S2C {
     Error { text: String },
     Cab { id: String, reply: cabinet::Reply },
     Store { reply: store::Reply },
+    Screen { piece: u32, pass: String, place: String },
+    /// Screens here that show something, and whose it is.
+    Showing { list: Vec<(u32, String)> },
+    Cast { reply: cast::Reply },
+    /// For the address of the page that links a phone to us.
+    PhoneCode { code: String },
+    /// `tidy`: we may take back what others said.
+    Channels { list: Vec<Chan>, tidy: bool },
+    Heard { channel: String, lines: Vec<Word> },
+    Word { channel: String, line: Word },
+    Unsaid { channel: String, ns: Vec<u64> },
+    News { inside: bool, given: Vec<String>, missed: Vec<(u64, String)>, soon: Vec<(u64, String)>, named: Vec<(String, Word)> },
+    /// Parts of this room where we may build, or that we look after.
+    Areas { areas: Vec<Zone>, runs: bool },
+    /// All pieces here that are on.
+    Lit { on: Vec<u32> },
+    Rang { piece: u32, sound: u8 },
+    Wires { links: Vec<(u32, u32)>, hows: Vec<(u32, wires::How)> },
     /// A shelf with files: what it is called, and where it is.
     Files { shelf: String, place: String },
     /// Somebody shares something of their storage with us. Without `by` it

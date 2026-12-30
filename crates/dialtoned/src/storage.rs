@@ -94,6 +94,13 @@ fn no(why: &str) -> Reply {
     Reply::No { why: why.into() }
 }
 
+impl Rules {
+    /// Those who gave someone a file while they were out.
+    pub fn given_to(&self, key: &str) -> Vec<String> {
+        self.news.get(key).cloned().unwrap_or_default()
+    }
+}
+
 impl State {
     fn store_dir(&self) -> PathBuf {
         self.path.with_extension("storage")
@@ -267,7 +274,7 @@ impl State {
             return;
         }
         v.push(Instant::now());
-        let here: Vec<(u32, bool)> = self.clients.values().filter(|c| c.player.key == to && c.sock.is_some()).map(|c| (c.player.id, c.knows_storage)).collect();
+        let here: Vec<(u32, bool)> = self.clients.values().filter(|c| c.player.key == to && c.sock.is_some()).map(|c| (c.player.id, c.real >= 10)).collect();
         for (n, new) in &here {
             if *new {
                 self.tell(*n, &S2C::Given { by: by.into(), name: name.into(), id: id.into(), meta: meta.into() });
@@ -290,7 +297,7 @@ impl State {
         let key = self.clients[&id].player.key.clone();
         if let Some(v) = self.world.store.news.remove(&key) {
             self.dirty = true;
-            if self.clients[&id].knows_storage {
+            if self.clients[&id].real >= 10 {
                 self.tell(id, &S2C::Given { by: String::new(), name: v.join(", "), id: String::new(), meta: String::new() });
             } else {
                 self.info(id, &format!("While you were out, {} shared files with you. A newer Dialtone shows them, in Storage.", v.join(", ")));
