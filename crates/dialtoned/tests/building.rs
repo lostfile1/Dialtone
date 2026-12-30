@@ -408,3 +408,43 @@ fn ranks_and_prefixes() {
     b.told("is gone");
     a.hear("the end of it", |m| matches!(m, S2C::Role { can_build: false, .. }).then_some(()));
 }
+
+#[test]
+fn only_for_the_chat() {
+    let (boss, ann) = (someone(), someone());
+    let w = World::new(&boss);
+    let mut b = Me::new(&w, &boss, "boss");
+    b.say("/admin ann");
+    b.told("Nobody is called ann");
+    let mut c = dtnet::dial(&w.addr, None, Duration::from_secs(10)).unwrap();
+    let S2C::Welcome { you, players, .. } = dtnet::login_chat(&mut c, &w.addr, &ann, &dtnet::Me { nick: "ann".into(), ..Default::default() }).unwrap() else { panic!() };
+    let p = players.iter().find(|p| p.id == you).unwrap();
+    assert!(p.away);
+    let mut a = Me { w: c, can: false, at: (p.x, p.y) };
+    let there = b.hear("ann", |m| match m { S2C::Join { player } => Some((player.x, player.away)), _ => None });
+    assert!(there.0 < -1_000_000 && there.1, "she would stand somewhere");
+    // she talks and is talked to
+    a.say("hello from afar");
+    b.hear("her words", |m| matches!(m, S2C::Chat { from, text, .. } if from.starts_with("ann#") && text == "hello from afar").then_some(()));
+    b.say("hello ann");
+    a.hear("an answer", |m| matches!(m, S2C::Chat { text, .. } if text == "hello ann").then_some(()));
+    b.say("/who");
+    b.told("(chat)");
+    // but does nothing that needs being there, admin or not
+    b.say("/admin ann");
+    a.told("rank admin here now");
+    for m in [C2S::SetTile { x: 300, y: 300, tile: T_WALL }, C2S::Move { x: p.x + 1, y: p.y }, C2S::Visit { place: String::new() }, C2S::Undo { again: false }, home("ann")] {
+        a.send(m);
+    }
+    for l in ["/note here", "/warp 5 5", "/home", "/door Hut", "/start"] {
+        a.say(l);
+        a.told("with the World Browser");
+    }
+    a.say("/ranks");
+    a.told("owner [Owner]");
+    // the same person may be there both ways
+    let both = Me::new(&w, &ann, "ann");
+    assert!(both.can);
+    drop(a);
+    b.hear("her going", |m| matches!(m, S2C::Leave { id } if *id == you).then_some(()));
+}

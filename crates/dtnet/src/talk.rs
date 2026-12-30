@@ -1,0 +1,98 @@
+//! What the chat program and the world browser say to each other, on this
+//! computer, and what they show the same way.
+
+use proto::ranks::{Badge, COLORS};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::io::Write;
+use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
+
+/// From the world browser to the chat.
+#[derive(Serialize, Deserialize, Debug)]
+pub enum ToChat {
+    /// We are in this world now; `win` is our window.
+    World { name: String, key: String, addr: String, win: u32 },
+    /// We have left it.
+    Gone,
+    People { names: Vec<String> },
+    /// Colour and text of new lines.
+    Lines { lines: Vec<(u32, String)> },
+    /// Come to the front, with this on the line to type on if there is any.
+    Raise { typed: Option<String> },
+}
+/// And back.
+#[derive(Serialize, Deserialize, Debug)]
+pub enum FromChat {
+    Here { win: u32 },
+    Line { text: String },
+}
+
+/// Where the chat listens. Each screen has its own.
+pub fn socket() -> PathBuf {
+    let screen: String = std::env::var("DISPLAY").unwrap_or_default().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+    crate::home().join(".cache/dialtone").join(format!("chat{screen}"))
+}
+
+pub fn send<T: Serialize>(to: &mut UnixStream, m: &T) -> std::io::Result<()> {
+    let mut t = serde_json::to_string(m)?;
+    t.push('\n');
+    to.write_all(t.as_bytes())
+}
+
+/// Stands before a badge in a log. Nothing anyone sends can hold it.
+const MARK: char = '\u{1}';
+
+/// A line for the log with the badge first.
+pub fn with_badge(b: Option<&Badge>, line: String) -> String {
+    match b.map(|b| (b.color as usize % COLORS.len(), b.plain())).filter(|b| !b.1.is_empty()) {
+        Some((c, t)) => format!("{MARK}{}[{t}] {line}", (b'a' + c as u8) as char),
+        None => line,
+    }
+}
+/// A line of the log as it is shown, and how many letters of it in which
+/// colour.
+pub fn split_badge(line: &str) -> (&str, Option<(usize, u32)>) {
+    let Some(rest) = line.strip_prefix(MARK) else { return (line, None) };
+    let c = rest.as_bytes().first().map_or(0, |b| b.wrapping_sub(b'a')) as usize % COLORS.len();
+    let rest = rest.get(1..).unwrap_or("");
+    let n = rest.find(']').map_or(0, |i| rest[..=i].chars().count());
+    (rest, Some((n, COLORS[c].1)))
+}
+
+/// Is somebody saying this name?
+pub fn names(text: &str, nick: &str) -> bool {
+    let nick = nick.to_lowercase();
+    text.to_lowercase().split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '-')).any(|w| w == nick)
+}
+
+fn ignored_path() -> PathBuf {
+    proto::config_dir().join("ignored")
+}
+/// Whom we don't want to see or hear: their key, and a name to know them by.
+pub fn ignored() -> BTreeMap<String, String> {
+    std::fs::read_to_string(ignored_path()).unwrap_or_default().lines().filter_map(|l| l.split_once('\t')).map(|(k, n)| (k.to_string(), n.to_string())).collect()
+}
+pub fn save_ignored(i: &BTreeMap<String, String>) {
+    let text: String = i.iter().map(|(k, n)| format!("{k}\t{n}\n")).collect();
+    let _ = crate::write_file(&ignored_path(), &text);
+}
+
+/// A player as the world describes them, but named by their key.
+pub fn honest(mut p: proto::Player) -> proto::Player {
+    p.name = match p.bot {
+        // people can't have brackets in their names, so this can't be faked
+        0 => crate::true_name(&p.name, &p.key),
+        2 => proto::clean_text(&p.name, 30),
+        _ => format!("{} (bot)", crate::true_name(&p.name, &p.key)),
+    };
+    p.badge = p.badge.filter(|_| p.bot != 2).map(|b| Badge { text: b.plain(), color: b.color }).filter(|b| !b.text.is_empty());
+    p.sprite = p.sprite.filter(|s| proto::sprite_ok(s));
+    p
+}
+/// Those here, for the line above the chat.
+pub fn here<'a>(players: impl Iterator<Item = &'a proto::Player>) -> Vec<String> {
+    let mut v: Vec<String> = players.map(|p| format!("{}{}", p.name.split('#').next().unwrap_or(""), if p.away { " (chat)" } else { "" })).collect();
+    v.sort();
+    v
+}

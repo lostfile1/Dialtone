@@ -5,6 +5,7 @@
 pub mod furniture;
 pub mod news;
 pub mod shared;
+pub mod talk;
 
 use proto::*;
 use serde::{Deserialize, Serialize};
@@ -362,18 +363,23 @@ pub struct Me {
 
 /// Log in on a fresh wire, and from now on remember this world's key.
 pub fn login(w: &mut Wire, addr: &str, id: &Identity, me: &Me, quiet: bool) -> Result<S2C, String> {
-    login_as(w, addr, id, me, quiet, false)
+    login_as(w, addr, id, me, quiet, false, false)
 }
 
 /// Log in without going inside, to keep shared folders in step.
 pub fn login_sync(w: &mut Wire, addr: &str, id: &Identity, me: &Me) -> Result<S2C, String> {
-    login_as(w, addr, id, me, true, true)
+    login_as(w, addr, id, me, true, true, false)
 }
 
-fn login_as(w: &mut Wire, addr: &str, id: &Identity, me: &Me, quiet: bool, sync: bool) -> Result<S2C, String> {
+/// Log in only to talk and listen.
+pub fn login_chat(w: &mut Wire, addr: &str, id: &Identity, me: &Me) -> Result<S2C, String> {
+    login_as(w, addr, id, me, false, false, true)
+}
+
+fn login_as(w: &mut Wire, addr: &str, id: &Identity, me: &Me, quiet: bool, sync: bool, chat: bool) -> Result<S2C, String> {
     remember_key(addr, &w.world_key);
     let sig = id.sign(&login_msg(&w.their_nonce, &w.world_key, &w.my_eph, &w.world_eph));
-    w.send(&C2S::Login { ver: PROTO, key: id.public_hex(), nick: me.nick.clone(), sig, look: me.look, sprite: me.sprite.clone(), visible_to: me.visible_to.clone(), quiet, sync, bot: me.bot })?;
+    w.send(&C2S::Login { ver: PROTO, key: id.public_hex(), nick: me.nick.clone(), sig, look: me.look, sprite: me.sprite.clone(), visible_to: me.visible_to.clone(), quiet, sync, bot: me.bot, chat })?;
     match w.recv()? {
         S2C::Error { text } => Err(text),
         m => Ok(m),

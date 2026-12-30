@@ -310,7 +310,7 @@ impl App {
 
     pub fn others(&self) -> Vec<(u32, String)> {
         let Screen::World(s) = &self.screen else { return vec![] };
-        let mut v: Vec<(u32, String)> = s.players.values().filter(|p| p.id != s.you).map(|p| (p.id, p.name.clone())).collect();
+        let mut v: Vec<(u32, String)> = s.players.values().filter(|p| p.id != s.you && !p.away).map(|p| (p.id, p.name.clone())).collect();
         v.sort_by(|a, b| a.1.cmp(&b.1));
         v
     }
@@ -488,7 +488,7 @@ impl App {
                 let what = self.person_rows(id).get(sel).copied().unwrap_or("");
                 let Some((key, name, bot)) = s.players.get(&id).map(|p| (p.key.clone(), p.name.clone(), p.bot)) else { return };
                 if bot == 2 {
-                    return if sel == 0 { self.open_chat(true) } else { self.open_bag() };
+                    return if sel == 0 { self.open_chat(None) } else { self.open_bag() };
                 }
                 // what the world is told, it finds by the first part
                 let name = name.trim_end_matches(" (bot)").to_string();
@@ -497,14 +497,12 @@ impl App {
                     5 => self.ignore(&key, &name),
                     // these want a reason, and a moment's thought
                     _ if sel == 6 || what == "Ban them..." => {
-                        self.chat.input = format!("/{} {name} ", if sel == 6 { "report" } else { "ban" });
-                        self.open_chat(true);
+                        self.open_chat(Some(format!("/{} {name} ", if sel == 6 { "report" } else { "ban" })));
                     }
                     7 => self.send(C2S::Chat { text: format!("/mute {name} 60") }),
                     8 => self.send(C2S::Chat { text: format!("/kick {name}") }),
                     0 | 1 => {
-                        self.chat.input = format!("/{} {name} ", if sel == 0 { "msg" } else { "mail" });
-                        self.open_chat(true);
+                        self.open_chat(Some(format!("/{} {name} ", if sel == 0 { "msg" } else { "mail" })));
                     }
                     2 => self.open_bag(),
                     3 => self.befriend(key, name),

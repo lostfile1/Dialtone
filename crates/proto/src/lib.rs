@@ -220,6 +220,9 @@ pub struct Player {
     /// what stands before the name, by their rank here
     #[serde(default)]
     pub badge: Option<ranks::Badge>,
+    /// here for the chat only, and not standing anywhere
+    #[serde(default)]
+    pub away: bool,
 }
 
 pub const SPRITE_HEX: usize = 16 * 16 * 3 * 2;
@@ -276,7 +279,8 @@ pub struct Portal {
 /// 5: boards, guestbooks and doorbells.
 /// 6: pets, fishing, digging and growing, shelves, frames and home pages.
 /// 7: deleting and undoing, ranks.
-pub const PROTO: u32 = 7;
+/// 8: being there for the chat only.
+pub const PROTO: u32 = 8;
 fn first() -> u32 {
     1
 }
@@ -316,6 +320,9 @@ pub enum C2S {
         /// a program, not a person
         #[serde(default)]
         bot: bool,
+        /// only to talk and listen, without going in
+        #[serde(default)]
+        chat: bool,
     },
     /// While in step: something about the cabinet `id`.
     Cab { id: String, ask: cabinet::Ask },

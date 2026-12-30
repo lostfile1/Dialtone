@@ -90,7 +90,7 @@ impl Bot {
         format!("{} (bot)", self.name)
     }
     fn player(&self, world: &str) -> Player {
-        Player { id: self.id, name: self.title(), key: sha256_hex(format!("bot|{world}|{}", self.id).as_bytes()), x: self.x, y: self.y, look: self.look, held: None, sprite: None, bot: 2, badge: None }
+        Player { id: self.id, name: self.title(), key: sha256_hex(format!("bot|{world}|{}", self.id).as_bytes()), x: self.x, y: self.y, look: self.look, held: None, sprite: None, bot: 2, badge: None, away: false }
     }
     /// In one line, for the console.
     pub fn line(&self) -> String {

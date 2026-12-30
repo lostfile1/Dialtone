@@ -260,7 +260,7 @@ impl App {
     }
     /// It came. True if it was for a line of typing.
     pub fn paste_line(&mut self, win: Window, property: Atom) -> bool {
-        if win != self.win && win != self.chat.win {
+        if win != self.win {
             return false;
         }
         if property == x11rb::NONE {
@@ -268,10 +268,7 @@ impl App {
         }
         let Some(r) = self.ui.conn.get_property(true, win, property, AtomEnum::ANY, 0, 2048).ok().and_then(|c| c.reply().ok()) else { return true };
         let text: String = String::from_utf8_lossy(&r.value).trim().chars().map(|c| if c.is_control() { ' ' } else { c }).take(800).collect();
-        if win == self.chat.win {
-            self.chat.input.push_str(&text);
-            self.chat.input = self.chat.input.chars().take(900).collect();
-        } else if matches!(self.screen, Screen::Menu) {
+        if matches!(self.screen, Screen::Menu) {
             self.input = (std::mem::take(&mut self.input) + &text).chars().take(200).collect();
         }
         true

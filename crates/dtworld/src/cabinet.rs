@@ -373,10 +373,10 @@ impl App {
                         self.cab.lock_next = sel == 1;
                         // the world opens it for us once it has a name
                         self.cab.naming = true;
-                        self.chat.input = "/cabinet ".into();
+                        let typed: String = "/cabinet ".into();
                         self.cab.want = None;
                         self.say(pal::TITLE, "Give it a name.".into());
-                        return self.open_chat(true);
+                        return self.open_chat(Some(typed));
                     }
                     if let Some((id, _)) = self.cab.spare.get(sel - 2).cloned() {
                         self.send(C2S::CabinetPut { piece: self.cab.piece, id });

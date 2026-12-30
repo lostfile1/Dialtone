@@ -253,7 +253,7 @@ impl App {
         for p in &s.portals {
             dot(p.x, p.y, 3, pal::HOT);
         }
-        for p in s.players.values() {
+        for p in s.players.values().filter(|p| !p.away) {
             let friend = self.friends.iter().any(|f| f.key == p.key);
             dot(p.x, p.y, if p.id == s.you { 4 } else { 3 }, if p.id == s.you { pal::ACCENT } else if p.bot != 0 { ui.theme.title2 } else if friend { 0xff80c0 } else { pal::WHITE });
         }

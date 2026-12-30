@@ -1,5 +1,20 @@
 # What's new
 
+## 0.13.0
+
+**The chat is a program of its own.** It is in the Dial menu with its own icon, and no longer
+opens or closes with the World Browser.
+
+- Join the chat of any world without going in. Others see you as "(chat)", and nobody stands
+  there for you.
+- Be in several worlds at once, each in a tab.
+- With the World Browser open in the same world, both work together: Enter in the world goes
+  to the chat, and you are there only once.
+- Leave the world, and you stay in its chat until you close the tab or the window.
+
+Joining a chat without going in needs this version on the world's server too. On an older one,
+you are seen standing where people arrive.
+
 ## 0.12.0
 
 **Delete, undo and redo while building.** Press B, then X to delete what you click, Z to

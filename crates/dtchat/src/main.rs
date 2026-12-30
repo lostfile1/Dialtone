@@ -1,0 +1,869 @@
+//! dtchat - the chat. It joins worlds by itself, only to talk, or shows what
+//! is said where the world browser is. Each world is a tab.
+
+mod own;
+
+use dtnet::talk::{self, FromChat, ToChat};
+use dtui::{pal, Clip, Key, Res, Ui};
+use own::Own;
+use proto::*;
+use std::collections::{BTreeMap, HashMap};
+use std::io::{BufRead, BufReader};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use x11rb::connection::Connection;
+use x11rb::protocol::xproto::*;
+use x11rb::protocol::Event;
+
+const LOG_MAX: usize = 1000;
+const TYPED_MAX: usize = 900;
+const BAR: i32 = 32;
+
+/// Where a tab's words come from.
+enum From {
+    /// a world browser: which, and its window
+    Browser(u32, Window),
+    Own(Box<Own>),
+    /// on the way there
+    Coming,
+    Lost,
+}
+
+struct Tab {
+    name: String,
+    key: String,
+    addr: String,
+    from: From,
+    log: Vec<(u32, String)>,
+    people: Vec<String>,
+    /// something was said while another tab was in front
+    news: bool,
+    typed: String,
+    /// lines scrolled back from the newest
+    back: usize,
+}
+impl Tab {
+    fn new(name: String, key: String, addr: String, from: From) -> Tab {
+        Tab { name, key, addr, from, log: vec![], people: vec![], news: false, typed: String::new(), back: 0 }
+    }
+    fn say(&mut self, col: u32, text: String) {
+        self.log.push((col, text));
+        if self.log.len() > LOG_MAX {
+            self.log.drain(0..200);
+        }
+        self.news = true;
+    }
+}
+
+enum News {
+    Browser(u32, UnixStream),
+    Said(u32, ToChat),
+    BrowserGone(u32),
+    Joined(String, Result<(Own, String), String>),
+}
+
+struct App {
+    ui: Ui,
+    win: Window,
+    buf: Pixmap,
+    w: i32,
+    h: i32,
+    ident: Arc<Identity>,
+    tabs: Vec<Tab>,
+    at: usize,
+    browsers: HashMap<u32, UnixStream>,
+    ignored: BTreeMap<String, String>,
+    /// choosing a world to join: the list, which one, and an address typed
+    pick: Option<(Vec<(String, String)>, usize, String)>,
+    clip: Clip,
+    tx: Sender<News>,
+    title: String,
+    /// when we came up, until we are shown: a world browser that called us
+    /// says where it is, and we go beside it
+    fresh: Option<Instant>,
+}
+
+/// Wait for world browsers to call.
+fn listen(l: UnixListener, tx: Sender<News>) {
+    std::thread::spawn(move || {
+        for (n, s) in l.incoming().flatten().enumerate() {
+            let n = n as u32;
+            let Ok(rd) = s.try_clone() else { continue };
+            let _ = s.set_write_timeout(Some(Duration::from_millis(300)));
+            if tx.send(News::Browser(n, s)).is_err() {
+                return;
+            }
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                for l in BufReader::new(rd).lines().map_while(Result::ok) {
+                    if let Ok(m) = serde_json::from_str(&l) {
+                        let _ = tx.send(News::Said(n, m));
+                    }
+                }
+                let _ = tx.send(News::BrowserGone(n));
+            });
+        }
+    });
+}
+
+fn main() -> Res<()> {
+    let start = std::env::args().nth(1);
+    if start.as_deref().is_some_and(|a| a.starts_with('-')) {
+        eprintln!("usage: dtchat [HOST[:PORT][/KEY]]");
+        std::process::exit(2);
+    }
+    let path = talk::socket();
+    // one is enough: the one that is open comes to the front
+    if let Ok(mut s) = UnixStream::connect(&path) {
+        talk::send(&mut s, &ToChat::Raise { typed: start.map(|a| format!("/join {a}")) })?;
+        return Ok(());
+    }
+    if let Some(d) = path.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    let _ = std::fs::remove_file(&path);
+    let l = UnixListener::bind(&path)?;
+    let _ = std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o600));
+    let (tx, rx) = channel();
+    listen(l, tx.clone());
+
+    let ui = Ui::new()?;
+    let (w, h) = (460, 440);
+    let mask = EventMask::EXPOSURE | EventMask::KEY_PRESS | EventMask::BUTTON_PRESS | EventMask::STRUCTURE_NOTIFY | EventMask::FOCUS_CHANGE;
+    let win = ui.window(0, 0, w as u16, h as u16, pal::FACE, mask, false)?;
+    let del = ui.setup_app(win, "Chat");
+    let buf = ui.conn.generate_id()?;
+    ui.conn.create_pixmap(ui.depth, buf, win, w as u16, h as u16)?;
+    let keys = ui.keymap()?;
+    ui.watch_settings();
+    let ident = Arc::new(dtnet::identity()?);
+    let mut a = App { ui, win, buf, w, h, ident, tabs: vec![], at: 0, browsers: HashMap::new(), ignored: talk::ignored(), pick: None, clip: Clip::default(), tx, title: String::new(), fresh: Some(Instant::now()) };
+    let asked = start.is_some();
+    if let Some(s) = start {
+        a.join(&s);
+    }
+    let began = Instant::now();
+    let mut pinged = Instant::now();
+    let mut dirty = true;
+    let done = |path: &std::path::Path| {
+        let _ = std::fs::remove_file(path);
+        Ok(())
+    };
+    loop {
+        while let Some(ev) = a.ui.conn.poll_for_event()? {
+            dirty |= a.ui.settings_changed(&ev);
+            match ev {
+                Event::KeyPress(e) => {
+                    let st = u16::from(e.state);
+                    a.key(keys.lookup(e.detail, st), st & 4 != 0, st & 1 != 0, e.time);
+                    dirty = true;
+                }
+                Event::ButtonPress(e) => {
+                    a.press(e.event_x as i32, e.event_y as i32, e.detail);
+                    dirty = true;
+                }
+                Event::SelectionNotify(e) => {
+                    if let Some(t) = Clip::answer(&a.ui, &e) {
+                        let t: String = t.trim().chars().map(|c| if c.is_control() { ' ' } else { c }).take(800).collect();
+                        a.type_on(&t);
+                    }
+                    dirty = true;
+                }
+                Event::SelectionRequest(e) => a.clip.lend(&a.ui, &e),
+                Event::ConfigureNotify(e) if (e.width as i32, e.height as i32) != (a.w, a.h) => {
+                    (a.w, a.h) = (e.width as i32, e.height as i32);
+                    let _ = a.ui.conn.free_pixmap(a.buf);
+                    a.buf = a.ui.conn.generate_id()?;
+                    a.ui.conn.create_pixmap(a.ui.depth, a.buf, a.win, e.width.max(1), e.height.max(1))?;
+                    dirty = true;
+                }
+                Event::Expose(_) => dirty = true,
+                Event::ClientMessage(e) if e.data.as_data32()[0] == del => return done(&path),
+                _ => {}
+            }
+        }
+        dirty |= a.hear(&rx);
+        dirty |= a.pump();
+        if a.fresh.is_some_and(|t| t.elapsed() > Duration::from_millis(350) || !a.tabs.is_empty()) {
+            a.fresh = None;
+            a.ui.conn.map_window(win)?;
+        }
+        // nothing to show, and no world browser that has something
+        if a.tabs.is_empty() && a.pick.is_none() && !asked && began.elapsed() > Duration::from_millis(900) {
+            a.choose_world();
+            dirty = true;
+        }
+        if pinged.elapsed() > Duration::from_secs(120) {
+            pinged = Instant::now();
+            for t in &mut a.tabs {
+                if let From::Own(o) = &mut t.from {
+                    o.send(&C2S::Ping);
+                }
+            }
+        }
+        if dirty {
+            a.draw();
+            a.ui.flush();
+            dirty = false;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+impl App {
+    // ---- worlds ----
+    fn choose_world(&mut self) {
+        let last = self.tabs.get(self.at).map(|t| t.addr.clone()).or_else(|| dtui::setting("chatworld"));
+        let v = dtnet::bookmarks();
+        let i = v.iter().position(|b| Some(&b.0) == last.as_ref()).unwrap_or(0);
+        self.pick = Some((v, i, String::new()));
+    }
+    fn join(&mut self, typed: &str) {
+        let (world, _) = dtnet::split_place(typed.trim());
+        let (addr, key) = dtnet::parse_addr(&world);
+        self.pick = None;
+        if let Some(i) = self.tabs.iter().position(|t| t.addr == addr) {
+            self.at = i;
+            if !matches!(self.tabs[i].from, From::Lost) {
+                return;
+            }
+        } else {
+            let name = dtnet::bookmarks().into_iter().find(|b| b.0 == addr).map_or_else(|| dtnet::short_addr(&addr), |b| b.1);
+            self.tabs.push(Tab::new(name, String::new(), addr.clone(), From::Coming));
+            self.at = self.tabs.len() - 1;
+        }
+        dtui::set_setting("chatworld", &addr);
+        self.call(self.at, key);
+    }
+    fn call(&mut self, i: usize, key: Option<String>) {
+        let t = &mut self.tabs[i];
+        t.from = From::Coming;
+        let (tx, id, addr) = (self.tx.clone(), self.ident.clone(), t.addr.clone());
+        std::thread::spawn(move || {
+            let r = own::join(&addr, key.as_deref(), &id);
+            let _ = tx.send(News::Joined(addr, r));
+        });
+    }
+    fn close(&mut self, i: usize) {
+        if i < self.tabs.len() {
+            self.tabs.remove(i);
+            self.at = if self.at > i { self.at - 1 } else { self.at.min(self.tabs.len().saturating_sub(1)) };
+            if self.tabs.is_empty() {
+                self.choose_world();
+            }
+        }
+    }
+    fn front(&mut self, i: usize) {
+        self.at = i;
+        self.pick = None;
+    }
+
+    /// Next to the world if there is room, and as tall.
+    fn stand_beside(&self, win: Window) {
+        let ui = &self.ui;
+        let at = ui.conn.translate_coordinates(win, ui.root, 0, 0).ok().and_then(|c| c.reply().ok());
+        let size = ui.conn.get_geometry(win).ok().and_then(|c| c.reply().ok());
+        let (Some(at), Some(size)) = (at, size) else { return };
+        let (wx, wy, ww, wh) = (at.dst_x as i32, at.dst_y as i32, size.width as i32, size.height as i32);
+        let on = ui.free(ui.screen_at(wx + ww / 2, wy + wh / 2));
+        let x = wx + ww + 8;
+        let room = on.right() - x - 12;
+        let (x, w) = if room >= 280 { (x, room.min(460)) } else { ((on.right() - 352).max(on.x + 1), 340) };
+        let y = (wy - 28).clamp(on.y + 1, (on.bottom() - 200).max(on.y + 1));
+        let h = wh.min(on.bottom() - y - 36).max(160);
+        let _ = ui.conn.configure_window(self.win, &ConfigureWindowAux::new().x(x).y(y).width(w as u32).height(h as u32));
+    }
+
+    // ---- what comes in ----
+    fn hear(&mut self, rx: &Receiver<News>) -> bool {
+        let mut any = false;
+        while let Ok(n) = rx.try_recv() {
+            any = true;
+            match n {
+                News::Browser(n, mut s) => {
+                    let _ = talk::send(&mut s, &FromChat::Here { win: self.win });
+                    self.browsers.insert(n, s);
+                }
+                News::Said(n, m) => self.from_browser(n, m),
+                News::BrowserGone(n) => {
+                    self.browsers.remove(&n);
+                    self.stay(n);
+                }
+                News::Joined(addr, r) => {
+                    // a tab that a world browser took over, or that was closed
+                    let Some(i) = self.tabs.iter().position(|t| t.addr == addr && matches!(t.from, From::Coming)) else { continue };
+                    match r {
+                        Ok((o, name)) => {
+                            if let Some(j) = self.tabs.iter().position(|t| matches!(t.from, From::Browser(..)) && t.key == o.world_key) {
+                                self.tabs.remove(i);
+                                self.at = if j > i { j - 1 } else { j };
+                                continue;
+                            }
+                            let t = &mut self.tabs[i];
+                            (t.name, t.key, t.people) = (name, o.world_key.clone(), talk::here(o.players.values()));
+                            t.say(pal::TITLE, format!("You are in the chat of {}. You hear what is said outside there.", t.name));
+                            t.from = From::Own(Box::new(o));
+                            self.keep_world(i);
+                        }
+                        Err(e) => {
+                            let t = &mut self.tabs[i];
+                            t.from = From::Lost;
+                            t.people.clear();
+                            t.say(pal::HOT, format!("Could not get to {}: {e}. Enter tries again.", t.name).replace("..", "."));
+                        }
+                    }
+                }
+            }
+        }
+        any
+    }
+    /// A world we got to belongs in the list.
+    fn keep_world(&self, i: usize) {
+        let t = &self.tabs[i];
+        let mut b = dtnet::bookmarks();
+        match b.iter_mut().find(|b| b.0 == t.addr) {
+            Some(x) if x.1 == t.name => return,
+            Some(x) => x.1 = t.name.clone(),
+            None => b.push((t.addr.clone(), t.name.clone())),
+        }
+        dtnet::save_bookmarks(&b);
+    }
+    fn tab_of(&self, n: u32) -> Option<usize> {
+        self.tabs.iter().position(|t| matches!(t.from, From::Browser(m, _) if m == n))
+    }
+    /// The world browser has left: go on by ourselves.
+    fn stay(&mut self, n: u32) {
+        if let Some(i) = self.tab_of(n) {
+            self.tabs[i].say(pal::SHADE, "The world is closed. You are still in its chat.".into());
+            self.call(i, None);
+        }
+    }
+
+    fn from_browser(&mut self, n: u32, m: ToChat) {
+        match m {
+            ToChat::World { name, key, addr, win } => {
+                if self.fresh.is_some() {
+                    self.stand_beside(win);
+                }
+                let from = From::Browser(n, win);
+                // it moved on to another world, or we were there already
+                let i = self.tab_of(n).or_else(|| self.tabs.iter().position(|t| t.key == key || t.addr == addr));
+                match i {
+                    Some(i) => {
+                        // two tabs for one world: the other one goes
+                        if let Some(j) = self.tabs.iter().position(|t| t.key == key && !key.is_empty()).filter(|j| *j != i) {
+                            self.tabs.remove(j);
+                            let i = if j < i { i - 1 } else { i };
+                            self.at = i;
+                            let t = &mut self.tabs[i];
+                            (t.name, t.key, t.addr, t.from) = (name, key, addr, from);
+                        } else {
+                            let t = &mut self.tabs[i];
+                            (t.name, t.key, t.addr, t.from) = (name, key, addr, from);
+                        }
+                    }
+                    None => {
+                        self.tabs.push(Tab::new(name, key, addr, from));
+                        self.at = self.tabs.len() - 1;
+                    }
+                }
+                self.pick = None;
+                if let Some(t) = self.tab_of(n).map(|i| &self.tabs[i]) {
+                    dtui::set_setting("chatworld", &t.addr);
+                }
+            }
+            ToChat::Gone => self.stay(n),
+            ToChat::People { names } => {
+                if let Some(i) = self.tab_of(n) {
+                    self.tabs[i].people = names;
+                }
+            }
+            ToChat::Lines { lines } => {
+                if let Some(i) = self.tab_of(n) {
+                    for (c, l) in lines {
+                        self.tabs[i].say(c, l);
+                    }
+                }
+            }
+            ToChat::Raise { typed } => {
+                let ev = ClientMessageEvent::new(32, self.win, self.ui.atom("_NET_ACTIVE_WINDOW"), [1, x11rb::CURRENT_TIME, 0, 0, 0]);
+                let _ = self.ui.conn.send_event(false, self.ui.root, EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY, ev);
+                if let Some(i) = self.tab_of(n) {
+                    self.front(i);
+                }
+                match typed {
+                    Some(t) if t.starts_with("/join ") => self.join(&t[6..]),
+                    Some(t) => {
+                        if let Some(tab) = self.tabs.get_mut(self.at) {
+                            tab.typed = t.chars().take(TYPED_MAX).collect();
+                        }
+                    }
+                    None => {}
+                }
+            }
+        }
+    }
+
+    /// What our own connections say.
+    fn pump(&mut self) -> bool {
+        let mut any = false;
+        for i in 0..self.tabs.len() {
+            let mut msgs = vec![];
+            if let From::Own(o) = &self.tabs[i].from {
+                while let Ok(m) = o.rx.try_recv() {
+                    msgs.push(m);
+                    if msgs.len() > 300 {
+                        break;
+                    }
+                }
+            }
+            for m in msgs {
+                any = true;
+                match m {
+                    Some(m) => self.take_in(i, m),
+                    None => {
+                        let t = &mut self.tabs[i];
+                        t.from = From::Lost;
+                        t.people.clear();
+                        t.say(pal::HOT, "The connection to this world was lost. Enter tries again.".into());
+                        break;
+                    }
+                }
+            }
+        }
+        // what is in front has been seen
+        if let Some(t) = self.tabs.get_mut(self.at).filter(|_| self.pick.is_none()) {
+            t.news = false;
+        }
+        any
+    }
+    fn take_in(&mut self, i: usize, m: S2C) {
+        let mut tell = None;
+        let me = self.ident.public_hex();
+        let t = &mut self.tabs[i];
+        let From::Own(o) = &mut t.from else { return };
+        let line = match m {
+            S2C::Join { player } => {
+                let p = talk::honest(player);
+                let l = (p.key != me).then(|| (pal::SHADE, format!("{} {}", p.name, if p.away { "is in the chat." } else { "arrived." })));
+                o.players.insert(p.id, p);
+                l
+            }
+            S2C::Leave { id } if id != o.you => o.players.remove(&id).filter(|p| p.key != me).map(|p| (pal::SHADE, format!("{} left{}.", p.name, if p.away { " the chat" } else { "" }))),
+            S2C::Room { players, .. } => {
+                o.players = players.into_iter().map(|p| (p.id, talk::honest(p))).collect();
+                None
+            }
+            S2C::Badge { id, badge } => {
+                if let Some(p) = o.players.get_mut(&id) {
+                    p.badge = badge;
+                    *p = talk::honest(p.clone());
+                }
+                None
+            }
+            S2C::Chat { from, .. } if o.players.values().any(|p| p.name == from && self.ignored.contains_key(&p.key)) => None,
+            S2C::Chat { from, text, badge } => {
+                let (from, text) = (clean_text(&from, 30), clean_text(&text, 200));
+                let mine = o.players.get(&o.you).is_some_and(|p| p.name == from);
+                if !mine && talk::names(&text, &dtnet::nick()) {
+                    tell = Some((format!("{from} mentioned you"), text.clone()));
+                }
+                Some((pal::BLACK, talk::with_badge(badge.as_ref(), format!("<{from}> {text}"))))
+            }
+            S2C::Whisper { from_key, .. } if self.ignored.contains_key(&from_key) => None,
+            S2C::Whisper { from_key, from_name, data } => {
+                let name = dtnet::true_name(&from_name, &from_key);
+                Some(match pm_open(&self.ident, &from_key, &data) {
+                    Some((at, text)) => {
+                        let age = now().saturating_sub(at);
+                        let late = if age > 600 { format!(" (written {} min ago)", age / 60) } else { String::new() };
+                        tell = Some((format!("Message from {name}"), clean_text(&text, 200)));
+                        let l = format!("[from {name}]{late} {}", clean_text(&text, 1000));
+                        o.last_from = Some((from_key, name));
+                        (pal::HOT, l)
+                    }
+                    None => (pal::HOT, format!("A private message claiming to be from {name} did not check out, so it was ignored.")),
+                })
+            }
+            S2C::Ring { home, name, .. } => {
+                let name = clean_text(&name, 30);
+                tell = Some((format!("{name} is at your door"), format!("At {}. /letin lets them in.", clean_text(&home, 40))));
+                Some((pal::HOT, format!("{name} rings at {}. /letin {name} lets them in.", clean_text(&home, 40))))
+            }
+            S2C::Soon { text, .. } => Some((pal::TITLE, format!("Beginning soon, or now: {}", clean_text(&text, 200)))),
+            S2C::Info { text } => Some((pal::TITLE, clean_text(&text, 1000))),
+            S2C::Error { text } => Some((pal::HOT, clean_text(&text, 400))),
+            _ => None,
+        };
+        t.people = talk::here(o.players.values());
+        if let Some((c, l)) = line {
+            t.say(c, l);
+        }
+        if let Some((a, b)) = tell.filter(|_| self.ui.active_window() != self.win) {
+            self.ui.notify(&a, &b, dtui::Go::Window(self.win));
+        }
+    }
+
+    // ---- what the user says ----
+    fn enter(&mut self) {
+        let Some(t) = self.tabs.get_mut(self.at) else { return };
+        t.back = 0;
+        if matches!(t.from, From::Lost) {
+            let at = self.at;
+            return self.call(at, None);
+        }
+        if t.typed.trim().is_empty() || matches!(t.from, From::Coming) {
+            return;
+        }
+        let line = std::mem::take(&mut t.typed);
+        if let Some(a) = line.trim().strip_prefix("/join ") {
+            return self.join(&a.to_string());
+        }
+        match &t.from {
+            From::Browser(n, _) => {
+                if let Some(s) = self.browsers.get_mut(n) {
+                    let _ = talk::send(s, &FromChat::Line { text: line });
+                }
+            }
+            _ => self.run(line.trim()),
+        }
+    }
+    fn say(&mut self, col: u32, text: String) {
+        if let Some(t) = self.tabs.get_mut(self.at) {
+            t.say(col, text);
+        }
+    }
+    /// Someone here by the start of their name, or a friend.
+    fn person(&self, pat: &str) -> Result<(String, String), String> {
+        let pat = pat.to_lowercase();
+        let mut hits: Vec<(String, String)> = vec![];
+        if let Some(From::Own(o)) = self.tabs.get(self.at).map(|t| &t.from) {
+            hits.extend(o.players.values().map(|p| (p.key.clone(), p.name.clone())));
+        }
+        hits.extend(dtnet::friends().into_iter().map(|f| (f.key, f.name)));
+        let me = self.ident.public_hex();
+        hits.retain(|(k, n)| !pat.is_empty() && *k != me && n.to_lowercase().starts_with(&pat));
+        hits.sort();
+        hits.dedup_by(|a, b| a.0 == b.0);
+        match hits.len() {
+            1 => Ok(hits.remove(0)),
+            0 => Err(format!("No friend, and nobody here, is called \"{pat}\".")),
+            _ => Err(format!("Several people match \"{pat}\"; add the #key part.")),
+        }
+    }
+    fn send(&mut self, m: C2S) {
+        if let Some(From::Own(o)) = self.tabs.get_mut(self.at).map(|t| &mut t.from) {
+            o.send(&m);
+        }
+    }
+    fn whisper(&mut self, (key, name): (String, String), text: &str) {
+        match pm_seal(&self.ident, &key, text) {
+            Some(data) => {
+                self.send(C2S::Whisper { to_key: key, data });
+                self.say(pal::HOT, format!("[to {name}] {text}"));
+            }
+            None => self.say(pal::HOT, "That person's key is not usable.".into()),
+        }
+    }
+    /// What needs our key or our files is done here; the rest goes to the
+    /// world as it is.
+    fn run(&mut self, line: &str) {
+        let mut p = line.splitn(3, ' ');
+        let (verb, a, b) = (p.next().unwrap_or(""), p.next().unwrap_or("").to_string(), p.next().unwrap_or("").trim().to_string());
+        let who = |app: &App| app.person(&a);
+        let r = match verb {
+            "/msg" if !b.is_empty() => who(self).map(|w| self.whisper(w, &b)),
+            "/r" if !a.is_empty() => {
+                let last = match self.tabs.get(self.at).map(|t| &t.from) { Some(From::Own(o)) => o.last_from.clone(), _ => None };
+                last.ok_or_else(|| "Nobody has written to you yet.".to_string()).map(|w| self.whisper(w, format!("{a} {b}").trim()))
+            }
+            "/mail" if !b.is_empty() => who(self).and_then(|(key, name)| {
+                let data = pm_seal(&self.ident, &key, &b).ok_or("That person's key is not usable.")?;
+                self.send(C2S::MailSend { to_key: key.clone(), data });
+                let mut all = dtnet::letters();
+                all.push(dtnet::Letter { key, name, text: b.clone(), time: now(), world: self.tabs[self.at].name.clone(), sent: true, read: true });
+                let _ = dtnet::save_letters(&all);
+                Ok(())
+            }),
+            "/msg" | "/mail" => Err(format!("Usage: {verb} NAME TEXT")),
+            "/r" => Err("Usage: /r TEXT - answers the last private message.".into()),
+            "/friend" => who(self).map(|(key, name)| {
+                let mut f = dtnet::friends();
+                if f.iter().any(|f| f.key == key) {
+                    return self.say(pal::TITLE, format!("{name} is already a friend."));
+                }
+                f.push(dtnet::Friend { key, name: name.clone() });
+                dtnet::save_friends(&f);
+                self.say(pal::TITLE, format!("{name} is now a friend. They are not told."));
+            }),
+            "/ignore" if a.is_empty() => {
+                self.ignored = talk::ignored();
+                let l: Vec<&str> = self.ignored.values().map(String::as_str).collect();
+                let t = if l.is_empty() { "You ignore nobody. /ignore NAME does.".into() } else { format!("Ignored: {}", l.join(", ")) };
+                self.say(pal::TITLE, t);
+                Ok(())
+            }
+            "/ignore" => {
+                self.ignored = talk::ignored();
+                let old: Vec<(String, String)> = self.ignored.iter().filter(|(_, n)| n.to_lowercase().starts_with(&a.to_lowercase())).map(|(k, n)| (k.clone(), n.clone())).collect();
+                match &old[..] { [one] => Ok(one.clone()), _ => who(self) }.map(|(key, name)| {
+                    let on = self.ignored.remove(&key).is_none();
+                    if on {
+                        self.ignored.insert(key, name.clone());
+                    }
+                    talk::save_ignored(&self.ignored);
+                    self.say(pal::TITLE, if on { format!("You won't see {name} any more, in any world. /ignore again undoes it.") } else { format!("You can see {name} again.") });
+                })
+            }
+            "/invite" => {
+                let t = &self.tabs[self.at];
+                let to = if dtnet::split_addr(&t.addr).0.is_some() { t.addr.clone() } else { format!("{}/{}", t.addr, t.key) };
+                self.clip.copy(&self.ui, self.win, to.clone(), x11rb::CURRENT_TIME);
+                self.say(pal::TITLE, format!("Copied: {to}  Send it to someone; they paste it at \"Go to address\" in the World Browser."));
+                Ok(())
+            }
+            "/send" | "/portal" | "/wear" | "/page" | "/accept" | "/decline" => Err("For that, go into the world with the World Browser.".into()),
+            _ => {
+                self.send(C2S::Chat { text: line.to_string() });
+                Ok(())
+            }
+        };
+        if let Err(e) = r {
+            self.say(pal::HOT, e);
+        }
+    }
+
+    // ---- keys and mouse ----
+    fn type_on(&mut self, s: &str) {
+        let (t, most) = match (&mut self.pick, self.tabs.get_mut(self.at)) {
+            (Some(p), _) => (&mut p.2, 200),
+            (None, Some(t)) => (&mut t.typed, TYPED_MAX),
+            _ => return,
+        };
+        let room = most - t.chars().count().min(most);
+        t.extend(s.chars().take(room));
+    }
+    fn scroll(&mut self, by: i32) {
+        if let Some(t) = self.tabs.get_mut(self.at) {
+            t.back = (t.back as i32 + by).max(0) as usize;
+        }
+    }
+    fn key(&mut self, k: Key, ctrl: bool, shift: bool, time: u32) {
+        match k {
+            Key::Char('v' | 'V') if ctrl => return Clip::ask(&self.ui, self.win, time),
+            Key::Char('w' | 'W') if ctrl => return self.close(self.at),
+            Key::Char('t' | 'T') if ctrl => return self.choose_world(),
+            Key::Tab if self.tabs.len() > 1 => {
+                let n = self.tabs.len();
+                return self.front((self.at + if shift { n - 1 } else { 1 }) % n);
+            }
+            Key::Char(c) if !ctrl => return self.type_on(&c.to_string()),
+            _ => {}
+        }
+        if let Some((v, i, typed)) = &mut self.pick {
+            match k {
+                Key::Up => *i = i.saturating_sub(1),
+                Key::Down => *i = (*i + 1).min(v.len().saturating_sub(1)),
+                Key::Backspace => {
+                    typed.pop();
+                }
+                Key::Enter => {
+                    let to = if typed.trim().is_empty() { v.get(*i).map(|b| b.0.clone()) } else { Some(typed.clone()) };
+                    if let Some(a) = to {
+                        self.join(&a);
+                    }
+                }
+                Key::Escape if !self.tabs.is_empty() => self.pick = None,
+                _ => {}
+            }
+            return;
+        }
+        match k {
+            Key::Backspace => {
+                if let Some(t) = self.tabs.get_mut(self.at) {
+                    t.typed.pop();
+                }
+            }
+            Key::Enter => self.enter(),
+            // back to walking about
+            Key::Escape => {
+                if let Some(From::Browser(_, win)) = self.tabs.get(self.at).map(|t| &t.from) {
+                    let ev = ClientMessageEvent::new(32, *win, self.ui.atom("_NET_ACTIVE_WINDOW"), [1, x11rb::CURRENT_TIME, 0, 0, 0]);
+                    let _ = self.ui.conn.send_event(false, self.ui.root, EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY, ev);
+                }
+            }
+            Key::Up => self.scroll(1),
+            Key::Down => self.scroll(-1),
+            Key::PageUp => self.scroll(10),
+            Key::PageDown => self.scroll(-10),
+            _ => {}
+        }
+    }
+
+    /// Where each tab is: x and width. The last is the button for more.
+    fn bar(&self) -> Vec<(i32, i32)> {
+        let more = self.ui.text_w("Worlds...") + 18;
+        let room = self.w - 12 - more - 4;
+        let most = if self.tabs.is_empty() { 0 } else { room / self.tabs.len() as i32 - 4 };
+        let mut x = 6;
+        let mut v: Vec<(i32, i32)> = self.tabs.iter().map(|t| {
+            let w = (self.ui.text_w(&t.name) + 18 + 20).min(most).max(24);
+            x += w + 4;
+            (x - w - 4, w)
+        }).collect();
+        v.push((self.w - 6 - more, more));
+        v
+    }
+    fn press(&mut self, x: i32, y: i32, button: u8) {
+        match button {
+            4 => return self.scroll(3),
+            5 => return self.scroll(-3),
+            1 | 2 => {}
+            _ => return,
+        }
+        if y < BAR {
+            let bar = self.bar();
+            if let Some(i) = bar.iter().position(|b| x >= b.0 && x < b.0 + b.1) {
+                if i == self.tabs.len() {
+                    return self.choose_world();
+                }
+                // its cross, at the right
+                if button == 2 || x >= bar[i].0 + bar[i].1 - 20 {
+                    return self.close(i);
+                }
+                self.front(i);
+            }
+            return;
+        }
+        let ch = self.ui.ch as i32;
+        if let Some((v, i, _)) = &mut self.pick {
+            let n = (y - self::pick_top(ch)).div_euclid(ch + 8);
+            if n >= 0 && (n as usize) < v.len() && y < self.h - 2 * ch - 40 {
+                *i = n as usize;
+                let a = v[*i].0.clone();
+                self.join(&a);
+            }
+        }
+    }
+
+    // ---- looks ----
+    fn draw(&mut self) {
+        let title = match self.tabs.get(self.at) {
+            Some(t) if self.pick.is_none() => format!("{} - Chat", t.name),
+            _ => "Chat".into(),
+        };
+        if title != self.title {
+            self.ui.set_title(self.win, &title);
+            self.title = title;
+        }
+        let (ui, b, w, h) = (&self.ui, self.buf, self.w, self.h);
+        let (ch, cw) = (ui.ch as i32, ui.cw as i32);
+        ui.fill(b, pal::FACE, 0, 0, w, h);
+        let bar = self.bar();
+        for (i, t) in self.tabs.iter().enumerate() {
+            let (x, tw) = bar[i];
+            let on = i == self.at && self.pick.is_none();
+            ui.bevel(b, x, 4, tw, 25, !on, if on { pal::PAPER } else { pal::FACE });
+            let name = dtui::Ui::cut(&t.name, ((tw - 30) / cw).max(1) as usize);
+            ui.text(b, x + 7, 4 + (25 - ch) / 2, if t.news && !on { pal::HOT } else { pal::BLACK }, if on { pal::PAPER } else { pal::FACE }, &name);
+            ui.text(b, x + tw - 8 - cw, 4 + (25 - ch) / 2, pal::SHADE, if on { pal::PAPER } else { pal::FACE }, "x");
+        }
+        let more = bar[self.tabs.len()];
+        ui.button(b, more.0, 4, more.1, 25, "Worlds...", self.pick.is_some());
+        if self.pick.is_some() {
+            self.draw_pick();
+        } else {
+            self.draw_talk();
+        }
+        let _ = self.ui.conn.copy_area(b, self.win, self.ui.gc, 0, 0, 0, 0, w.max(1) as u16, h.max(1) as u16);
+    }
+
+    fn draw_pick(&self) {
+        let Some((v, sel, typed)) = &self.pick else { return };
+        let (ui, b, w, h) = (&self.ui, self.buf, self.w, self.h);
+        let ch = ui.ch as i32;
+        ui.text(b, 12, BAR + 8, pal::BLACK, pal::FACE, "Whose chat? You can talk there without going in.");
+        let top = pick_top(ch);
+        let bottom = h - 2 * ch - 40;
+        ui.bevel(b, 6, top - 4, w - 12, (bottom - top + 8).max(8), false, pal::PAPER);
+        if v.is_empty() {
+            ui.text(b, 16, top + 4, pal::SHADE, pal::PAPER, "No worlds yet. Type an address below.");
+        }
+        for (i, (addr, name)) in v.iter().enumerate().take(((bottom - top) / (ch + 8)).max(0) as usize) {
+            let y = top + i as i32 * (ch + 8);
+            let (bg, fg) = if i == *sel && typed.is_empty() { (ui.theme.title, 0xffffff) } else { (pal::PAPER, pal::BLACK) };
+            ui.fill(b, bg, 9, y, w - 18, ch + 8);
+            let at = dtnet::short_addr(addr);
+            ui.text(b, 16, y + 4, fg, bg, &dtui::Ui::cut(name, ((w - 60 - ui.text_w(&at)) / ui.cw as i32).max(4) as usize));
+            ui.text(b, w - 18 - ui.text_w(&at), y + 4, if bg == pal::PAPER { pal::SHADE } else { fg }, bg, &at);
+        }
+        let y = bottom + 12;
+        ui.text(b, 12, y + 5, pal::BLACK, pal::FACE, "Address:");
+        let fx = 12 + ui.text_w("Address: ");
+        ui.bevel(b, fx, y, w - fx - 6, ch + 10, false, pal::FIELD);
+        let room = ((w - fx - 20) / ui.cw as i32).max(4) as usize;
+        let t: Vec<char> = format!("{typed}_").chars().collect();
+        ui.text(b, fx + 7, y + 5, pal::BLACK, pal::FIELD, &t[t.len().saturating_sub(room)..].iter().collect::<String>());
+        ui.text(b, 12, h - ch - 5, pal::SHADE, pal::FACE, &dtui::hints(&["Enter: join", "Ctrl+V: paste", "Esc: back"], ((w - 24) / ui.cw as i32) as usize));
+    }
+
+    fn draw_talk(&mut self) {
+        let (b, w, h) = (self.buf, self.w, self.h);
+        let (ch, cw) = (self.ui.ch as i32, self.ui.cw as i32);
+        let per = ((w - 28) / cw).max(8) as usize;
+        let Some(t) = self.tabs.get_mut(self.at) else {
+            self.ui.text(b, 12, BAR + 8, pal::SHADE, pal::FACE, "Looking for a world...");
+            return;
+        };
+        let who = match &t.from {
+            From::Coming => format!("Going to {}...", t.name),
+            From::Lost => "Not connected.".into(),
+            _ => format!("Here: {}", t.people.join(", ")),
+        };
+        let mut here = dtui::wrap(&who, per);
+        here.truncate(2);
+        // the line being typed may wrap; show its last three rows
+        let typed = dtui::wrap(&format!("{}_", t.typed), per);
+        let typed = &typed[typed.len().saturating_sub(3)..];
+        let in_h = typed.len() as i32 * (ch + 2) + 8;
+        let top = BAR + 4 + here.len() as i32 * (ch + 2) + 4;
+        let log_h = (h - top - in_h - 14).max(ch + 10);
+        let rows = ((log_h - 10) / (ch + 2)).max(1) as usize;
+        let mut lines: Vec<(u32, String, Option<(usize, u32)>)> = vec![];
+        for (col, text) in &t.log {
+            let (text, mut badge) = talk::split_badge(text);
+            lines.extend(dtui::wrap(text, per).into_iter().map(|l| (*col, l, badge.take())));
+        }
+        t.back = t.back.min(lines.len().saturating_sub(rows));
+        let end = lines.len() - t.back;
+        let start = end.saturating_sub(rows);
+
+        let ui = &self.ui;
+        for (i, l) in here.iter().enumerate() {
+            ui.text(b, 12, BAR + 4 + i as i32 * (ch + 2), pal::BLACK, pal::FACE, l);
+        }
+        ui.bevel(b, 6, top, w - 12, log_h, false, pal::PAPER);
+        for (i, (col, text, badge)) in lines[start..end].iter().enumerate() {
+            let y = top + 5 + i as i32 * (ch + 2);
+            ui.text(b, 14, y, *col, pal::PAPER, text);
+            if let Some((n, col)) = badge {
+                ui.text(b, 14, y, *col, pal::PAPER, &text.chars().take(*n).collect::<String>());
+            }
+        }
+        if t.back > 0 {
+            let more = format!(" {} newer below ", t.back);
+            ui.text(b, w - 14 - ui.text_w(&more), top + log_h - ch - 4, pal::BLACK, ui.theme.accent, &more);
+        }
+        let iy = top + log_h + 6;
+        ui.bevel(b, 6, iy, w - 12, in_h, false, pal::FIELD);
+        for (i, l) in typed.iter().enumerate() {
+            ui.text(b, 14, iy + 4 + i as i32 * (ch + 2), pal::BLACK, pal::FIELD, l);
+        }
+    }
+}
+
+fn pick_top(ch: i32) -> i32 {
+    BAR + ch + 20
+}

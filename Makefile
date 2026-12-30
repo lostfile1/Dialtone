@@ -1,5 +1,5 @@
 PREFIX ?= /usr/local
-BINS = dtwm dtpanel dtworld dtfiles dtsettings dtmail dtdesk dtapps dtfurn dtnote dtpaint dtwidgets dtsaver dtsync dtcal dtbot dtlink dtshot dtblue dtopen
+BINS = dtwm dtpanel dtworld dtchat dtfiles dtsettings dtmail dtdesk dtapps dtfurn dtnote dtpaint dtwidgets dtsaver dtsync dtcal dtbot dtlink dtshot dtblue dtopen
 
 all:
 	cargo build --release

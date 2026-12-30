@@ -5,32 +5,12 @@ use super::*;
 use crate::lists::{Icon, List, Row};
 use proto::ranks::{View, COLORS, MAY, NAME_MAX, PREFIX_MAX};
 
-/// Stands before a badge in the log. Nothing anyone sends can hold it.
-const MARK: char = '\u{1}';
-
 #[derive(Default)]
 pub struct Ranks {
     list: Vec<View>,
     edit: bool,
     /// giving ranks to this person: their key and name
     who: Option<(String, String)>,
-}
-
-/// A line for the log with the badge first.
-pub fn with_badge(b: Option<&proto::ranks::Badge>, line: String) -> String {
-    match b.map(|b| (b.color as usize % COLORS.len(), b.plain())).filter(|b| !b.1.is_empty()) {
-        Some((c, t)) => format!("{MARK}{}[{t}] {line}", (b'a' + c as u8) as char),
-        None => line,
-    }
-}
-/// A line of the log as it is shown, and how many letters of it in which
-/// colour.
-pub fn split_badge(line: &str) -> (&str, Option<(usize, u32)>) {
-    let Some(rest) = line.strip_prefix(MARK) else { return (line, None) };
-    let c = rest.as_bytes().first().map_or(0, |b| b.wrapping_sub(b'a')) as usize % COLORS.len();
-    let rest = rest.get(1..).unwrap_or("");
-    let n = rest.find(']').map_or(0, |i| rest[..=i].chars().count());
-    (rest, Some((n, COLORS[c].1)))
 }
 
 impl App {
@@ -114,8 +94,7 @@ impl App {
     /// Let them type the rest.
     fn ask_rest(&mut self, text: String) {
         self.close_ranks();
-        self.chat.input = text;
-        self.open_chat(true);
+        self.open_chat(Some(text));
     }
     pub fn ranks_choose(&mut self, sel: usize) {
         if let Some((key, _)) = self.ranks.who.clone() {

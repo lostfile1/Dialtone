@@ -36,7 +36,7 @@ That takes away the house such worlds began with.
 |-----|------|
 | Arrows, or click | walk |
 | Click a person | message, letter, give, befriend |
-| Enter or `/` | go to the chat window (Esc comes back) |
+| Enter or `/` | go to the chat, or open it (Esc comes back) |
 | I | inventory |
 | Space | take what you are standing on; also fish, dig, water and pick, or look at a shelf |
 | F, M, E | friends, mail, explore |
@@ -76,6 +76,22 @@ Owner: all of these, and `/admin NAME`, `/rank`, `/name NAME`, `/homes`, `/homel
 `/unhome NAME`, `/endless`, `/drops` (let everyone drop files, not just where they may
 build). Item kinds: key, flower, gem, star, cup,
 book, disk, coin.
+
+### The chat
+
+![The chat beside a world](screenshot-chat.png)
+
+The chat is a program of its own: **Chat** in the Dial menu. In a world, Enter opens it or goes to
+it, and Esc comes back.
+
+- **Without the World Browser:** choose a world, or type its address. You hear and are heard by
+  those who are outside there, and are listed with "(chat)" after your name. Messages,
+  letters, friends, `/invite` and keeping order work; what needs you to be somewhere, such as
+  building, giving things or notes, doesn't.
+- **With it:** the chat shows the room you are in, and takes every command. When you leave the
+  world, you stay in its chat.
+- **Worlds...** (Ctrl+T) joins another in a new tab. Tab goes to the next one, and the cross or
+  Ctrl+W leaves. A name in red has something new. Closing the window leaves all of them.
 
 ### Ranks
 

@@ -6,7 +6,7 @@
 //! gave you kept in it as ordinary files.
 
 mod cabinet;
-mod chat;
+mod talk;
 mod club;
 mod desk;
 mod draw;
@@ -155,7 +155,7 @@ struct App {
     /// for noticing that Settings has changed something
     a_reload: Atom,
     furnish: furnish::Furnish,
-    chat: chat::Chat,
+    talk: talk::Talk,
     desk: desk::Desk,
     log: Vec<(u32, String)>,
     ranks: ranks::Ranks,
@@ -265,20 +265,7 @@ fn read_map(w: i32, h: i32, tiles: &str) -> Option<Vec<u8>> {
 }
 
 fn people(v: Vec<Player>) -> HashMap<u32, Player> {
-    v.into_iter().map(|p| (p.id, honest(p))).collect()
-}
-
-/// Take a player as the world describes them, but name them by their key.
-fn honest(mut p: Player) -> Player {
-    p.name = match p.bot {
-        // people can't have brackets in their names, so this can't be faked
-        0 => dtnet::true_name(&p.name, &p.key),
-        2 => clean_text(&p.name, 30),
-        _ => format!("{} (bot)", dtnet::true_name(&p.name, &p.key)),
-    };
-    p.badge = p.badge.filter(|_| p.bot != 2).map(|b| proto::ranks::Badge { text: b.plain(), color: b.color }).filter(|b| !b.text.is_empty());
-    p.sprite = p.sprite.filter(|s| sprite_ok(s));
-    p
+    v.into_iter().map(|p| (p.id, dtnet::talk::honest(p))).collect()
 }
 
 fn usage() -> ! {
@@ -363,7 +350,6 @@ fn main() -> Res<()> {
     ui.conn.map_window(win)?;
     ui.conn.change_window_attributes(ui.root, &ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE))?;
     let keys = ui.keymap()?;
-    let chat = chat::Chat::new(&ui, h)?;
     let desk = desk::Desk::new(&ui)?;
     let pages = pages::Pages::new(&ui)?;
     let furnish = furnish::Furnish::new(&ui, win)?;
@@ -371,7 +357,7 @@ fn main() -> Res<()> {
     let mut app = App {
         view: None,
         voice: voice::Voice::new(&keys), sky: sky::Sky::new(&ui, win)?, homes: Default::default(), boards: Default::default(), out: Default::default(), shelves: Default::default(), pages, newer: None, bye: None, leaving: None, tour: tour::Tour::default(), cab: cabinet::Cab::default(), addr: String::new(),
-        games: games::Games::new(&ui, &keys)?, sound: music::Sound::new(), a_reload: ui.atom("_DT_RELOAD"), chat, desk, furnish, ranks: Default::default(), log: vec![], alerts: vec![], heard: (0, Instant::now()), pos: (44, 58),
+        games: games::Games::new(&ui, &keys)?, sound: music::Sound::new(), a_reload: ui.atom("_DT_RELOAD"), talk: Default::default(), desk, furnish, ranks: Default::default(), log: vec![], alerts: vec![], heard: (0, Instant::now()), pos: (44, 58),
         ui, win, buf, w, h, ident, me, nick: dtnet::nick(), screen: Screen::Menu, bookmarks: dtnet::bookmarks(), friends: dtnet::friends(), whereabouts: vec![],
         share: dtui::setting("share").as_deref() == Some("on"), sel: 0, input: String::new(), msg: String::new(), frame: 0, look: Look::default(), sprite: None,
         picture_error: String::new(), tileset: None, holding: Holding::Nothing, overlay: Overlay::None, bag: Bag::default(), found: vec![], exploring: false, peeking: false,
@@ -412,7 +398,7 @@ fn main() -> Res<()> {
                         app.game_key(k)
                     } else if e.event == app.desk.win {
                         app.desk_key(k, st & 1 != 0, st & 4 != 0, e.time)
-                    } else if e.event == app.chat.win { app.chat_key(k, st & 4 != 0) } else { app.key(k, st & 4 != 0) }
+                    } else { app.key(k, st & 4 != 0) }
                 }
                 Event::ButtonPress(e) if e.event == app.games.win => {
                     if e.detail == 1 {
@@ -451,11 +437,6 @@ fn main() -> Res<()> {
                     }
                 }
                 Event::SelectionRequest(e) => app.lend_clipboard(e),
-                Event::ButtonPress(e) if e.event == app.chat.win => match e.detail {
-                    4 => app.scroll_chat(3),
-                    5 => app.scroll_chat(-3),
-                    _ => {}
-                },
                 Event::ButtonPress(e) => match e.detail {
                     1 => app.click(e.event_x as i32, e.event_y as i32),
                     3 if app.overlay == Overlay::None => app.lift(e.event_x as i32, e.event_y as i32),
@@ -463,7 +444,6 @@ fn main() -> Res<()> {
                     _ => {}
                 },
                 Event::ConfigureNotify(e) if e.window == app.desk.win => app.resize_desk(e.width as i32, e.height as i32)?,
-                Event::ConfigureNotify(e) if e.window == app.chat.win => app.resize_chat(e.width as i32, e.height as i32)?,
                 Event::ConfigureNotify(e) => {
                     // the window manager's own notices carry screen positions
                     if e.response_type & 0x80 != 0 {
@@ -478,9 +458,7 @@ fn main() -> Res<()> {
                     }
                 }
                 Event::ClientMessage(e) if e.data.as_data32()[0] == del => {
-                    if e.window == app.chat.win {
-                        app.close_chat();
-                    } else if e.window == app.pages.win {
+                    if e.window == app.pages.win {
                         app.close_page();
                     } else if e.window == app.games.win {
                         app.close_game();
@@ -493,6 +471,7 @@ fn main() -> Res<()> {
                 _ => {}
             }
         }
+        dirty |= app.mind_chat();
         dirty |= app.pump();
         dirty |= app.hear();
         app.walk();
@@ -514,12 +493,10 @@ fn main() -> Res<()> {
             let n = app.log.len();
             if n > 1000 {
                 app.log.drain(0..n - 800);
+                app.talk.sent = app.talk.sent.saturating_sub(n - 800);
             }
             app.heard = (app.log.len(), Instant::now());
             dirty = true;
-        }
-        if dirty {
-            app.draw_chat();
         }
         if last_peek.elapsed() > Duration::from_secs(120) {
             last_peek = Instant::now();
@@ -571,7 +548,6 @@ impl App {
         match met {
             Ok((s, owner)) => {
                 self.ui.set_title(self.win, &format!("{} - Dialtone", s.name));
-                self.ui.set_title(self.chat.win, &format!("Chat - {}", s.name));
                 self.log.push((pal::TITLE, format!("Arrived in {}.", s.name)));
                 if owner {
                     self.log.push((pal::TITLE, "You own this world. /help lists what you can do in it.".into()));
@@ -597,11 +573,6 @@ impl App {
                 self.sound.moved_on();
                 if matches!(self.screen, Screen::World(_)) {
                     self.sound_here(dtsound::Fx::Portal, 0.5);
-                }
-                // coming from the start screen, bring chat up beside the
-                // world; if you closed it while travelling, leave it closed
-                if matches!(self.screen, Screen::Menu) {
-                    self.open_chat(false);
                 }
                 self.screen = Screen::World(Box::new(s));
                 self.dress_world();
@@ -649,7 +620,6 @@ impl App {
         self.sound.moved_on();
         self.msg = why.into();
         self.set_tiles(None);
-        self.close_chat();
         self.ui.set_title(self.win, "Dialtone World Browser");
     }
 
@@ -716,7 +686,7 @@ impl App {
             return;
         }
         let at = self.ui.active_window();
-        let looking = at == self.win || at == self.chat.win;
+        let looking = at == self.win || self.talk.win == Some(at);
         for (title, text, go) in std::mem::take(&mut self.alerts) {
             // a game only raises one when its own window is out of mind
             if go == dtui::Go::Mail || go == dtui::Go::Window(self.games.win) || !looking {
@@ -727,7 +697,7 @@ impl App {
 
     /// Where a notice about chat should lead.
     fn talk_window(&self) -> dtui::Go {
-        dtui::Go::Window(if self.chat.open { self.chat.win } else { self.win })
+        dtui::Go::Window(self.talk.win.unwrap_or(self.win))
     }
 
     // ---- background work ----
@@ -916,15 +886,16 @@ impl App {
         let Screen::World(s) = &mut self.screen else { return None };
         match m {
             S2C::Join { player } => {
-                let player = honest(player);
-                if player.id != s.you {
-                    self.log.push((pal::SHADE, format!("{} arrived.", player.name)));
+                let player = dtnet::talk::honest(player);
+                // we may be in the chat as well
+                if player.id != s.you && player.key != self.me {
+                    self.log.push((pal::SHADE, format!("{} {}", player.name, if player.away { "is in the chat." } else { "arrived." })));
                 }
                 s.players.insert(player.id, player);
             }
             S2C::Leave { id } if id != s.you => {
-                if let Some(p) = s.players.remove(&id) {
-                    self.log.push((pal::SHADE, format!("{} left.", p.name)));
+                if let Some(p) = s.players.remove(&id).filter(|p| p.key != self.me) {
+                    self.log.push((pal::SHADE, format!("{} left{}.", p.name, if p.away { " the chat" } else { "" })));
                 }
             }
             S2C::Move { id, x, y } => {
@@ -970,11 +941,10 @@ impl App {
             S2C::Chat { from, text, badge } => {
                 // someone else saying our name
                 let mine = s.players.get(&s.you).is_some_and(|p| p.name == from);
-                let nick = self.nick.to_lowercase();
-                if !mine && text.to_lowercase().split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '-')).any(|w| w == nick) {
+                if !mine && dtnet::talk::names(&text, &self.nick) {
                     self.alerts.push((format!("{} mentioned you", clean_text(&from, 30)), clean_text(&text, 200), talk));
                 }
-                self.log.push((pal::BLACK, ranks::with_badge(badge.as_ref(), format!("<{}> {}", clean_text(&from, 30), clean_text(&text, 200)))));
+                self.log.push((pal::BLACK, dtnet::talk::with_badge(badge.as_ref(), format!("<{}> {}", clean_text(&from, 30), clean_text(&text, 200)))));
             }
             S2C::Tile { x, y, tile } => {
                 s.set_tile(x, y, tile);
@@ -1002,7 +972,7 @@ impl App {
             S2C::Badge { id, badge } => {
                 if let Some(p) = s.players.get_mut(&id) {
                     p.badge = badge;
-                    *p = honest(p.clone());
+                    *p = dtnet::talk::honest(p.clone());
                 }
             }
             S2C::Ranks { ranks, edit } => self.ranks_msg(ranks, edit),
@@ -1180,7 +1150,7 @@ impl App {
                 let to = match &self.screen {
                     Screen::World(s) => {
                         let who = a.to_lowercase();
-                        let hits: Vec<u32> = s.players.values().filter(|p| p.id != s.you && !who.is_empty() && p.name.to_lowercase().starts_with(&who)).map(|p| p.id).collect();
+                        let hits: Vec<u32> = s.players.values().filter(|p| p.id != s.you && !p.away && !who.is_empty() && p.name.to_lowercase().starts_with(&who)).map(|p| p.id).collect();
                         if hits.len() == 1 { Some(hits[0]) } else { None }
                     }
                     Screen::Menu => None,
@@ -1327,10 +1297,9 @@ impl App {
                     return;
                 }
                 match k {
-                    Key::Enter => self.open_chat(true),
+                    Key::Enter => self.open_chat(None),
                     Key::Char('/') => {
-                        self.chat.input = "/".into();
-                        self.open_chat(true);
+                        self.open_chat(Some("/".into()));
                     }
                     // step back one thing at a time: the piece in hand,
                     // then building, then the world
@@ -1539,7 +1508,7 @@ impl App {
         let (cx, cy) = self.camera(s);
         let (tx, ty) = ((x + cx).div_euclid(TS), (y + cy).div_euclid(TS));
         if y >= mh {
-            return self.open_chat(true);
+            return self.open_chat(None);
         }
         if s.build {
             let fx = furniture_button(&self.ui);
@@ -1570,7 +1539,7 @@ impl App {
             return self.send(C2S::SetTile { x: tx, y: ty, tile });
         }
         // people stand taller than their tile, so a click on the head counts
-        let person = s.players.values().filter(|p| p.id != s.you).find(|p| {
+        let person = s.players.values().filter(|p| p.id != s.you && !p.away).find(|p| {
             let (px, py) = (p.x * TS - cx, p.y * TS - cy);
             x >= px + 4 && x < px + 28 && y >= py - 6 && y < py + 31
         });

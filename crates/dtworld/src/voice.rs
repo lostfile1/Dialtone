@@ -24,13 +24,9 @@ pub struct Voice {
     deaf: bool,
 }
 
-fn path() -> PathBuf {
-    config_dir().join("ignored")
-}
-
 impl Voice {
     pub fn new(keys: &dtui::Keymap) -> Voice {
-        let ignored = std::fs::read_to_string(path()).unwrap_or_default().lines().filter_map(|l| l.split_once('\t')).map(|(k, n)| (k.to_string(), n.to_string())).collect();
+        let ignored = dtnet::talk::ignored();
         Voice { code: keys.keycode_for('v' as u32), ignored, deaf: dtui::setting("voices").as_deref() == Some("off"), ..Default::default() }
     }
     pub fn on(&self) -> bool {
@@ -192,8 +188,7 @@ impl App {
         if on {
             i.insert(key.into(), name.into());
         }
-        let text: String = i.iter().map(|(k, n)| format!("{k}\t{n}\n")).collect();
-        let _ = dtnet::write_file(&path(), &text);
+        dtnet::talk::save_ignored(i);
         self.say(pal::TITLE, if on { format!("You won't see or hear {name} any more, in any world. /ignore again undoes it.") } else { format!("You can see and hear {name} again.") });
     }
     /// `/ignore NAME`, or with no name the list.

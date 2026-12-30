@@ -399,6 +399,8 @@ impl Room {
     }
 }
 
+/// Where those are who are here for the chat only.
+const NOWHERE: (i32, i32) = (-49_900_000, -49_900_000);
 const BESIDE: [(i32, i32); 4] = [(0, 1), (0, -1), (1, 0), (-1, 0)];
 
 /// A player's outgoing queue, with a count of what is still waiting so one
@@ -965,6 +967,7 @@ impl State {
         if !self.have(room) {
             return;
         }
+        let (x, y) = if self.clients[&id].player.away { NOWHERE } else { (x, y) };
         self.leave_table(id);
         self.line_in(id);
         let old = self.clients[&id].room.clone();
@@ -1537,14 +1540,14 @@ fn serve(stream: TcpStream, state: Arc<Mutex<State>>, ident: Arc<Identity>, exch
     let world_eph = eph.public_hex();
     write_msg(&mut out, &S2C::Hello { world_key: world_key.clone(), nonce: my_nonce.clone(), eph: world_eph.clone(), sig: ident.sign(&world_msg(&client_nonce, &client_eph, &world_eph)) })?;
     let Some((mut sealer, mut opener)) = eph.session(&client_eph, &world_eph, false) else { return Ok(()) };
-    let (key, nick, sig, look, sprite, visible_to, quiet, sync, bot, ver) = match opener.recv(&mut rd)? {
+    let (key, nick, sig, look, sprite, visible_to, quiet, sync, bot, ver, chat) = match opener.recv(&mut rd)? {
         C2S::Post { key, sig } => {
             if !verify(&key, &post_msg(&my_nonce, &world_key, &client_eph, &world_eph), &sig) {
                 return Ok(());
             }
             return exchange.post(key, sealer, opener, &mut rd, out);
         }
-        C2S::Login { key, nick, sig, look, sprite, visible_to, quiet, sync, bot, ver } => (key, nick, sig, look, sprite, visible_to, quiet, sync, bot, ver),
+        C2S::Login { key, nick, sig, look, sprite, visible_to, quiet, sync, bot, ver, chat } => (key, nick, sig, look, sprite, visible_to, quiet, sync, bot, if chat { 1 } else { ver }, chat),
         C2S::Describe => {
             let about = {
                 let st = state.lock().unwrap();
@@ -1615,8 +1618,10 @@ fn serve(stream: TcpStream, state: Arc<Mutex<State>>, ident: Arc<Identity>, exch
             st.save();
             println!("world claimed by {key}");
         }
-        let (x, y) = st.world.rooms[MAIN].spawn_point();
-        let player = Player { id, name, key: key.clone(), x, y, look: look.clamped(), held: None, sprite: sprite.filter(|s| sprite_ok(s)), bot: bot as u8, badge: st.badge(&key) };
+        // who only talks stands nowhere anyone can go, and is told
+        // things as the first version was: in words
+        let (x, y) = if chat { NOWHERE } else { st.world.rooms[MAIN].spawn_point() };
+        let player = Player { id, name, key: key.clone(), x, y, look: look.clamped(), held: None, sprite: sprite.filter(|s| sprite_ok(s)), bot: bot as u8, badge: st.badge(&key), away: chat };
         let mut players = st.people_in(MAIN);
         players.push(player.clone());
         let r = &st.world.rooms[MAIN];
@@ -1642,14 +1647,18 @@ fn serve(stream: TcpStream, state: Arc<Mutex<State>>, ident: Arc<Identity>, exch
         println!("+ {}", player.name);
         let visible_to = visible_to.into_iter().take(500).collect();
         st.clients.insert(id, Client { tx, player, room: MAIN.into(), visible_to, desk: None, feeds: VecDeque::new(), table: None, spoke: None, listens: true, coin: None, lifted: None, pin: None, held_pin: None, shelf: None, held_shelf: None, sock: Some(stream.try_clone()?), place: ip, land_at: None, ver, ranks_open: false });
-        st.tell(id, &st.music_in(MAIN));
-        st.sky_for(id);
-        st.land_for(id);
-        st.show_hung(MAIN, Some(id));
+        if !chat {
+            st.tell(id, &st.music_in(MAIN));
+            st.sky_for(id);
+            st.land_for(id);
+            st.show_hung(MAIN, Some(id));
+        }
         st.came(id);
-        st.tell_news(id);
-        st.folk_see(id);
-        let mails = st.take_mail(&key);
+        if !chat {
+            st.tell_news(id);
+            st.folk_see(id);
+        }
+        let mails = if chat { vec![] } else { st.take_mail(&key) };
         if !mails.is_empty() {
             st.tell(id, &S2C::Mail { mails });
         }
@@ -1747,6 +1756,9 @@ fn serve(stream: TcpStream, state: Arc<Mutex<State>>, ident: Arc<Identity>, exch
 fn handle(st: &mut State, id: u32, key: &str, msg: C2S, last_move: &mut Instant) {
     let (px, py) = { let p = &st.clients[&id].player; (p.x, p.y) };
     if st.hushed(id, key, &msg) {
+        return;
+    }
+    if st.clients[&id].player.away && !matches!(msg, C2S::Chat { .. } | C2S::Whisper { .. } | C2S::MailSend { .. } | C2S::Ping) {
         return;
     }
     match msg {
@@ -2431,6 +2443,11 @@ fn command(st: &mut State, id: u32, is_owner: bool, cmd: &str) {
     if st.rank_command(id, key, verb, rest) {
         return;
     }
+    // from the chat alone, what needs no place to stand
+    const TALK: [&str; 7] = ["help", "report", "announce", "guest", "roommate", "letin", "bans"];
+    if st.clients[&id].player.away && !TALK.contains(&verb) && !console::WORKS.contains(&verb) {
+        return st.info(id, "For that, go into the world with the World Browser.");
+    }
     if st.order_command(id, key, verb, rest) {
         return;
     }
@@ -2469,6 +2486,7 @@ fn command(st: &mut State, id: u32, is_owner: bool, cmd: &str) {
         "go" => st.go_to(id, rest),
         "who" => {
             let names: Vec<String> = st.clients.values().filter(|c| c.sock.is_some()).map(|c| match st.home_of(&c.room) {
+                _ if c.player.away => format!("{} (chat)", c.player.name),
                 _ if c.room == MAIN => c.player.name.clone(),
                 // which home, only when everyone may know
                 Some((_, h)) if h.who != proto::homes::Who::Public && !staff => format!("{} (in a home)", c.player.name),

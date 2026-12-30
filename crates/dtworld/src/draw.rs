@@ -619,7 +619,7 @@ impl App {
             self.draw_icon(it.kind, x + 10, y + 9 - bob);
         }
         // people, drawn back to front
-        let mut people: Vec<&Player> = s.players.values().filter(|p| seen(p.x, p.y)).collect();
+        let mut people: Vec<&Player> = s.players.values().filter(|p| !p.away && seen(p.x, p.y)).collect();
         people.sort_by_key(|p| (p.y, p.id));
         let mut standing: Vec<&proto::furniture::Furn> = s.furniture.iter().filter(|f| seen(f.x, f.y) && !self.flat(f)).collect();
         standing.sort_by_key(|f| (self.foot(f), f.x));
@@ -747,7 +747,7 @@ impl App {
         let all: Vec<&str> = near.into_iter().chain(all.iter().copied()).collect();
         let hint = &dtui::hints(&all, per);
         match self.log.last().filter(|_| self.heard.1.elapsed() < FRESH) {
-            Some((col, text)) => ui.text(b, 10, mh + 5, *col, pal::FACE, &dtui::Ui::cut(ranks::split_badge(text).0, per)),
+            Some((col, text)) => ui.text(b, 10, mh + 5, *col, pal::FACE, &dtui::Ui::cut(dtnet::talk::split_badge(text).0, per)),
             None => ui.text(b, 10, mh + 5, pal::SHADE, pal::FACE, hint),
         }
         self.draw_mic();
