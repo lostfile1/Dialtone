@@ -37,6 +37,9 @@ pub enum Overlay {
     CabOld(String, usize),
     CabPeople(usize),
     CabAdd(usize),
+    /// the ranks of this world, or those of one person; and one of them
+    Ranks(usize),
+    Rank(String, usize),
     /// the furniture picker, which draws itself
     Furnish,
 }
@@ -186,6 +189,8 @@ impl App {
                 empty: "Nothing here.",
                 foot: vec!["Enter: hold up / open folder   Backspace: up   Esc: close", "G: give   D: drop a copy here   J: into the jukebox   O: open"],
             },
+            Overlay::Ranks(sel) => self.ranks_list(*sel),
+            Overlay::Rank(n, sel) => self.rank_list(n, *sel),
             Overlay::GiveTo(sel) => List {
                 title: format!("Give {} to...", self.bag_name()),
                 rows: self.others().into_iter().map(|(_, n)| row(n, String::new(), Icon::None)).collect(),
@@ -291,7 +296,13 @@ impl App {
             v.push(if s.players.get(&id).is_some_and(|p| self.voice.ignores(&p.key)) { "Stop ignoring them" } else { "Ignore them" });
             v.push("Report them...");
             if s.staff {
-                v.extend(["Mute them for an hour", "Put them out", "Ban them..."]);
+                v.extend(["Mute them for an hour", "Put them out"]);
+            }
+            if s.bans {
+                v.push("Ban them...");
+            }
+            if s.ranks {
+                v.push("Their rank...");
             }
         }
         v
@@ -316,7 +327,7 @@ impl App {
     fn set_sel(&mut self, i: usize) {
         match &mut self.overlay {
             Overlay::Bag => self.bag.sel = i,
-            Overlay::GiveTo(s) | Overlay::Person(_, s) | Overlay::Friends(s) | Overlay::Explore(s) | Overlay::Jukebox(s) | Overlay::Homes(s) | Overlay::Pin(s) | Overlay::House(s) | Overlay::Bell(s) | Overlay::Finds(s) | Overlay::Shelf(s) | Overlay::ShelfPut(s) | Overlay::Cabinet(s) | Overlay::CabOld(_, s) | Overlay::CabPeople(s) | Overlay::CabAdd(s) => *s = i,
+            Overlay::GiveTo(s) | Overlay::Person(_, s) | Overlay::Friends(s) | Overlay::Explore(s) | Overlay::Jukebox(s) | Overlay::Homes(s) | Overlay::Pin(s) | Overlay::House(s) | Overlay::Bell(s) | Overlay::Finds(s) | Overlay::Shelf(s) | Overlay::ShelfPut(s) | Overlay::Cabinet(s) | Overlay::CabOld(_, s) | Overlay::CabPeople(s) | Overlay::CabAdd(s) | Overlay::Ranks(s) | Overlay::Rank(_, s) => *s = i,
             Overlay::None | Overlay::Wardrobe(_) | Overlay::Furnish | Overlay::Welcome | Overlay::Map | Overlay::Picture | Overlay::Plan(_) => {}
         }
     }
@@ -326,6 +337,9 @@ impl App {
         let g = self.list_box(&l);
         let top_y = g.y - self.ui.ch as i32 - 14;
         if x < g.x || x >= g.x + g.w || y < top_y || y >= top_y + g.full_h {
+            if matches!(self.overlay, Overlay::Ranks(_) | Overlay::Rank(..)) {
+                return self.close_ranks();
+            }
             if matches!(self.overlay, Overlay::Pin(_)) {
                 return self.close_board();
             }
@@ -357,8 +371,10 @@ impl App {
             Key::Enter if n > 0 => self.choose(),
             Key::Escape if self.overlay == Overlay::Picture || matches!(self.overlay, Overlay::Shelf(_)) => self.close_shelf(),
             Key::Escape if matches!(self.overlay, Overlay::ShelfPut(_)) && self.shelf_is_frame() => self.close_shelf(),
+            Key::Escape if matches!(self.overlay, Overlay::Ranks(_)) => self.close_ranks(),
             Key::Escape => {
                 self.overlay = match self.overlay {
+                    Overlay::Rank(..) => Overlay::Ranks(0),
                     Overlay::ShelfPut(_) => Overlay::Shelf(0),
                     Overlay::GiveTo(_) => Overlay::Bag,
                     Overlay::CabOld(..) | Overlay::CabPeople(_) => Overlay::Cabinet(0),
@@ -410,6 +426,7 @@ impl App {
                 }
             }
             (Overlay::Bag, 'i') => self.overlay = Overlay::None,
+            (Overlay::Ranks(_), c) => self.ranks_char(c, sel),
             (Overlay::Jukebox(_), c) => self.jukebox_char(c, sel),
             (Overlay::Shelf(_) | Overlay::Picture, c) => self.shelf_char(c, sel),
             (Overlay::Finds(_), 'c') => self.overlay = Overlay::None,
@@ -468,6 +485,7 @@ impl App {
             Overlay::Person(id, sel) => {
                 self.overlay = Overlay::None;
                 let Screen::World(s) = &self.screen else { return };
+                let what = self.person_rows(id).get(sel).copied().unwrap_or("");
                 let Some((key, name, bot)) = s.players.get(&id).map(|p| (p.key.clone(), p.name.clone(), p.bot)) else { return };
                 if bot == 2 {
                     return if sel == 0 { self.open_chat(true) } else { self.open_bag() };
@@ -475,9 +493,10 @@ impl App {
                 // what the world is told, it finds by the first part
                 let name = name.trim_end_matches(" (bot)").to_string();
                 match sel {
+                    _ if what == "Their rank..." => self.open_ranks(Some((key, name))),
                     5 => self.ignore(&key, &name),
                     // these want a reason, and a moment's thought
-                    6 | 9 => {
+                    _ if sel == 6 || what == "Ban them..." => {
                         self.chat.input = format!("/{} {name} ", if sel == 6 { "report" } else { "ban" });
                         self.open_chat(true);
                     }
@@ -503,6 +522,8 @@ impl App {
                     }
                 }
             }
+            Overlay::Ranks(sel) => self.ranks_choose(sel),
+            Overlay::Rank(n, sel) => self.rank_choose(n, sel),
             Overlay::Jukebox(sel) => self.jukebox_choose(sel),
             Overlay::Homes(sel) => self.homes_choose(sel),
             Overlay::Pin(sel) => self.board_choose(sel),

@@ -90,7 +90,7 @@ impl Bot {
         format!("{} (bot)", self.name)
     }
     fn player(&self, world: &str) -> Player {
-        Player { id: self.id, name: self.title(), key: sha256_hex(format!("bot|{world}|{}", self.id).as_bytes()), x: self.x, y: self.y, look: self.look, held: None, sprite: None, bot: 2 }
+        Player { id: self.id, name: self.title(), key: sha256_hex(format!("bot|{world}|{}", self.id).as_bytes()), x: self.x, y: self.y, look: self.look, held: None, sprite: None, bot: 2, badge: None }
     }
     /// In one line, for the console.
     pub fn line(&self) -> String {
@@ -115,7 +115,7 @@ impl State {
         self.world.folk.iter().filter(|b| b.room == room).map(|b| b.player(&w)).collect()
     }
     fn bot_says(&self, b: &Bot, to: Option<u32>, text: &str) {
-        let m = S2C::Chat { from: b.title(), text: clean_text(text, 200) };
+        let m = S2C::Chat { from: b.title(), text: clean_text(text, 200), badge: None };
         match to {
             Some(id) => self.tell(id, &m),
             None => self.cast(&b.room, &m),

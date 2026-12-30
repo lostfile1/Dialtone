@@ -349,12 +349,12 @@ impl Here {
 
     fn news(&mut self, m: S2C, id: &Identity, world: &str) -> Result<Option<Value>, String> {
         Ok(match m {
-            S2C::Chat { from, text } => {
+            S2C::Chat { from, text, badge } => {
                 let p = self.people.values().find(|p| p.name == from);
                 if p.is_some_and(|p| p.id == self.you) {
                     return Ok(None);
                 }
-                Some(json!({"event": "chat", "from": p.map_or(clean_text(&from, 30), shown), "key": p.map(|p| p.key.clone()), "id": p.map(|p| p.id), "bot": p.is_some_and(|p| p.bot != 0), "text": clean_text(&text, 200)}))
+                Some(json!({"event": "chat", "from": p.map_or(clean_text(&from, 30), shown), "key": p.map(|p| p.key.clone()), "id": p.map(|p| p.id), "bot": p.is_some_and(|p| p.bot != 0), "rank": badge.map(|b| b.plain()), "text": clean_text(&text, 200)}))
             }
             S2C::Whisper { from_key, from_name, data } => pm_open(id, &from_key, &data).map(|(_, t)| json!({"event": "whisper", "from": dtnet::true_name(&from_name, &from_key), "key": from_key, "text": clean_text(&t, 1000)})),
             S2C::Join { player } => {

@@ -5,6 +5,7 @@
 
 mod backup;
 mod build;
+mod ranks;
 mod cabinets;
 mod club;
 mod console;
@@ -274,8 +275,10 @@ struct World {
     #[serde(default)]
     demo: bool,
     owner: Option<String>,
-    /// keys that may make a home, when not everyone may
     #[serde(default)]
+    ranks: ranks::Ranks,
+    /// from before there were ranks
+    #[serde(default, skip_serializing)]
     builders: Vec<String>,
     /// keys refused at the door
     #[serde(default)]
@@ -463,6 +466,8 @@ struct Client {
     place: IpAddr,
     /// the square of land they were last sent the surroundings of
     land_at: Option<(i32, i32)>,
+    /// looking at the list of ranks
+    ranks_open: bool,
 }
 
 /// A file being relayed between two players. The world only sees sealed
@@ -1062,7 +1067,7 @@ fn behind(side: (i32, i32)) -> (Room, (i32, i32)) {
 fn new_world() -> World {
     let (w, h) = (40, 30);
     let mut world = World {
-        format: FORMAT, name: "A New World".into(), things: BTreeMap::new(), rooms: BTreeMap::new(), places: BTreeMap::new(), houses: vec![], village: None, closed: vec![], fresh: true, demo: false, owner: None, builders: vec![], bans: vec![], mail: vec![], scores: vec![], tracks: vec![], retired: HashSet::new(), open_drops: false, homes: false, order: Default::default(), sky: Default::default(), folk: vec![],
+        format: FORMAT, name: "A New World".into(), things: BTreeMap::new(), rooms: BTreeMap::new(), places: BTreeMap::new(), houses: vec![], village: None, closed: vec![], fresh: true, demo: false, owner: None, builders: vec![], ranks: Default::default(), bans: vec![], mail: vec![], scores: vec![], tracks: vec![], retired: HashSet::new(), open_drops: false, homes: false, order: Default::default(), sky: Default::default(), folk: vec![],
         tileset: None, w: 0, h: 0, tiles: String::new(), portals: vec![], items: vec![],
     };
     world.rooms.insert(MAIN.into(), Room::new(w, h, default_map(w, h)));
@@ -1365,6 +1370,7 @@ fn main() {
         Some(p) => world.tileset = Some(read_tileset(p).unwrap_or_else(|e| die(format!("can't use {p}: {e}")))),
         None => {}
     }
+    world.ranks.begin(&mut world.order.helpers, &mut world.builders);
     let reach_file = data.with_extension("reach");
     let (ctl_file, web_file) = (data.with_extension("ctl"), data.with_extension("webkey"));
     let ident = Arc::new(Identity::load_or_create(&world_key).unwrap_or_else(|e| die(format!("world key: {e}"))));
@@ -1610,7 +1616,7 @@ fn serve(stream: TcpStream, state: Arc<Mutex<State>>, ident: Arc<Identity>, exch
             println!("world claimed by {key}");
         }
         let (x, y) = st.world.rooms[MAIN].spawn_point();
-        let player = Player { id, name, key: key.clone(), x, y, look: look.clamped(), held: None, sprite: sprite.filter(|s| sprite_ok(s)), bot: bot as u8 };
+        let player = Player { id, name, key: key.clone(), x, y, look: look.clamped(), held: None, sprite: sprite.filter(|s| sprite_ok(s)), bot: bot as u8, badge: st.badge(&key) };
         let mut players = st.people_in(MAIN);
         players.push(player.clone());
         let r = &st.world.rooms[MAIN];
@@ -1635,7 +1641,7 @@ fn serve(stream: TcpStream, state: Arc<Mutex<State>>, ident: Arc<Identity>, exch
         st.cast(MAIN, &S2C::Join { player: player.clone() });
         println!("+ {}", player.name);
         let visible_to = visible_to.into_iter().take(500).collect();
-        st.clients.insert(id, Client { tx, player, room: MAIN.into(), visible_to, desk: None, feeds: VecDeque::new(), table: None, spoke: None, listens: true, coin: None, lifted: None, pin: None, held_pin: None, shelf: None, held_shelf: None, sock: Some(stream.try_clone()?), place: ip, land_at: None, ver });
+        st.clients.insert(id, Client { tx, player, room: MAIN.into(), visible_to, desk: None, feeds: VecDeque::new(), table: None, spoke: None, listens: true, coin: None, lifted: None, pin: None, held_pin: None, shelf: None, held_shelf: None, sock: Some(stream.try_clone()?), place: ip, land_at: None, ver, ranks_open: false });
         st.tell(id, &st.music_in(MAIN));
         st.sky_for(id);
         st.land_for(id);
@@ -1784,7 +1790,8 @@ fn handle(st: &mut State, id: u32, key: &str, msg: C2S, last_move: &mut Instant)
                 command(st, id, st.is_owner(key), cmd);
             } else if !text.is_empty() {
                 let from = st.clients[&id].player.name.clone();
-                st.cast_from(id, &S2C::Chat { from, text: text.clone() });
+                let badge = st.clients[&id].player.badge.clone();
+                st.cast_from(id, &S2C::Chat { from, text: text.clone(), badge });
                 st.folk_hear(id, &text);
             }
         }
@@ -1817,9 +1824,15 @@ fn handle(st: &mut State, id: u32, key: &str, msg: C2S, last_move: &mut Instant)
         C2S::SetTile { x, y, tile } => st.set_tile(id, x, y, tile),
         C2S::Delete { x, y } => st.delete_at(id, x, y),
         C2S::Undo { again } => st.undo(id, again),
+        C2S::Ranks { on } => {
+            st.clients.get_mut(&id).unwrap().ranks_open = on;
+            if on {
+                st.show_ranks(id);
+            }
+        }
         C2S::SetPortal { addr, label, key: far_key } => {
-            if !st.is_admin(key) {
-                return st.info(id, "Only the world's owner and admins can do that.");
+            if !st.may(key, "places") {
+                return st.info(id, "Your rank here doesn't allow that.");
             }
             let addr = clean_text(&addr, 100);
             let far_key = far_key.filter(|k| unhex(k).is_some_and(|b| b.len() == 32));
@@ -2128,7 +2141,7 @@ fn handle(st: &mut State, id: u32, key: &str, msg: C2S, last_move: &mut Instant)
         }
         C2S::DropFile { name, size } => {
             let no = |st: &State, why: &str| st.tell(id, &S2C::DropEnd { why: why.into() });
-            if !st.world.open_drops && !st.builds_here(id) {
+            if !st.may(key, "files") && !st.builds_here(id) {
                 return no(st, "in this world you can drop files only where you may build");
             }
             if st.uploads.contains_key(&id) {
@@ -2415,8 +2428,9 @@ fn command(st: &mut State, id: u32, is_owner: bool, cmd: &str) {
     let rest = parts.next().unwrap_or("").trim();
     let (px, py) = { let p = &st.clients[&id].player; (p.x, p.y) };
     const OWNER_ONLY: [&str; 6] = ["endless", "homelist", "unhome", "drops", "homes", "name"];
-    // what makes up the world outside
-    const ADMINS: [&str; 15] = ["square", "warp", "nobuild", "time", "weather", "roof", "grow", "land", "announce", "unportal", "builder", "builders", "item", "door", "rooms"];
+    if st.rank_command(id, key, verb, rest) {
+        return;
+    }
     if st.order_command(id, key, verb, rest) {
         return;
     }
@@ -2424,19 +2438,27 @@ fn command(st: &mut State, id: u32, is_owner: bool, cmd: &str) {
     if OWNER_ONLY.contains(&verb) && !is_owner {
         return st.info(id, "Only the world's owner can do that.");
     }
-    let (admin, at_home) = (is_owner || st.is_admin(key), st.home_of(&st.clients[&id].room).is_some());
-    if ADMINS.contains(&verb) && !admin {
-        return st.info(id, "Only the world's owner and admins can do that.");
+    let need = match verb {
+        "square" | "nobuild" | "roof" | "grow" | "land" | "unportal" | "door" | "rooms" => "places",
+        "time" | "weather" => "sky",
+        "warp" => "warp",
+        "announce" => "announce",
+        "item" => "items",
+        _ => "",
+    };
+    if !need.is_empty() && !st.may(key, need) {
+        return st.info(id, "Your rank here doesn't allow that.");
     }
+    let (places, at_home) = (st.may(key, "places"), st.home_of(&st.clients[&id].room).is_some());
     if !is_owner && at_home && matches!(verb, "roof" | "item" | "door" | "grow" | "unportal") && !st.builds_here(id) {
         return st.info(id, st.why_not(id));
     }
     // in a home it is up to whoever it belongs to
-    let owns = is_owner || st.home_of(&st.clients[&id].room).map_or(admin, |(_, h)| h.owner == key);
+    let owns = is_owner || st.home_of(&st.clients[&id].room).map_or(places, |(_, h)| h.owner == key);
     // and a guest over the rooms they made there
     let made = verb == "undoor" && { let c = &st.clients[&id]; st.world.rooms[&c.room].doors.iter().filter(|d| (d.x - c.player.x).abs() + (d.y - c.player.y).abs() <= 1).any(|d| st.home_of(&d.to).is_some_and(|(_, h)| h.rooms[&d.to].by.as_ref().is_some_and(|b| b.0 == key))) };
     if matches!(verb, "keeper" | "undoor") && !owns && !made {
-        return st.info(id, "Only the world's owner and admins can do that, or in a home whoever it belongs to.");
+        return st.info(id, "Your rank here doesn't allow that. In a home, it is up to whoever it belongs to.");
     }
     match verb {
         "home" | "guest" | "roommate" | "room" | "stairs" | "homelist" | "unhome" => st.home_command(id, key, verb, rest),
@@ -2458,14 +2480,14 @@ fn command(st: &mut State, id: u32, is_owner: bool, cmd: &str) {
             st.info(id, "Homes: /home (make one, or change yours)  /room NAME (a door in the wall beside you, to a new room)  /stairs up, /stairs down (to a new level)  /guest NAME (who may come in)  /roommate NAME (who may make rooms in it)  /go NAME (straight there)  /knock HOME (rings its bell)  /letin NAME  /start  - H lists all homes");
             st.info(id, "Anyone: /who  /msg NAME TEXT  /mail NAME TEXT  /friend NAME  /send NAME FILE  /accept  /decline  /pickup  /ignore NAME  /report NAME WHAT  /page HOME (read a home's page)  /wear (put on the theme or cursor you just took)");
             st.info(id, "Where you may build: B, then Z to undo and X to delete  /note TEXT  /board NAME  /doc NAME  /share (let everyone edit the one you stand on)  /cabinet NAME  /calendar NAME  /bot NAME (someone to talk to; /bot help)");
-            if admin {
-                st.info(id, "Admins: /builder NAME (lets them make a home)  /builders  /keeper NAME (lets them build in the room you are in)  /nobuild TILES  /square  /warp X Y");
+            if places {
+                st.info(id, "Admins: /builder NAME (lets them make a home)  /keeper NAME (lets them build in the room you are in)  /nobuild TILES  /square  /warp X Y");
                 st.info(id, "Admins: /door ROOM  /undoor  /rooms  /portal ADDR LABEL  /unportal  /item KIND NAME");
                 st.info(id, "Admins: /land NAME WIDTH HEIGHT (a new place outdoors)  /grow WIDTH HEIGHT  /time  /weather  /roof (open sky or not, for this room)  /announce TEXT");
             }
             if is_owner {
                 st.info(id, "Owner: /homes (may everyone make homes, or only builders?)  /homelist  /unhome NAME  /endless  /name NAME  /drops");
-                st.info(id, "Owner: /admin NAME (lets them change the world outside, and keep order)  /admins  /helper NAME (lets them only keep order)  /helpers  /voices (on or off)  /backup  /backups");
+                st.info(id, "Owner: /admin NAME (lets them change the world outside, and keep order)  /helper NAME (lets them only keep order)  /ranks (all ranks)  /rank (make and change them, and their prefixes)  /voices (on or off)  /backup  /backups");
             }
             if staff {
                 st.info(id, "Keeping order: /mute NAME MINUTES WHY  /unmute NAME  /mutes  /kick NAME WHY  /ban NAME WHY  /unban NAME  /bans  /newcomers  /log");
@@ -2682,32 +2704,6 @@ fn command(st: &mut State, id: u32, is_owner: bool, cmd: &str) {
             st.world.open_drops = !st.world.open_drops;
             st.save();
             st.info(id, if st.world.open_drops { "Anyone can drop files here now." } else { "Files can be dropped only where one may build now." });
-        }
-        "builder" => match st.find(rest) {
-            Ok(who) => {
-                let (k, n) = { let p = &st.clients[&who].player; (p.key.clone(), p.name.clone()) };
-                let now = if st.world.builders.contains(&k) {
-                    st.world.builders.retain(|b| *b != k);
-                    false
-                } else {
-                    st.world.builders.push(k.clone());
-                    true
-                };
-                st.save();
-                st.tell(who, &st.role(who));
-                if let Some(t) = st.clients[&who].desk.clone() {
-                    st.seats(&t);
-                }
-                st.info(id, &format!("{n} {}", if now { "can now make a home here, and build in it." } else { "can no longer make a home here. One they have stays." }));
-                if now {
-                    st.info(who, "You can make a home here now: press H, or type /home. You can build in it.");
-                }
-            }
-            Err(e) => st.info(id, &e),
-        },
-        "builders" => {
-            let l: Vec<String> = st.world.builders.iter().map(|k| st.world.order.name_of(k)).collect();
-            st.info(id, &format!("Builders: {}", if l.is_empty() { "none".into() } else { l.join(" ") }));
         }
         _ => st.info(id, "Unknown command. Try /help"),
     }

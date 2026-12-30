@@ -74,17 +74,18 @@ function fill(box,rows,none){const y=box.scrollTop;box.replaceChildren(...(rows.
 function facts(d){$("facts").replaceChildren(...d.map(([k,v])=>{const e=el("div");e.append(el("dt",k),el("dd",v));return e}))}
 function toggle(label,on,cmd){const d=el("div",null,"set");const b=btn(on?"On":"Off",()=>run(cmd));b.setAttribute("aria-pressed",on);b.setAttribute("aria-label",label);d.append(el("span",label),b);return d}
 function choose(label,list,cmd){const d=el("div",null,"set"),s=el("select");s.setAttribute("aria-label",label);s.append(new Option("Change...",""),...list.map(x=>new Option(x,x)));s.onchange=()=>{if(s.value)run(cmd+" "+s.value);s.value=""};d.append(el("span",label),s);return d}
+function give(p,n,ranks){const s=el("select");s.setAttribute("aria-label","Rank of "+p.name);s.append(new Option("Rank...",""),...ranks.map(r=>new Option((p.ranks.includes(r)?"Take ":"Give ")+r,(p.ranks.includes(r)?"take ":"give ")+n+" "+r)));s.onchange=()=>{if(s.value)run("rank "+s.value);s.value=""};return s}
 function show(d){
   document.title=d.name+" - Dialtone server";$("name").textContent=d.name;
   facts([["Here",d.people.length+" of "+d.max],["Running for",long(d.up)],["Time there",d.time],["Weather",d.weather],["Rooms",d.rooms],["Bots",d.bots.length],["Version",d.version]]);
   $("trouble").hidden=!d.backup_trouble;$("trouble").textContent="The last backup did not work: "+d.backup_trouble;
   fill($("people"),d.people.map(p=>{
     const e=el("div",null,"person"),b=el("b",p.name);
-    b.append(el("small",[p.room,p.rank==1&&p.admin?"admin":["","keeps order","owner"][p.rank],p.builds?"may make a home":"",p.muted?"muted for "+p.muted+" min":""].filter(Boolean).join(", ")));
+    b.append(el("small",[p.room,p.rank==2?"owner":p.ranks.join(", "),p.muted?"muted for "+p.muted+" min":""].filter(Boolean).join(", ")));
     e.append(b);
     if(p.rank<2){const n=plain(p.name);
       e.append(p.muted?btn("Unmute",()=>run("unmute "+n)):btn("Mute",()=>run("mute "+n+" 60")),btn("Put out",()=>run("kick "+n)),
-        btn("Ban",()=>{const w=prompt("Ban "+p.name+"? You can say why.");if(w!==null)run("ban "+n+" "+w)}),p.admin?"":btn(p.rank?"Not a helper":"Helper",()=>run("helper "+n)),btn(p.admin?"Not an admin":"Admin",()=>run("admin "+n)))}
+        btn("Ban",()=>{const w=prompt("Ban "+p.name+"? You can say why.");if(w!==null)run("ban "+n+" "+w)}),give(p,n,d.ranks))}
     return e}),"Nobody is here.");
   // only when something changed, so that what is being used stays put
   const now=JSON.stringify([d.order.closed,d.order.silent,d.homes,d.drops,d.name]);

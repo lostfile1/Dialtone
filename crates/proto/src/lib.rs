@@ -27,6 +27,7 @@ pub mod homes;
 pub mod jukebox;
 pub mod page;
 pub mod pins;
+pub mod ranks;
 pub mod shelf;
 pub mod sky;
 use furniture::{Furn, FurnDef, Made};
@@ -216,6 +217,9 @@ pub struct Player {
     /// in the world. Everyone is told which.
     #[serde(default)]
     pub bot: u8,
+    /// what stands before the name, by their rank here
+    #[serde(default)]
+    pub badge: Option<ranks::Badge>,
 }
 
 pub const SPRITE_HEX: usize = 16 * 16 * 3 * 2;
@@ -271,7 +275,7 @@ pub struct Portal {
 /// 4: land without end, homes and houses.
 /// 5: boards, guestbooks and doorbells.
 /// 6: pets, fishing, digging and growing, shelves, frames and home pages.
-/// 7: deleting and undoing.
+/// 7: deleting and undoing, ranks.
 pub const PROTO: u32 = 7;
 fn first() -> u32 {
     1
@@ -418,6 +422,8 @@ pub enum C2S {
     Delete { x: i32, y: i32 },
     /// Take back the last thing we changed in this room, or do it again.
     Undo { again: bool },
+    /// Look at the ranks here, and stop looking.
+    Ranks { on: bool },
     SetLook { look: Look, sprite: Option<String> },
     /// Take a copy of the item you are standing on.
     Take,
@@ -537,7 +543,15 @@ pub enum S2C {
     Join { player: Player },
     Leave { id: u32 },
     Move { id: u32, x: i32, y: i32 },
-    Chat { from: String, text: String },
+    Chat {
+        from: String,
+        text: String,
+        #[serde(default)]
+        badge: Option<ranks::Badge>,
+    },
+    Badge { id: u32, badge: Option<ranks::Badge> },
+    /// `edit`: may we change them?
+    Ranks { ranks: Vec<ranks::View>, edit: bool },
     Tile { x: i32, y: i32, tile: u8 },
     Portals { portals: Vec<Portal> },
     Items { items: Vec<WorldItem> },
@@ -549,6 +563,11 @@ pub enum S2C {
         can_build: bool,
         #[serde(default)]
         staff: bool,
+        /// may ban, and give ranks
+        #[serde(default)]
+        bans: bool,
+        #[serde(default)]
+        ranks: bool,
     },
     Voice { id: u32, data: String },
     FileOffer { xfer: u32, from: u32, name: String, size: u64, eph: String, sig: String },

@@ -48,6 +48,7 @@ That takes away the house such worlds began with.
 | H | the homes in this world |
 | F4, in that list | read a home's page |
 | C | your finds: fish, things dug up, seeds |
+| P | the ranks here |
 | N | a map; outdoors `+` and `-` go nearer and further |
 | Home | back to where people arrive |
 | V | talk out loud: tap for on and off, or hold it while you speak |
@@ -56,7 +57,7 @@ On the start screen the same things are on F2-F6.
 
 Anyone: `/who`, `/msg NAME TEXT`, `/r TEXT` (answer the last message),
 `/mail NAME TEXT`, `/friend NAME`, `/send NAME FILE`, `/accept`, `/decline`,
-`/pickup` (clear away something you put down), `/invite` (copy this world's
+`/ranks`, `/pickup` (clear away something you put down), `/invite` (copy this world's
 address), `/home`, `/start`, `/go HOME`,
 `/knock HOME`, `/letin NAME`, `/page HOME` (read its page), `/wear` (put on the theme or
 cursor you just took).
@@ -69,25 +70,68 @@ Where you may build: `/note TEXT`, `/board NAME`, `/doc NAME`, `/share`, `/bot N
 Admins: `/door ROOM`, `/undoor`, `/rooms`, `/portal ADDRESS LABEL`, `/unportal`,
 `/item KIND NAME`, `/nobuild TILES`, `/square`, `/warp X Y`, `/keeper NAME`, `/land NAME`,
 `/grow WIDTH HEIGHT`, `/time`, `/weather`, `/roof`, `/announce TEXT`, `/builder NAME`,
-`/builders`, `/kick NAME`, `/ban NAME`, `/unban KEY`, `/bans`.
+`/helper NAME`, `/kick NAME`, `/ban NAME`, `/unban KEY`, `/bans`.
 
-Owner: all of these, and `/admin NAME`, `/admins`, `/name NAME`, `/homes`, `/homelist`,
+Owner: all of these, and `/admin NAME`, `/rank`, `/name NAME`, `/homes`, `/homelist`,
 `/unhome NAME`, `/endless`, `/drops` (let everyone drop files, not just where they may
 build). Item kinds: key, flower, gem, star, cup,
 book, disk, coin.
 
+### Ranks
+
+![Ranks](screenshot-ranks.png)
+
+A rank says what people may do in a world, and puts a coloured prefix before their name, in
+the chat and above their head. **P** shows the ranks of the world you are in. Four are there from
+the start:
+
+| Rank | May |
+|------|-----|
+| **Owner** | everything |
+| **Admin** (`/admin NAME`) | everything below, but not change ranks or the world's own settings |
+| **Helper** (`/helper NAME`) | mute, put out and ban |
+| **Builder** (`/builder NAME`) | make a home |
+
+The owner can change them, and make more: press P, then Enter on a rank to switch what it may
+do, its prefix and its colour; `+` and `-` move it up and down. **To give someone a rank**, click
+them and choose "Their rank...", or use the server's web page.
+
+| What | Allows |
+|------|--------|
+| `outside` | changing the world outside |
+| `rooms` | building in the world's own rooms |
+| `places` | rooms, outdoor places and portals: `/door`, `/land`, `/portal`, `/square` and so on |
+| `home` | making a home |
+| `files` | dropping files anywhere |
+| `items` | `/item` |
+| `sky` | `/time` and `/weather` |
+| `warp` | `/warp` |
+| `announce` | `/announce` |
+| `order` | muting, putting people out, the log |
+| `ban` | `/ban`, `/unban` |
+| `ranks` | giving ranks below their own |
+
+Someone can have several ranks. They may do what any of them allows, and the highest one with a
+prefix is shown. Nobody can give a rank as high as their own, or one that allows what they may
+not do, and nobody can mute, put out or ban someone who stands as high as they do.
+
+The same by typing, there or in the server's console:
+
+    /rank new gardener Green     a rank, and its prefix
+    /rank allow gardener outside items
+    /rank deny gardener items
+    /rank prefix gardener Grower     or none
+    /rank color gardener green
+    /rank up gardener     also down, delete
+    /rank give sam gardener     also take
+
 ### Who may build where
 
-| | Outside | Rooms of the world | Homes |
-|---|---|---|---|
-| **Owner** | yes | yes | all of them |
-| **Admins** (`/admin NAME`) | yes | yes | only their own |
-| **Builders** (`/builder NAME`) | no, but they can make a home, whose house goes on the map | no | only their own |
-| **Visitors** | no | where `/keeper NAME` lets them | their own, if `/homes` lets everyone make one |
-
-Outside is the land, and the places made with `/land` or opened with `/roof`. Fishing,
-digging and planting are for everyone. Whoever sits at the server can type `admin NAME`
-there too, or press Admin on its web page.
+**Outside**, only the owner, admins and other ranks with `outside`. That is the land, and the
+places made with `/land` or opened with `/roof`. A builder's home still gets its house there.
+**In homes**, only those they belong to, and the owner of the world. **In the world's own
+rooms**, ranks with `rooms`, and whoever `/keeper NAME` lets in that one. Fishing, digging and
+planting are for everyone.
 
 ### Deleting and undoing
 

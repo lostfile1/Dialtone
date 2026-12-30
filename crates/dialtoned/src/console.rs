@@ -12,7 +12,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 pub const CONSOLE: &str = "console";
 
 /// What makes sense without standing anywhere.
-const WORKS: [&str; 30] = ["admin", "admins", "homelist", "unhome", "who", "say", "rooms", "name", "homes", "drops", "builder", "builders", "helper", "helpers", "voices", "backup", "backups", "mute", "unmute", "mutes", "kick", "ban", "unban", "bans", "newcomers", "log", "time", "weather", "bots", "help"];
+const WORKS: [&str; 32] = ["rank", "ranks", "admin", "admins", "homelist", "unhome", "who", "say", "rooms", "name", "homes", "drops", "builder", "builders", "helper", "helpers", "voices", "backup", "backups", "mute", "unmute", "mutes", "kick", "ban", "unban", "bans", "newcomers", "log", "time", "weather", "bots", "help"];
 
 impl State {
     /// Do what a line says and give back what a person would have read.
@@ -32,6 +32,7 @@ impl State {
                     "log, log 40, log NAME    who did what",
                     "admin NAME, admins       who may change the world outside, and keep order",
                     "helper NAME, helpers     who may keep order",
+                    "ranks, rank             all ranks; how to make and change them",
                     "builder NAME, builders   who may make a home",
                     "newcomers                let in only people who were here before, or all",
                     "homelist, unhome NAME    everyone's homes, the longest unvisited first; remove one",
@@ -60,8 +61,8 @@ impl State {
         let (raw, rx) = channel();
         let id = self.next_id;
         self.next_id += 1;
-        let player = Player { id, name: "The console".into(), key: CONSOLE.into(), x: 0, y: 0, look: Look::default(), held: None, sprite: None, bot: 0 };
-        self.clients.insert(id, Client { tx: Queue { tx: raw, waiting: Arc::default() }, player, room: MAIN.into(), visible_to: vec![], desk: None, feeds: VecDeque::new(), table: None, spoke: None, listens: false, coin: None, lifted: None, pin: None, held_pin: None, shelf: None, held_shelf: None, sock: None, place: IpAddr::from([127, 0, 0, 1]), ver: PROTO, land_at: None });
+        let player = Player { id, name: "The console".into(), key: CONSOLE.into(), x: 0, y: 0, look: Look::default(), held: None, sprite: None, bot: 0, badge: None };
+        self.clients.insert(id, Client { tx: Queue { tx: raw, waiting: Arc::default() }, player, room: MAIN.into(), visible_to: vec![], desk: None, feeds: VecDeque::new(), table: None, spoke: None, listens: false, coin: None, lifted: None, pin: None, held_pin: None, shelf: None, held_shelf: None, sock: None, place: IpAddr::from([127, 0, 0, 1]), ver: PROTO, land_at: None, ranks_open: false });
         command(self, id, true, &format!("{verb} {rest}"));
         self.clients.remove(&id);
         rx.try_iter()
@@ -77,14 +78,14 @@ impl State {
         people.sort_by(|a, b| a.player.name.cmp(&b.player.name));
         let people: Vec<serde_json::Value> = people.iter().map(|c| serde_json::json!({
             "name": c.player.name, "key": c.player.key, "room": if c.room == MAIN { "outside" } else { &c.room }, "bot": c.player.bot != 0,
-            "rank": self.rank(&c.player.key), "admin": self.is_admin(&c.player.key), "builds": self.world.builders.contains(&c.player.key), "muted": self.muted(&c.player.key).map(|s| s.div_ceil(60)),
+            "rank": self.rank(&c.player.key), "ranks": self.ranks_of(&c.player.key), "prefix": c.player.badge.as_ref().map(|b| &b.text), "muted": self.muted(&c.player.key).map(|s| s.div_ceil(60)),
         })).collect();
         let backups: Vec<serde_json::Value> = backup::list(&self.backup.root).iter().take(20).map(|(n, m)| serde_json::json!({"name": n, "made": m.made, "mb": m.size().div_ceil(1 << 20)})).collect();
         serde_json::json!({
             "name": self.world.name, "key": self.ident.public_hex(), "version": env!("CARGO_PKG_VERSION"), "up": began.elapsed().as_secs(), "now": now(), "max": self.max_players,
             "people": people, "rooms": self.world.rooms.values().filter(|r| !r.at_home).count(), "bots": self.world.folk.iter().map(|b| b.line()).collect::<Vec<_>>(),
             "homes": self.world.homes, "places": self.homes_status(), "drops": self.world.open_drops, "time": self.time_words(), "weather": self.weather().name(),
-            "backups": backups, "backup_trouble": self.backup.failed, "order": self.order_status(),
+            "ranks": self.ranks_status(), "backups": backups, "backup_trouble": self.backup.failed, "order": self.order_status(),
         })
     }
 }

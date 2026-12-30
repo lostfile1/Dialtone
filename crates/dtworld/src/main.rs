@@ -19,6 +19,7 @@ mod lists;
 mod music;
 mod outside;
 mod pages;
+mod ranks;
 mod shelves;
 mod sky;
 mod tour;
@@ -70,6 +71,9 @@ struct Session {
     can_build: bool,
     /// may we keep order here?
     staff: bool,
+    /// may we ban, and give ranks?
+    bans: bool,
+    ranks: bool,
     items: Vec<WorldItem>,
     /// per player: which way they face (0 down, 1 left, 2 right, 3 up) and
     /// the animation frame they last stepped on
@@ -154,6 +158,7 @@ struct App {
     chat: chat::Chat,
     desk: desk::Desk,
     log: Vec<(u32, String)>,
+    ranks: ranks::Ranks,
     /// things to tell the user about even if they are in another window
     alerts: Vec<(String, String, dtui::Go)>,
     /// how much of the log we had seen, and when it last grew
@@ -249,7 +254,7 @@ fn connect(addr: &str, expect: Option<&str>, ident: &Identity, me: &Me) -> Resul
     });
     let name = clean_text(&name, 40);
     let s = Session {
-        link: Outbox { out: stream, sealer }, rx, you, ver, erase: false, can_build, staff: false, items, motion: HashMap::new(), trail: HashMap::new(), name, world_key, room, doors, tile_hash: tileset, w, h, tiles,
+        link: Outbox { out: stream, sealer }, rx, you, ver, erase: false, can_build, staff: false, bans: false, ranks: false, items, motion: HashMap::new(), trail: HashMap::new(), name, world_key, room, doors, tile_hash: tileset, w, h, tiles,
         players: people(players), portals, furniture, blocked: Default::default(), build: false, brush: T_WALL, path: VecDeque::new(), land: None, houses: vec![], last_step: Instant::now(),
     };
     Ok((s, owner))
@@ -271,6 +276,7 @@ fn honest(mut p: Player) -> Player {
         2 => clean_text(&p.name, 30),
         _ => format!("{} (bot)", dtnet::true_name(&p.name, &p.key)),
     };
+    p.badge = p.badge.filter(|_| p.bot != 2).map(|b| proto::ranks::Badge { text: b.plain(), color: b.color }).filter(|b| !b.text.is_empty());
     p.sprite = p.sprite.filter(|s| sprite_ok(s));
     p
 }
@@ -365,7 +371,7 @@ fn main() -> Res<()> {
     let mut app = App {
         view: None,
         voice: voice::Voice::new(&keys), sky: sky::Sky::new(&ui, win)?, homes: Default::default(), boards: Default::default(), out: Default::default(), shelves: Default::default(), pages, newer: None, bye: None, leaving: None, tour: tour::Tour::default(), cab: cabinet::Cab::default(), addr: String::new(),
-        games: games::Games::new(&ui, &keys)?, sound: music::Sound::new(), a_reload: ui.atom("_DT_RELOAD"), chat, desk, furnish, log: vec![], alerts: vec![], heard: (0, Instant::now()), pos: (44, 58),
+        games: games::Games::new(&ui, &keys)?, sound: music::Sound::new(), a_reload: ui.atom("_DT_RELOAD"), chat, desk, furnish, ranks: Default::default(), log: vec![], alerts: vec![], heard: (0, Instant::now()), pos: (44, 58),
         ui, win, buf, w, h, ident, me, nick: dtnet::nick(), screen: Screen::Menu, bookmarks: dtnet::bookmarks(), friends: dtnet::friends(), whereabouts: vec![],
         share: dtui::setting("share").as_deref() == Some("on"), sel: 0, input: String::new(), msg: String::new(), frame: 0, look: Look::default(), sprite: None,
         picture_error: String::new(), tileset: None, holding: Holding::Nothing, overlay: Overlay::None, bag: Bag::default(), found: vec![], exploring: false, peeking: false,
@@ -961,14 +967,14 @@ impl App {
                 }
             }
             S2C::Chat { from, .. } if s.players.values().any(|p| p.name == from && self.voice.ignores(&p.key)) => {}
-            S2C::Chat { from, text } => {
+            S2C::Chat { from, text, badge } => {
                 // someone else saying our name
                 let mine = s.players.get(&s.you).is_some_and(|p| p.name == from);
                 let nick = self.nick.to_lowercase();
                 if !mine && text.to_lowercase().split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '-')).any(|w| w == nick) {
                     self.alerts.push((format!("{} mentioned you", clean_text(&from, 30)), clean_text(&text, 200), talk));
                 }
-                self.log.push((pal::BLACK, format!("<{}> {}", clean_text(&from, 30), clean_text(&text, 200))));
+                self.log.push((pal::BLACK, ranks::with_badge(badge.as_ref(), format!("<{}> {}", clean_text(&from, 30), clean_text(&text, 200)))));
             }
             S2C::Tile { x, y, tile } => {
                 s.set_tile(x, y, tile);
@@ -993,8 +999,15 @@ impl App {
                 }
             }
             S2C::Voice { id, data } => self.voice_msg(id, &data),
-            S2C::Role { can_build, staff } => {
-                s.staff = staff;
+            S2C::Badge { id, badge } => {
+                if let Some(p) = s.players.get_mut(&id) {
+                    p.badge = badge;
+                    *p = honest(p.clone());
+                }
+            }
+            S2C::Ranks { ranks, edit } => self.ranks_msg(ranks, edit),
+            S2C::Role { can_build, staff, bans, ranks } => {
+                (s.staff, s.bans, s.ranks) = (staff, bans, ranks);
                 if s.can_build == can_build {
                     return None;
                 }
@@ -1360,6 +1373,7 @@ impl App {
                         'n' => self.open_map(),
                         'h' => self.open_homes(),
                         'c' => self.open_finds(),
+                        'p' => self.open_ranks(None),
                         _ => {}
                     },
                     _ => {}

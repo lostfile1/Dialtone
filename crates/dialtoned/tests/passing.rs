@@ -184,7 +184,7 @@ fn say(w: &mut dtnet::Wire, text: &str) {
 /// The next thing said by someone whose name starts so.
 fn hear_from(w: &mut dtnet::Wire, who: &str) -> String {
     for _ in 0..80 {
-        if let S2C::Chat { from, text } = w.recv().unwrap() {
+        if let S2C::Chat { from, text, .. } = w.recv().unwrap() {
             if from.starts_with(who) {
                 return text;
             }
@@ -438,7 +438,7 @@ fn homes_and_who_may_come_in() {
     m.send(&plan("mira", Who::Public)).unwrap();
     news(&mut m, "Builders can make a home");
     say(&mut b, "/builder mira");
-    news(&mut b, "can now make a home");
+    news(&mut b, "has the rank builder now");
     m.send(&plan("mira", Who::Public)).unwrap();
     assert_eq!(room_of(&mut m), "mira");
     news(&mut m, "Its house is on the map, on a path");

@@ -666,7 +666,13 @@ impl App {
             let star = if self.friends.iter().any(|f| f.key == p.key) { "* " } else { "" };
             let label = format!("{star}{}", p.name);
             let (fg, bg) = if p.id == s.you { (pal::BLACK, pal::ACCENT) } else { (pal::WHITE, pal::DARK) };
-            ui.text(b, x + TS / 2 - ui.text_w(&label) / 2, y - ch - 11, fg, bg, &label);
+            let badge = p.badge.as_ref().map(|b| (b.rgb(), format!(" {} ", b.text)));
+            let bw = badge.as_ref().map_or(0, |b| ui.text_w(&b.1));
+            let lx = x + TS / 2 - (ui.text_w(&label) + bw) / 2;
+            if let Some((col, t)) = &badge {
+                ui.text(b, lx, y - ch - 11, 0xffffff, *col, t);
+            }
+            ui.text(b, lx + bw, y - ch - 11, fg, bg, &label);
         }
         if self.overlay == Overlay::None {
             self.draw_carry(s, cx, cy);
@@ -741,7 +747,7 @@ impl App {
         let all: Vec<&str> = near.into_iter().chain(all.iter().copied()).collect();
         let hint = &dtui::hints(&all, per);
         match self.log.last().filter(|_| self.heard.1.elapsed() < FRESH) {
-            Some((col, text)) => ui.text(b, 10, mh + 5, *col, pal::FACE, &dtui::Ui::cut(&text, per)),
+            Some((col, text)) => ui.text(b, 10, mh + 5, *col, pal::FACE, &dtui::Ui::cut(ranks::split_badge(text).0, per)),
             None => ui.text(b, 10, mh + 5, pal::SHADE, pal::FACE, hint),
         }
         self.draw_mic();

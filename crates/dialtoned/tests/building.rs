@@ -54,6 +54,8 @@ impl Me {
         self.w.send(&m).unwrap();
     }
     fn say(&mut self, text: &str) {
+        // the world doesn't listen to anyone faster than that
+        std::thread::sleep(Duration::from_millis(500));
         self.send(C2S::Chat { text: text.into() });
     }
     fn hear<T>(&mut self, what: &str, f: impl Fn(&S2C) -> Option<T>) -> T {
@@ -114,7 +116,7 @@ fn who_may_build_where() {
 
     // a builder makes a home, and nothing else out there
     b.say("/builder mira");
-    m.told("You can make a home here now");
+    m.told("rank builder here now");
     assert!(!m.can);
     for try_it in [C2S::SetTile { x, y, tile: T_WALL }, C2S::Delete { x, y }, C2S::Place { kind: "lamp".into(), x, y, flip: false }, C2S::Unplace { id: 1 }, C2S::Undo { again: false }] {
         m.send(try_it);
@@ -123,13 +125,13 @@ fn who_may_build_where() {
     m.say("/note mine");
     m.told("owner and admins can change the outside");
     m.say("/land Park 20 20");
-    m.told("owner and admins can do that");
+    m.told("rank here doesn't allow");
     m.send(home("mira"));
     assert_eq!(m.room(), ("mira".into(), true));
     let lamp = m.put("lamp", 3, 3);
     // nor in somebody else's, though they may make homes too
     b.say("/builder sam");
-    s.told("You can make a home");
+    s.told("rank builder here now");
     s.send(C2S::Visit { place: "mira".into() });
     assert_eq!(s.room(), ("mira".into(), false));
     s.send(C2S::Unplace { id: lamp.id });
@@ -141,7 +143,7 @@ fn who_may_build_where() {
 
     // an admin may do all that outside, but homes stay their owners'
     b.say("/admin sam");
-    s.told("You are an admin here now");
+    s.told("rank admin here now");
     s.say("/roof");
     s.told("Only they can change it");
     s.send(C2S::Delete { x: 3, y: 3 });
@@ -153,10 +155,10 @@ fn who_may_build_where() {
     s.say("/endless");
     s.told("Only the world's owner can");
     s.say("/admin mira");
-    s.told("Only the world's owner can");
+    s.told("only give ranks below your own");
     // and no longer once that ends
     b.say("/admin sam");
-    s.told("no longer an admin");
+    s.told("no longer have the rank admin");
     assert!(!s.can);
     s.undo();
     s.told("owner and admins can change the outside");
@@ -335,4 +337,74 @@ fn nobody_ends_up_in_a_wall() {
         b.send(m);
         b.told("in front of a door");
     }
+}
+
+#[test]
+fn ranks_and_prefixes() {
+    let (boss, ann, sam) = (someone(), someone(), someone());
+    let w = World::new(&boss);
+    let (mut b, mut a, mut s) = (Me::new(&w, &boss, "boss"), Me::new(&w, &ann, "ann"), Me::new(&w, &sam, "sam"));
+    let heard = |m: &mut Me, part: &str| m.hear(part, |m| match m { S2C::Chat { text, badge, .. } if text == part => Some(badge.as_ref().map(|b| b.text.clone())), _ => None });
+    b.say("one");
+    assert_eq!(heard(&mut s, "one").as_deref(), Some("Owner"));
+    a.say("two");
+    assert_eq!(heard(&mut s, "two"), None);
+    // a rank of our own, with a prefix that can't pretend to be more
+    a.say("/rank new boss");
+    a.told("Only the world's owner");
+    b.say("/rank new gardener <[Green]> #1");
+    b.told("The rank gardener is there");
+    b.say("/rank color gardener green");
+    b.told("green now");
+    b.say("/rank give ann gardener");
+    let badge = s.hear("the badge", |m| match m { S2C::Badge { badge: Some(b), .. } => Some(b.clone()), _ => None });
+    assert_eq!((badge.text.as_str(), ranks::COLORS[badge.color as usize].0), ("Green 1", "green"));
+    a.told("rank gardener here now");
+    a.say("three");
+    assert_eq!(heard(&mut s, "three").as_deref(), Some("Green 1"));
+    assert!(!a.can);
+    // what it allows counts at once
+    b.say("/rank allow gardener outside, sky fly");
+    b.told("What can be allowed");
+    b.say("/rank allow gardener outside, ranks");
+    b.told("gardener may now");
+    a.hear("the right to build", |m| matches!(m, S2C::Role { can_build: true, ranks: true, .. }).then_some(()));
+    a.say("/time night");
+    a.told("doesn't allow");
+    // nobody gives what is as high as they are, or more than they may
+    for (what, why) in [("give sam gardener", "below your own"), ("give sam admin", "below your own"), ("give ann admin", "below your own"), ("give sam owner", "only one owner"), ("allow gardener all", "Only the world's owner")] {
+        a.say(&format!("/rank {what}"));
+        a.told(why);
+    }
+    b.say("/rank up gardener");
+    b.told("admin, helper, gardener, builder");
+    a.say("/builder sam");
+    a.told("only give ranks below");
+    b.say("/rank allow gardener home");
+    b.told("make a home");
+    a.say("/builder sam");
+    s.told("rank builder here now");
+    // the highest one with a prefix is shown
+    b.say("/helper sam");
+    s.told("rank helper here now");
+    s.say("four");
+    assert_eq!(heard(&mut a, "four").as_deref(), Some("Helper"));
+    b.say("/rank prefix helper none");
+    b.told("no prefix now");
+    s.say("five");
+    assert_eq!(heard(&mut a, "five").as_deref(), Some("Builder"));
+    // a helper stands above a gardener, and not the other way round
+    a.say("/builder sam");
+    a.told("as high as you");
+    s.say("/mute ann 5");
+    s.told("is muted");
+    s.say("/mute boss 5");
+    s.told("as high as you");
+    s.send(C2S::Ranks { on: true });
+    let (list, edit) = s.hear("the ranks", |m| match m { S2C::Ranks { ranks, edit } => Some((ranks.clone(), *edit)), _ => None });
+    assert_eq!((list.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), edit), (vec!["owner", "admin", "helper", "gardener", "builder"], false));
+    assert!(list[3].people[0].1.starts_with("ann#") && !list.iter().any(|r| r.give));
+    b.say("/rank delete gardener");
+    b.told("is gone");
+    a.hear("the end of it", |m| matches!(m, S2C::Role { can_build: false, .. }).then_some(()));
 }

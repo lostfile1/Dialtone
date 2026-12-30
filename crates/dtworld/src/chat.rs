@@ -125,9 +125,10 @@ impl App {
         let top = 6 + here.len() as i32 * (ch + 2) + 4;
         let log_h = (h - top - in_h - 14).max(ch + 10);
         let rows = ((log_h - 10) / (ch + 2)).max(1) as usize;
-        let mut lines: Vec<(u32, String)> = vec![];
+        let mut lines: Vec<(u32, String, Option<(usize, u32)>)> = vec![];
         for (col, text) in &self.log {
-            lines.extend(dtui::wrap(text, per).into_iter().map(|l| (*col, l)));
+            let (text, mut badge) = ranks::split_badge(text);
+            lines.extend(dtui::wrap(text, per).into_iter().map(|l| (*col, l, badge.take())));
         }
         self.chat.back = self.chat.back.min(lines.len().saturating_sub(rows));
         let end = lines.len() - self.chat.back;
@@ -139,8 +140,12 @@ impl App {
             ui.text(b, 12, 6 + i as i32 * (ch + 2), pal::BLACK, pal::FACE, l);
         }
         ui.bevel(b, 6, top, w - 12, log_h, false, pal::PAPER);
-        for (i, (col, text)) in lines[start..end].iter().enumerate() {
-            ui.text(b, 14, top + 5 + i as i32 * (ch + 2), *col, pal::PAPER, text);
+        for (i, (col, text, badge)) in lines[start..end].iter().enumerate() {
+            let y = top + 5 + i as i32 * (ch + 2);
+            ui.text(b, 14, y, *col, pal::PAPER, text);
+            if let Some((n, col)) = badge {
+                ui.text(b, 14, y, *col, pal::PAPER, &text.chars().take(*n).collect::<String>());
+            }
         }
         if self.chat.back > 0 {
             let more = format!(" {} newer below ", self.chat.back);

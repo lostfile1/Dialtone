@@ -347,7 +347,7 @@ impl State {
             size += 260 + h.about.len() * 2 + h.rooms.iter().map(|r| r.len() * 2 + 3).sum::<usize>();
             size < 900_000
         });
-        self.tell(id, &S2C::Homes { homes, can_make: self.world.homes || self.is_builder(key) });
+        self.tell(id, &S2C::Homes { homes, can_make: self.may(key, "home") });
     }
 
     // ---- making one ----
@@ -380,7 +380,7 @@ impl State {
         let (name, new) = match self.home_by(&key) {
             Some(n) => (n, false),
             None => {
-                if !self.world.homes && !self.is_builder(&key) {
+                if !self.may(&key, "home") {
                     return self.info(id, "Builders can make a home here, and the owner of this world chooses them. Someone who has a home can let you make a room in it.");
                 }
                 if self.world.places.len() >= self.homes_max {
@@ -401,7 +401,7 @@ impl State {
         let mut note = String::new();
         let standing = self.world.houses.iter().any(|b| b.house.room == name);
         if let (true, Some(at), true) = (plan.house, at, main) {
-            if let Some(why) = self.no_house_at(at.0, at.1, &name, self.is_admin(&key)) {
+            if let Some(why) = self.no_house_at(at.0, at.1, &name, self.may(&key, "places")) {
                 return self.info(id, why);
             }
         }

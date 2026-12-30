@@ -6,12 +6,14 @@
 undo and Y to redo, or use the buttons at the top. A board or shelf comes back with
 what was on it.
 
-**Only the owner and admins can change the world outside.**
+**Ranks, with chat prefixes.** Owner, Admin, Helper and Builder are there from the start,
+and the owner can make more. Each has a list of what it allows, and a coloured prefix that
+stands before the name in the chat and above the head. P shows them; click a person to give
+them one. Helpers and builders from before keep theirs.
 
-- New: `/admin NAME` lets someone change the outside and keep order. Also from the server's
-  console and web page.
-- Builders can make a home and build in it. They can no longer build outside or in
-  other people's homes. This also holds for builders in worlds made before.
+**Only the owner and admins can change the world outside,** and any rank you allow it to.
+Builders can make a home and build in it, but no longer build outside or in other people's
+homes. This also holds for builders in worlds made before.
 
 **Fixed: getting stuck in a wall at a door**
 
@@ -20,7 +22,7 @@ what was on it.
 - With something right in front of a door, you ended up in the wall itself. Now you arrive
   next to it, and nothing can be put where it would block a door.
 
-Both the world's server and the visitor need this version to delete and undo.
+Both the world's server and the visitor need this version for deleting, undoing and ranks.
 
 ## 0.11.0
 

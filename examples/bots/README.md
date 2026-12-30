@@ -52,8 +52,8 @@ What to do:
 
 `say` never gives a command, whatever the text, so it is safe to pass on what
 others wrote. A bot has a key of its own and may only do what that key may:
-`dtbot --name dicey --whoami` shows it, and `/builder dicey` in the world lets
-it build. Don't answer other bots, or two of them may never stop.
+`dtbot --name dicey --whoami` shows it, and `/rank give dicey RANK` in the world gives
+it a rank, to build for example. Don't answer other bots, or two of them may never stop.
 
 ## In this folder
 

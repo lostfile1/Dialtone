@@ -1,7 +1,7 @@
 //! Who may change what, and taking back what was changed.
 //!
-//! Outside belongs to the owner and their admins. Builders make homes, and
-//! build in those. What someone changes is remembered for a while, so that
+//! Outside is for the owner and whoever has a rank that allows it. In homes,
+//! only those they belong to build. What someone changes is remembered for a while, so that
 //! they can undo it.
 
 use super::*;
@@ -64,14 +64,6 @@ fn same(a: &WorldItem, b: &WorldItem) -> bool {
 impl State {
     // ---- who may ----
 
-    /// The owner, and those the owner made admins.
-    pub fn is_admin(&self, key: &str) -> bool {
-        self.is_owner(key) || self.world.order.is_admin(key)
-    }
-    /// May they have a home here, when not everyone may?
-    pub fn is_builder(&self, key: &str) -> bool {
-        self.is_admin(key) || self.world.builders.iter().any(|b| b == key)
-    }
     /// The open country, and other places outdoors that are nobody's home.
     pub fn is_outside(&self, room: &str) -> bool {
         room == MAIN || (self.home_of(room).is_none() && self.outdoors(room))
@@ -84,7 +76,7 @@ impl State {
         if self.home_of(room).is_some() {
             return keeps;
         }
-        self.is_admin(key) || (keeps && !self.is_outside(room))
+        if self.is_outside(room) { self.may(key, "outside") } else { keeps || self.may(key, "rooms") }
     }
     /// May this player build in the room they are in?
     pub fn builds_here(&self, id: u32) -> bool {
