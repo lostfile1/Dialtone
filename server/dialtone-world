@@ -200,21 +200,22 @@ restore)
 update)
     root
     if [ "${1:-}" != --asked ]; then update; exit; fi
-    # A world left word that its owner wants this. Its folder belongs to the
-    # server's user, so nothing is written there as root.
+    # A world left word that its owner wants this. These folders belong to the
+    # server's user, so nothing is changed there as root.
+    as_them() { setpriv --reuid=dialtone --regid=dialtone --clear-groups sh -c "$@"; }
     asked=
     for c in "$CONF"/*.conf; do
         n=$(basename "$c" .conf)
-        [ -e "$DATA/$n/world.update" ] || continue
-        rm -f "$DATA/$n/world.update"
+        [ -e "$DATA/.wanted/$n" ] || continue
         asked="$asked $n"
     done
+    as_them 'rm -rf "$1"/*' - "$DATA/.wanted"
     [ -n "$asked" ] || exit 0
     out=$(update 2>&1) || true
     echo "$out"
     for n in $asked; do
         named "$n"
-        printf '%s\n' "$out" | tail -n 1 | setpriv --reuid=dialtone --regid=dialtone --clear-groups sh -c 'cat > "$1"' - "$DATA/$n/world.said"
+        printf '%s\n' "$out" | tail -n 1 | as_them 'cat > "$1"' - "$DATA/$n/world.said"
     done
     ;;
 help | --help | -h) usage 0 ;;

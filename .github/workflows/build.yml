@@ -79,7 +79,7 @@ jobs:
           ! sudo -E dialtone-world update > ../damaged; grep "thrown away" ../damaged
           sleep 2; sudo dialtone-world tell main update yes
           for i in $(seq 40); do sudo dialtone-world tell main log 20 | grep "The update" && break; sleep 2; done
-          sudo dialtone-world tell main log 20 | grep "The update"
+          sudo dialtone-world tell main log 20 | grep "The update" || { sudo systemctl status dialtone-update.path dialtone-update.service; sudo journalctl -u dialtone-update.service -o cat; exit 1; }
           sudo test -s /var/lib/dialtone/main/world.json
           sudo journalctl -u dialtone@main -o cat | tail -20
           sudo ./install.sh --uninstall

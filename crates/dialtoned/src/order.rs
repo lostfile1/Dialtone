@@ -119,9 +119,14 @@ impl State {
         if rest != "yes" {
             return self.info(id, &format!("This world runs Dialtone {have}. /update yes looks for a newer one. If there is one, a backup is made, it is put in, and the world is away for a moment."));
         }
-        let asked = std::fs::write(self.path.with_extension("update"), "wanted\n");
+        // beside the worlds, in a folder that is watched, under our name
+        let asked = self.path.canonicalize().and_then(|p| {
+            let home = p.parent().ok_or(std::io::ErrorKind::NotFound)?;
+            let (all, name) = (home.parent().ok_or(std::io::ErrorKind::NotFound)?, home.file_name().ok_or(std::io::ErrorKind::NotFound)?);
+            std::fs::write(all.join(".wanted").join(name), "update\n")
+        });
         self.note_by(id, "asked for an update".into());
-        self.info(id, if asked.is_ok() { "Looking for a newer version. You will hear what came of it." } else { "The request could not be written down. Is the disk full?" });
+        self.info(id, if asked.is_ok() { "Looking for a newer version. You will hear what came of it." } else { "The request could not be left. On the server, use: sudo dialtone-world update" });
     }
     /// What came of it.
     pub fn mind_update(&mut self) {

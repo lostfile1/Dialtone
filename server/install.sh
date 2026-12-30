@@ -23,7 +23,7 @@ if [ "${1:-}" = "--uninstall" ]; then
     exit 0
 fi
 id dialtone >/dev/null 2>&1 || useradd --system --home-dir /var/lib/dialtone --shell /usr/sbin/nologin dialtone
-install -d -o dialtone -g dialtone -m 700 /var/lib/dialtone
+install -d -o dialtone -g dialtone -m 700 /var/lib/dialtone /var/lib/dialtone/.wanted
 install -d /etc/dialtone /etc/dialtone/bots
 # put beside and then moved over, so a running world isn't disturbed
 for f in dialtoned dialtone-world dtbot; do
@@ -32,7 +32,7 @@ for f in dialtoned dialtone-world dtbot; do
 done
 install -m 644 dialtone@.service dialtone-bot@.service dialtone-update.path dialtone-update.service /etc/systemd/system/
 systemctl daemon-reload
-systemctl enable --now dialtone-update.path 2>/dev/null || true
+systemctl enable --now dialtone-update.path 2>/dev/null || echo "/update in the chat won't work here; use: sudo dialtone-world update"
 for u in $running; do systemctl restart "$u" && echo "restarted $u"; done
 [ -n "$running" ] || echo "Installed. Now make a world: sudo dialtone-world new main --owner YOUR_KEY --title \"My Place\"
 YOUR_KEY is what \`dtworld --whoami\` prints on the computer you play on."

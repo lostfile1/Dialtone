@@ -3,7 +3,7 @@
 Description=Updates asked for by Dialtone worlds
 
 [Path]
-PathExistsGlob=/var/lib/dialtone/*/world.update
+DirectoryNotEmpty=/var/lib/dialtone/.wanted
 
 [Install]
 WantedBy=multi-user.target
