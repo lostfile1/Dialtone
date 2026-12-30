@@ -5,6 +5,20 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+/// A port that no world here has been on: a visitor remembers the key at an
+/// address, and rightly refuses another one there. They are below those that
+/// the system gives to outgoing calls, or one of those could take it first.
+fn fresh_port() -> u16 {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    loop {
+        let n = std::process::id() * 37 + NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let port = 12_000 + (n % 20_000) as u16;
+        if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
+            return port;
+        }
+    }
+}
+
 struct World {
     child: Child,
     dir: PathBuf,
@@ -12,7 +26,7 @@ struct World {
 }
 impl World {
     fn new(owner: &Identity) -> World {
-        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let port = fresh_port();
         let dir = std::env::temp_dir().join(format!("dt-build-{}", nonce()));
         std::fs::create_dir_all(&dir).unwrap();
         let addr = format!("127.0.0.1:{port}");
