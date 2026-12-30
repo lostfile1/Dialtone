@@ -66,7 +66,7 @@ impl State {
         let id = self.next_id;
         self.next_id += 1;
         let player = Player { id, name: "The console".into(), key: CONSOLE.into(), x: 0, y: 0, look: Look::default(), held: None, sprite: None, bot: 0, badge: None, away: false };
-        self.clients.insert(id, Client { tx: Queue { tx: raw, waiting: Arc::default() }, player, room: MAIN.into(), visible_to: vec![], desk: None, feeds: VecDeque::new(), table: None, spoke: None, listens: false, coin: None, lifted: None, pin: None, held_pin: None, shelf: None, held_shelf: None, sock: None, place: IpAddr::from([127, 0, 0, 1]), ver: PROTO, land_at: None, ranks_open: false });
+        self.clients.insert(id, Client { tx: Queue { tx: raw, waiting: Arc::default() }, player, room: MAIN.into(), visible_to: vec![], desk: None, feeds: VecDeque::new(), table: None, spoke: None, listens: false, coin: None, lifted: None, pin: None, held_pin: None, shelf: None, held_shelf: None, knows_storage: true, sock: None, place: IpAddr::from([127, 0, 0, 1]), ver: PROTO, land_at: None, ranks_open: false });
         command(self, id, true, &format!("{verb} {rest}"));
         self.clients.remove(&id);
         rx.try_iter()

@@ -90,9 +90,10 @@ impl Panel {
                 "mail" => To::Go(Go::Mail),
                 "calendar" => To::Go(Go::Calendar),
                 "update" => To::Go(Go::Update),
-                g => match g.strip_prefix("folder=") {
-                    Some(d) => To::Folder(d.into()),
-                    None => To::Go(g.parse().map(Go::Window).unwrap_or(Go::Nowhere)),
+                g => match (g.strip_prefix("folder="), g.strip_prefix("shared=")) {
+                    (Some(d), _) => To::Folder(d.into()),
+                    (_, Some(a)) => To::Run(format!("dtfiles --storage {} --shared", dtlaunch::quote(a))),
+                    _ => To::Go(g.parse().map(Go::Window).unwrap_or(Go::Nowhere)),
                 },
             };
             self.notice(title.into(), text.into(), go);

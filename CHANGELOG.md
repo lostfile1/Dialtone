@@ -3,23 +3,31 @@
 ## 0.15.0
 
 **Storage: keep files on a world's server.** It is in the Dial menu, and at the left in Files
-under the worlds you know. Drag files and folders in to store them, drag them out to get them
-back. They take no room on your computer until you do.
+under the worlds you know. Files take no room on your computer until you fetch them.
 
-- **Private.** Files are locked with a key of yours before they leave. The server's owner sees how
-  big they are, not what is in them or what they are called.
-- **Share what you choose.** Right button, "Share...": only you, people you pick, or everyone in
-  that world. They can see and download it, not change it. A shared folder shares what you add to
-  it later, too. You can take it back at any time.
-- **Big files**, up to 2 GB each. One that breaks off goes on where it stopped: put the same file
-  there again.
-- **A safe** for your home, in the furniture list. Each person who opens it finds their own storage.
+**Where you put a file says who sees it.**
+
+- **Private**: only you. Files are locked before they leave, so the server's owner can't read them.
+- **Friends**: all your friends. Who stops being a friend stops seeing it.
+- **Public**: everyone in that world, and what others put there is there too.
+- Drag files from one to the other. For just a few people, there is "Share with..." in Private.
+
+**Drop files on a person** in the world, on a name in your friends list or in the chat, and they
+get them, with a notice that opens them. They don't have to be there.
+
+**Shared with me** is one list, the newest first, with who it is from.
+
+**Shelves with files** for rooms: put files on one, and anyone you let in can take a copy. Who
+builds in the room can add. And **a safe**, which opens your own storage.
+
+Files can be up to 2 GB. One that breaks off goes on where it stopped: put it there again.
 
 **For owners.** Admins and builders have storage from the start, 1 GB each and 10 GB for all
 together. `/storage` changes that: for everyone, for the ranks you choose, or off. The web page
 has it too. Backups of the world leave stored files out.
 
-Storage needs this version on the server as well as on the desktop.
+Storage needs this version on the server as well as on the desktop. Where you have no storage, files
+go from hand to hand as before.
 
 Also: the right button now brings a window to the front, so that the keys go to it.
 

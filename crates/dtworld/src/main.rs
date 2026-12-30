@@ -22,6 +22,7 @@ mod outside;
 mod pages;
 mod ranks;
 mod shelves;
+mod stored;
 mod sky;
 mod tour;
 mod voice;
@@ -75,6 +76,8 @@ struct Session {
     /// may we ban, and give ranks?
     bans: bool,
     ranks: bool,
+    /// may keep files on the server
+    storage: bool,
     items: Vec<WorldItem>,
     /// per player: which way they face (0 down, 1 left, 2 right, 3 up) and
     /// the animation frame they last stepped on
@@ -157,6 +160,10 @@ struct App {
     a_reload: Atom,
     furnish: furnish::Furnish,
     talk: talk::Talk,
+    /// files that are dragged over us
+    taker: dtui::drag::Taker,
+    /// what is to go on a shelf, once it is open
+    for_shelf: Option<(u32, Vec<PathBuf>, Instant)>,
     /// what was copied last, for other places too
     clip: Option<Clip>,
     shift: bool,
@@ -258,7 +265,7 @@ fn connect(addr: &str, expect: Option<&str>, ident: &Identity, me: &Me) -> Resul
     });
     let name = clean_text(&name, 40);
     let s = Session {
-        link: Outbox { out: stream, sealer }, rx, you, ver, tool: tools::Tool::Brush, drag: None, can_build, staff: false, bans: false, ranks: false, items, motion: HashMap::new(), trail: HashMap::new(), name, world_key, room, doors, tile_hash: tileset, w, h, tiles,
+        link: Outbox { out: stream, sealer }, rx, you, ver, tool: tools::Tool::Brush, drag: None, can_build, staff: false, bans: false, ranks: false, storage: false, items, motion: HashMap::new(), trail: HashMap::new(), name, world_key, room, doors, tile_hash: tileset, w, h, tiles,
         players: people(players), portals, furniture, blocked: Default::default(), build: false, brush: T_WALL, path: VecDeque::new(), land: None, houses: vec![], last_step: Instant::now(),
     };
     Ok((s, owner))
@@ -349,6 +356,9 @@ fn main() -> Res<()> {
     if other == 0 {
         ui.conn.set_selection_owner(win, open, x11rb::CURRENT_TIME)?;
     }
+    let taker = dtui::drag::Taker::new(&ui, win);
+    // a friend may have been added or removed while a world couldn't be reached
+    dtnet::store::friends_changed();
     let buf = ui.conn.generate_id()?;
     ui.conn.create_pixmap(ui.depth, buf, win, w as u16, h as u16)?;
     ui.conn.map_window(win)?;
@@ -361,7 +371,7 @@ fn main() -> Res<()> {
     let mut app = App {
         view: None,
         voice: voice::Voice::new(&keys), sky: sky::Sky::new(&ui, win)?, homes: Default::default(), boards: Default::default(), out: Default::default(), shelves: Default::default(), pages, newer: None, bye: None, leaving: None, tour: tour::Tour::default(), cab: cabinet::Cab::default(), addr: String::new(),
-        games: games::Games::new(&ui, &keys)?, sound: music::Sound::new(), a_reload: ui.atom("_DT_RELOAD"), talk: Default::default(), clip: None, shift: false, desk, furnish, ranks: Default::default(), log: vec![], alerts: vec![], heard: (0, Instant::now()), pos: (44, 58),
+        games: games::Games::new(&ui, &keys)?, sound: music::Sound::new(), a_reload: ui.atom("_DT_RELOAD"), talk: Default::default(), taker, for_shelf: None, clip: None, shift: false, desk, furnish, ranks: Default::default(), log: vec![], alerts: vec![], heard: (0, Instant::now()), pos: (44, 58),
         ui, win, buf, w, h, ident, me, nick: dtnet::nick(), screen: Screen::Menu, bookmarks: dtnet::bookmarks(), friends: dtnet::friends(), whereabouts: vec![],
         share: dtui::setting("share").as_deref() == Some("on"), sel: 0, input: String::new(), msg: String::new(), frame: 0, look: Look::default(), sprite: None,
         picture_error: String::new(), tileset: None, holding: Holding::Nothing, overlay: Overlay::None, bag: Bag::default(), found: vec![], exploring: false, peeking: false,
@@ -444,6 +454,10 @@ fn main() -> Res<()> {
                     app.mind_volume();
                 }
                 Event::SelectionNotify(e) => {
+                    if let Some((x, y, files)) = app.taker.landed(&app.ui, app.win, &e) {
+                        app.let_go(x, y, files);
+                        continue;
+                    }
                     if !app.paste_line(e.requestor, e.property) {
                         app.pasted(e.property)
                     }
@@ -479,6 +493,11 @@ fn main() -> Res<()> {
                     } else {
                         return Ok(());
                     }
+                }
+                Event::ClientMessage(e) if e.window == app.win => {
+                    let mut t = app.taker.take();
+                    t.message(&app.ui, app.win, &e, |x, y| app.takes(x, y).is_some());
+                    app.taker = t;
                 }
                 _ => {}
             }
@@ -1013,8 +1032,8 @@ impl App {
                 }
             }
             S2C::Ranks { ranks, edit } => self.ranks_msg(ranks, edit),
-            S2C::Role { can_build, staff, bans, ranks } => {
-                (s.staff, s.bans, s.ranks) = (staff, bans, ranks);
+            S2C::Role { can_build, staff, bans, ranks, storage } => {
+                (s.staff, s.bans, s.ranks, s.storage) = (staff, bans, ranks, storage);
                 if s.can_build == can_build {
                     return None;
                 }
@@ -1077,6 +1096,8 @@ impl App {
             m @ (S2C::Pin { .. } | S2C::Porch { .. } | S2C::Ring { .. } | S2C::Missed { .. } | S2C::Soon { .. }) => self.boards_msg(m),
             m @ (S2C::Land | S2C::Chunk { .. } | S2C::Far { .. } | S2C::Houses { .. } | S2C::HouseLit { .. } | S2C::Homes { .. } | S2C::HomePlan { .. }) => self.homes_msg(m),
             S2C::Field { news } => self.field_msg(news),
+            S2C::Files { shelf, place } => self.shelf_opened(shelf, place),
+            S2C::Given { by, name, id, meta } => self.was_given(&by, &name, &id, &meta),
             m @ (S2C::Shelf { .. } | S2C::ShelfThing { .. } | S2C::Hung { .. }) => self.shelf_msg(m),
             S2C::Page { view } => self.page_msg(view),
             S2C::Sky { outdoors, minute, pace, weather } => self.sky_msg(outdoors, minute, pace, weather),
@@ -1195,7 +1216,7 @@ impl App {
                 match to {
                     Some(id) if !b.is_empty() => {
                         let path = b.strip_prefix("~/").map(|r| dtnet::home().join(r)).unwrap_or_else(|| PathBuf::from(&b));
-                        self.offer_file(id, &path);
+                        self.give_to(id, vec![path]);
                     }
                     _ => fail(self, "Usage: /send NAME FILE - NAME must match one other person in this room.".into()),
                 }
@@ -1226,6 +1247,7 @@ impl App {
         }
         self.friends.push(Friend { key, name: name.clone() });
         dtnet::save_friends(&self.friends);
+        dtnet::store::friends_changed();
         self.say(pal::TITLE, format!("{name} is now a friend. They are not told."));
     }
 
@@ -1419,6 +1441,9 @@ impl App {
                 if let Some(piece) = self.shelf_near() {
                     return self.open_shelf(piece);
                 }
+                if let Some(p) = self.files_near() {
+                    return self.open_files(p);
+                }
                 if self.safe_near() {
                     return self.open_safe();
                 }
@@ -1574,11 +1599,7 @@ impl App {
             }
             return self.build_down(x, y);
         }
-        // people stand taller than their tile, so a click on the head counts
-        let person = s.players.values().filter(|p| p.id != s.you && !p.away).find(|p| {
-            let (px, py) = (p.x * TS - cx, p.y * TS - cy);
-            x >= px + 4 && x < px + 28 && y >= py - 6 && y < py + 31
-        });
+        let person = self.person_at(s, x, y);
         // someone standing behind a game doesn't get in its way
         let game = self.game_at(tx, ty);
         if let Some(p) = person.filter(|p| game.as_ref().is_none_or(|g| p.y >= g.3)) {
@@ -1602,6 +1623,9 @@ impl App {
         }
         if let Some(piece) = self.shelf_at(tx, ty) {
             return self.open_shelf(piece);
+        }
+        if let Some(p) = self.files_at(tx, ty) {
+            return self.open_files(p);
         }
         if self.safe_at(tx, ty) {
             return self.open_safe();

@@ -2,7 +2,7 @@
 
 use crate::act::{Do, MROW};
 use crate::list::{day, human, MOST};
-use crate::store::{Spot, Which};
+use crate::store::{is_mine, Spot, TABS_AT};
 use crate::*;
 
 impl Files {
@@ -30,18 +30,22 @@ impl Files {
         let i = usize::try_from((y - self.stores_at()).div_euclid(self.row_h())).ok()?;
         self.stores.get(i).map(|s| Spot::root(&s.0))
     }
-    fn tabs(&self) -> [(Which, &'static str, i32, i32); 3] {
+    /// Which place, what it says, where it begins and how wide it is.
+    pub fn tabs(&self) -> Vec<(usize, String, i32, i32)> {
         let mut x = SIDE;
-        [(Which::Mine, "My files"), (Which::Given, "Shared with me"), (Which::Everyone, "For everyone")].map(|(w, t)| {
-            let bw = self.ui.text_w(t) + 18;
-            x += bw + 4;
-            (w, t, x - bw - 4, bw)
-        })
+        let new = self.how_many_new();
+        let shelves = self.has_shelves() || self.spot().is_some_and(|s| s.tab() == 4);
+        TABS_AT.iter().enumerate().take(if shelves { 5 } else { 4 }).map(|(i, t)| {
+            let t = if i == 3 && new > 0 { format!("{t} ({new})") } else { t.to_string() };
+            let bw = self.ui.text_w(&t) + 16;
+            x += bw + 3;
+            (i, t, x - bw - 3, bw)
+        }).collect()
     }
     pub fn click_tabs(&mut self, x: i32) {
         let Some(t) = self.tabs().into_iter().find(|t| (t.2..t.2 + t.3).contains(&x)) else { return };
         if let Some(a) = self.spot().map(|s| s.addr.clone()) {
-            self.go_store(Spot { which: t.0, ..Spot::root(&a) });
+            self.go_store(Spot::in_tab(&a, t.0));
         }
     }
     fn cols(&self, px: i32) -> usize {
@@ -64,9 +68,9 @@ impl Files {
             }
         }
     }
-    /// Two heads by the picture of what others can see: in the open for all.
-    fn people(&self, x: i32, y: i32, all: bool) {
-        let ink = if all { pal::HOT } else { pal::ACCENT };
+    /// Two heads by the picture of what others can see.
+    fn people(&self, x: i32, y: i32) {
+        let ink = pal::ACCENT;
         for dx in [0, 5] {
             self.ui.fill(self.buf, pal::DARK, x + dx, y, 4, 4);
             self.ui.fill(self.buf, pal::DARK, x + dx - 1, y + 4, 6, 5);
@@ -168,8 +172,11 @@ impl Files {
         let (lx, lw) = (SIDE, w - 6 - SIDE);
         let top = self.list_top();
         if let Some(s) = self.spot() {
-            for (w, t, x, bw) in self.tabs() {
-                ui.button(b, x, HEAD, bw, TABS - 4, t, s.which == w);
+            for (i, t, x, bw) in self.tabs() {
+                ui.button(b, x, HEAD, bw, TABS - 4, &t, s.tab() == i);
+                if land.is_some() && land == Some(Where::Stored(Spot::in_tab(&s.addr, i))) {
+                    self.ring(x, HEAD, bw, TABS - 4);
+                }
             }
         }
         ui.bevel(b, lx, top, lw, h - top - FOOT, false, pal::PAPER);
@@ -191,9 +198,10 @@ impl Files {
                 fg = pal::SHADE;
             }
             self.icon(lx + 8, y + (rh - 14) / 2, e.dir);
-            let k = e.kept.as_deref().filter(|_| self.spot().is_some_and(|s| s.which == Which::Mine));
-            if let Some(k) = k.filter(|k| k.everyone || !k.with.is_empty()) {
-                self.people(lx + 16, y + (rh - 14) / 2 + 6, k.everyone);
+            let k = e.kept.as_deref().filter(|_| is_mine(e));
+            // elsewhere the place says it
+            if k.is_some_and(|k| !k.with.is_empty()) && self.spot().is_some_and(|s| s.tab() == 0) {
+                self.people(lx + 16, y + (rh - 14) / 2 + 6);
             }
             let end = lx + lw - 10;
             if let Some(ed) = self.edit.as_ref().filter(|ed| ed.path == e.path) {
@@ -223,7 +231,15 @@ impl Files {
                 };
                 ui.text(b, end - size_w - date_w, y + 4, if on { fg } else { pal::SHADE }, bg, &t);
             }
-            ui.text(b, lx + 32, y + 4, fg, bg, &Ui::cut(&e.name, self.cols(end - size_w - date_w - lx - 44).max(4)));
+            let from_w = if e.from.is_empty() { 0 } else { 11 * ui.cw as i32 };
+            if from_w > 0 {
+                ui.text(b, end - size_w - date_w - from_w, y + 4, if on { fg } else { pal::SHADE }, bg, &Ui::cut(&e.from, 10));
+            }
+            if self.is_new(e) {
+                // not looked at yet
+                ui.fill(b, pal::HOT, lx + 3, y + rh / 2 - 3, 4, 6);
+            }
+            ui.text(b, lx + 32, y + 4, fg, bg, &Ui::cut(&e.name, self.cols(end - size_w - date_w - from_w - lx - 44).max(4)));
             if land.is_some() && e.dir && (land == Some(Where::Folder(e.path.clone())) || land == self.spot_in(e).map(Where::Stored)) {
                 self.ring(lx + 2, y, lw - 4, rh);
             }

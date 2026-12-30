@@ -4,6 +4,10 @@
 use super::*;
 use proto::store::*;
 use proto::store::{Ask, Item, Reply, Room, FILE_MAX};
+
+/// How long a shelf that was opened can be read, so that big files come
+/// through after one has walked on.
+const PASS: Duration = Duration::from_secs(4 * 3600);
 use std::io::{Read, Seek, SeekFrom, Write};
 
 /// What is always left free on the disk.
@@ -21,6 +25,11 @@ struct Kept {
     /// key: what is locked for them
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     with: BTreeMap<String, String>,
+    /// since when they, or everyone (without a key), have had it
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    since: BTreeMap<String, u64>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    shelves: BTreeMap<String, Public>,
     /// all of it is here
     whole: bool,
 }
@@ -37,10 +46,12 @@ pub struct Rules {
     ranked: bool,
     /// who gave something to someone who wasn't here: key, names
     news: BTreeMap<String, Vec<String>>,
+    /// shelves with files that somebody has opened: the room and the piece
+    shelves: BTreeMap<String, (String, u32)>,
 }
 impl Default for Rules {
     fn default() -> Rules {
-        Rules { off: false, everyone: false, each: 1_000_000_000, total: 10_000_000_000, ranked: false, news: BTreeMap::new() }
+        Rules { off: false, everyone: false, each: 1_000_000_000, total: 10_000_000_000, ranked: false, news: BTreeMap::new(), shelves: BTreeMap::new() }
     }
 }
 
@@ -50,7 +61,9 @@ pub struct Storage {
     /// files that are on their way in
     busy: HashSet<(String, String)>,
     /// when someone was last told that somebody shares with them
-    told: HashMap<(String, String), Instant>,
+    told: HashMap<(String, String), Vec<Instant>>,
+    /// who opened which shelf, when, and whether they may add to it
+    passes: HashMap<(String, String), (Instant, bool)>,
     swept: u64,
 }
 
@@ -128,7 +141,8 @@ impl State {
         for (by, id) in old {
             self.drop_files(&by, &[id]);
         }
-        self.storage.told.retain(|_, at| at.elapsed() < Duration::from_secs(600));
+        self.storage.told.retain(|_, v| v.iter().any(|t| t.elapsed() < Duration::from_secs(60)));
+        self.storage.passes.retain(|_, p| p.0.elapsed() < PASS);
     }
 
     fn used_by(&self, key: &str) -> u64 {
@@ -137,12 +151,12 @@ impl State {
     fn used_all(&self) -> u64 {
         self.storage.all.values().flat_map(|m| m.values()).map(|i| i.size).sum()
     }
-    fn may_keep(&self, key: &str) -> bool {
+    pub fn may_keep(&self, key: &str) -> bool {
         !self.world.store.off && self.may(key, "storage")
     }
     fn room_of(&self, key: &str) -> Room {
         let each = if self.is_owner(key) { 0 } else { self.world.store.each };
-        Room { world: self.world.name.clone(), may: self.may_keep(key), used: self.used_by(key), each, staff: self.may(key, "order") }
+        Room { world: self.world.name.clone(), may: self.may_keep(key), used: self.used_by(key), each, staff: self.may(key, "order"), shelves: self.shelves_of(key), adds: false }
     }
     /// Why something of this size can't be put in.
     fn no_room(&self, key: &str, size: u64) -> Option<String> {
@@ -179,9 +193,44 @@ impl State {
     }
     /// May they have it? Then what is known of it.
     fn may_get(&self, key: &str, by: &str, id: &str) -> Option<&Kept> {
-        self.storage.all.get(by)?.get(id).filter(|i| i.whole && (by == key || i.with.contains_key(key) || i.public.is_some()))
+        self.storage.all.get(by)?.get(id).filter(|i| i.whole && (by == key || i.with.contains_key(key) || i.public.is_some() || i.shelves.keys().any(|s| self.pass(key, s).is_some())))
     }
-    fn store_list(&self, key: &str, which: Which) -> Vec<Item> {
+    /// May they look at this shelf, and add to it? It has to be there still.
+    fn pass(&self, key: &str, shelf: &str) -> Option<bool> {
+        self.storage.passes.get(&(key.to_string(), shelf.to_string())).filter(|p| p.0.elapsed() < PASS).map(|p| p.1)
+    }
+    fn shelf_there(&self, shelf: &str) -> Option<&(String, u32)> {
+        self.world.store.shelves.get(shelf).filter(|(room, piece)| self.world.rooms.get(room).is_none_or(|r| r.furniture.iter().any(|f| f.id == *piece && f.kind == "fileshelf")))
+    }
+    fn shelf_place(&self, shelf: &str) -> String {
+        match self.shelf_there(shelf) {
+            Some((room, _)) if self.is_outside(room) => "outside".into(),
+            Some((room, _)) => room.clone(),
+            None => "gone".into(),
+        }
+    }
+    fn shelves_of(&self, key: &str) -> Vec<(String, String)> {
+        let all: BTreeSet<&String> = self.storage.all.get(key).into_iter().flat_map(|m| m.values()).flat_map(|i| i.shelves.keys()).collect();
+        all.into_iter().map(|s| (s.clone(), self.shelf_place(s))).collect()
+    }
+    /// Someone stands before a shelf with files. Who can go in can look.
+    pub fn open_files(&mut self, id: u32, piece: u32) {
+        let (room, key) = { let c = &self.clients[&id]; (c.room.clone(), c.player.key.clone()) };
+        if !self.world.rooms.get(&room).is_some_and(|r| r.furniture.iter().any(|f| f.id == piece && f.kind == "fileshelf")) {
+            return;
+        }
+        let known = self.world.store.shelves.iter().find(|(_, s)| **s == (room.clone(), piece)).map(|s| s.0.clone());
+        let shelf = known.unwrap_or_else(|| {
+            let n = nonce()[..16].to_string();
+            self.world.store.shelves.insert(n.clone(), (room.clone(), piece));
+            self.dirty = true;
+            n
+        });
+        let adds = self.builds_here(id);
+        self.storage.passes.insert((key, shelf.clone()), (Instant::now(), adds));
+        self.tell(id, &S2C::Files { place: self.shelf_place(&shelf), shelf });
+    }
+    fn store_list(&self, key: &str, which: Which, shelf: Option<&str>) -> Vec<Item> {
         let item = |by: &String, id: &String, i: &Kept| {
             let mine = by == key;
             let got = if i.whole { i.size } else { std::fs::metadata(self.store_file(by, id)).map_or(0, |m| m.len()) };
@@ -191,13 +240,17 @@ impl State {
                 name: self.world.order.name_of(by),
                 size: i.size,
                 got,
-                time: i.time,
+                time: match which { _ if shelf.is_some() => i.since.get(shelf.unwrap_or_default()), Which::Mine => None, Which::Given => i.since.get(key), Which::Everyone => i.since.get("") }.copied().unwrap_or(i.time),
                 meta: match which { Which::Mine => i.meta.clone(), Which::Given => i.with.get(key).cloned().unwrap_or_default(), Which::Everyone => String::new() },
-                public: i.public.clone().filter(|_| which != Which::Given),
+                public: match shelf { Some(s) => i.shelves.get(s).cloned(), None => i.public.clone().filter(|_| which != Which::Given) },
+                shelves: if mine { i.shelves.keys().cloned().collect() } else { vec![] },
                 with: if mine { i.with.keys().map(|k| (k.clone(), self.world.order.name_of(k))).collect() } else { vec![] },
             }
         };
         let all = |f: &dyn Fn(&String, &Kept) -> bool| self.storage.all.iter().filter(|(by, _)| !self.world.bans.contains(by)).flat_map(|(by, m)| m.iter().map(move |(id, i)| (by, id, i))).filter(|(by, _, i)| i.whole && f(by, i)).take(20_000).map(|(by, id, i)| item(by, id, i)).collect();
+        if let Some(s) = shelf {
+            return all(&|_, i| i.shelves.contains_key(s));
+        }
         match which {
             Which::Mine => self.storage.all.get(key).into_iter().flatten().map(|(id, i)| item(&key.to_string(), id, i)).collect(),
             Which::Given => all(&|by, i| by != key && i.with.contains_key(key)),
@@ -206,15 +259,21 @@ impl State {
     }
 
     /// Tell someone that somebody shares with them, now or when they come.
-    fn tell_given(&mut self, by: &str, name: &str, to: &str) {
-        let k = (by.to_string(), to.to_string());
-        if self.storage.told.get(&k).is_some_and(|t| t.elapsed() < Duration::from_secs(60)) {
+    fn tell_given(&mut self, by: &str, name: &str, to: &str, id: &str, meta: &str) {
+        // a few in a row are told one by one, a flood is not
+        let v = self.storage.told.entry((by.to_string(), to.to_string())).or_default();
+        v.retain(|t| t.elapsed() < Duration::from_secs(60));
+        if v.len() >= 3 {
             return;
         }
-        self.storage.told.insert(k, Instant::now());
-        let here: Vec<u32> = self.clients.values().filter(|c| c.player.key == to && c.sock.is_some()).map(|c| c.player.id).collect();
-        for id in &here {
-            self.info(*id, &format!("{name} shares something with you. It is in Storage, under Shared with me."));
+        v.push(Instant::now());
+        let here: Vec<(u32, bool)> = self.clients.values().filter(|c| c.player.key == to && c.sock.is_some()).map(|c| (c.player.id, c.knows_storage)).collect();
+        for (n, new) in &here {
+            if *new {
+                self.tell(*n, &S2C::Given { by: by.into(), name: name.into(), id: id.into(), meta: meta.into() });
+            } else {
+                self.info(*n, &format!("{name} shares a file with you. A newer Dialtone shows it, in Storage."));
+            }
         }
         if here.is_empty() {
             let news = &mut self.world.store.news;
@@ -231,21 +290,34 @@ impl State {
         let key = self.clients[&id].player.key.clone();
         if let Some(v) = self.world.store.news.remove(&key) {
             self.dirty = true;
-            self.info(id, &format!("While you were out, {} shared something with you. It is in Storage, under Shared with me.", v.join(", ")));
+            if self.clients[&id].knows_storage {
+                self.tell(id, &S2C::Given { by: String::new(), name: v.join(", "), id: String::new(), meta: String::new() });
+            } else {
+                self.info(id, &format!("While you were out, {} shared files with you. A newer Dialtone shows them, in Storage.", v.join(", ")));
+            }
         }
     }
 
     /// Answer what needs no file.
     fn store_ask(&mut self, key: &str, name: &str, ask: Ask) -> Reply {
         match ask {
-            Ask::Set { id, meta, with, public } => {
+            Ask::Set { id, meta, with, public, shelves, quiet } => {
                 let sealed = |t: &String| t.len() <= META_MAX && !t.is_empty() && t.bytes().all(|b| b.is_ascii_hexdigit());
                 if with.as_ref().is_some_and(|w| w.len() > PEOPLE_MAX || w.iter().any(|(k, g)| k.len() != 64 || unhex(k).is_none() || !sealed(g))) {
-                    return no("a file can be shared with up to 50 people");
+                    return no("a file can be shared with up to 100 people");
                 }
                 let fine = |p: &Public| proto::cabinet::path_ok(&p.name) && p.size <= FILE_MAX && (p.key.is_empty() || (p.key.len() == 64 && unhex(&p.key).is_some()));
                 if meta.as_ref().is_some_and(|m| !sealed(m)) || public.as_ref().is_some_and(|p| p.len() > 1 || !p.iter().all(fine)) {
                     return no("that doesn't fit");
+                }
+                if let Some(v) = &shelves {
+                    if v.len() > SHELVES_MAX || !v.iter().all(|(s, p)| shelf_ok(s) && fine(p)) {
+                        return no("that doesn't fit");
+                    }
+                    let had = |s: &String| self.storage.all.get(key).and_then(|m| m.get(&id)).is_some_and(|i| i.shelves.contains_key(s));
+                    if !v.iter().all(|(s, _)| had(s) || self.pass(key, s) == Some(true) && self.shelf_there(s).is_some()) {
+                        return no("only those who build where the shelf stands can add to it. Open it there first");
+                    }
                 }
                 let Some(i) = self.storage.all.get_mut(key).and_then(|m| m.get_mut(&id)) else { return no("it is gone") };
                 let was = i.clone();
@@ -261,22 +333,41 @@ impl State {
                 if let Some(p) = public {
                     i.public = p.into_iter().next();
                 }
+                if let Some(v) = shelves {
+                    i.shelves = v.into_iter().collect();
+                }
+                let has: BTreeSet<String> = i.with.keys().chain(i.shelves.keys()).cloned().chain(i.public.is_some().then(String::new)).collect();
+                i.since.retain(|k, _| has.contains(k));
+                for k in has {
+                    i.since.entry(k).or_insert_with(now);
+                }
+                let now_is = i.clone();
                 if !self.save_store(key) {
                     self.storage.all.get_mut(key).unwrap().insert(id, was);
                     return no("the server could not write it down");
                 }
-                for k in new {
-                    self.tell_given(key, name, &k);
+                for k in new.iter().filter(|_| !quiet) {
+                    self.tell_given(key, name, k, &id, now_is.with.get(k).map_or("", |m| m));
                 }
                 Reply::Done
             }
             Ask::Drop { ids } => if self.drop_files(key, &ids) { Reply::Done } else { no("the server could not write it down") },
-            Ask::Hide { by, id } => {
+            Ask::Hide { by, id, shelf: Some(s) } => {
+                if self.pass(key, &s) != Some(true) {
+                    return no("only those who build where the shelf stands can do that");
+                }
+                let Some(i) = self.storage.all.get_mut(&by).and_then(|m| m.get_mut(&id)) else { return no("it is gone") };
+                i.shelves.remove(&s);
+                i.since.remove(&s);
+                if self.save_store(&by) { Reply::Done } else { no("the server could not write it down") }
+            }
+            Ask::Hide { by, id, shelf: None } => {
                 if !self.may(key, "order") || (by != key && self.level(&by) <= self.level(key)) {
                     return no("your rank here doesn't allow that");
                 }
                 let Some(i) = self.storage.all.get_mut(&by).and_then(|m| m.get_mut(&id)) else { return no("it is gone") };
                 let what = i.public.take().map_or_else(String::new, |p| clean_text(&p.name, 60));
+                i.since.remove("");
                 let ok = self.save_store(&by);
                 let whose = self.world.order.name_of(&by);
                 self.note(name, format!("took down \"{what}\", which {whose} showed everyone"));
@@ -353,6 +444,9 @@ impl State {
             _ => "Usage: /storage all, ranks, off, each 2GB, total 50GB, who, or clear NAME".into(),
         };
         self.save();
+        for c in self.clients.keys().copied().collect::<Vec<_>>() {
+            self.tell(c, &self.role(c));
+        }
         self.info(id, &said);
     }
     pub fn storage_status(&self) -> serde_json::Value {
@@ -367,13 +461,15 @@ pub fn answer(state: &Mutex<State>, key: &str, name: &str, ask: Ask, sealer: &mu
     let say = |sealer: &mut Sealer, out: &mut TcpStream, reply: Reply| sealer.send(out, &S2C::Store { reply });
     match ask {
         Ask::List { which } => {
-            let (items, room) = { let st = state.lock().unwrap(); (st.store_list(key, which), st.room_of(key)) };
-            let pages = pages(items);
-            let n = pages.len();
-            for (i, items) in pages.into_iter().enumerate() {
-                say(sealer, out, Reply::List { items, more: i + 1 < n, room: room.clone() })?;
+            let (items, room) = { let st = state.lock().unwrap(); (st.store_list(key, which, None), st.room_of(key)) };
+            send_list(items, room, sealer, out)
+        }
+        Ask::Shelf { shelf } => {
+            let r = { let st = state.lock().unwrap(); st.pass(key, &shelf).filter(|_| st.shelf_there(&shelf).is_some()).map(|adds| (st.store_list(key, Which::Everyone, Some(&shelf)), Room { adds: adds && st.may_keep(key), ..st.room_of(key) })) };
+            match r {
+                Some((items, room)) => send_list(items, room, sealer, out),
+                None => say(sealer, out, no("open the shelf where it stands first")),
             }
-            Ok(())
         }
         Ask::New { id, size, meta } => {
             {
@@ -384,7 +480,7 @@ pub fn answer(state: &Mutex<State>, key: &str, name: &str, ask: Ask, sealer: &mu
                     drop(st);
                     return say(sealer, out, Reply::No { why });
                 }
-                st.storage.all.entry(key.into()).or_default().insert(id.clone(), Kept { size, time: now(), meta, public: None, with: BTreeMap::new(), whole: size == 0 });
+                st.storage.all.entry(key.into()).or_default().insert(id.clone(), Kept { size, time: now(), meta, public: None, with: BTreeMap::new(), since: BTreeMap::new(), shelves: BTreeMap::new(), whole: size == 0 });
                 if !st.save_store(key) {
                     st.storage.all.get_mut(key).unwrap().remove(&id);
                     drop(st);
@@ -422,6 +518,15 @@ pub fn answer(state: &Mutex<State>, key: &str, name: &str, ask: Ask, sealer: &mu
             say(sealer, out, r)
         }
     }
+}
+
+fn send_list(items: Vec<Item>, room: Room, sealer: &mut Sealer, out: &mut TcpStream) -> std::io::Result<()> {
+    let pages = pages(items);
+    let n = pages.len();
+    for (i, items) in pages.into_iter().enumerate() {
+        sealer.send(out, &S2C::Store { reply: Reply::List { items, more: i + 1 < n, room: room.clone() } })?;
+    }
+    Ok(())
 }
 
 /// Take in a file, or the rest of one.

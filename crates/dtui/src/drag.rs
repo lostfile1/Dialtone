@@ -1,13 +1,15 @@
 //! Dragging files between windows, in the way that all X programs share
 //! (XDND). Places here are in real points, as other programs count.
 
-use dtui::{pal, Ui};
-use std::path::PathBuf;
+use crate::{pal, Ui};
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use x11rb::connection::Connection as _;
 use x11rb::protocol::xproto::*;
 use x11rb::wrapper::ConnectionExt as _;
 
+#[derive(Clone, Copy)]
 pub struct Atoms {
     aware: Atom,
     pub enter: Atom,
@@ -195,5 +197,99 @@ impl In {
     }
     pub fn done(self, ui: &Ui, a: &Atoms, win: Window, ok: bool) {
         say(ui, self.from, a.finished, [win, ok as u32, if ok { a.copy } else { 0 }, 0, 0]);
+    }
+}
+
+/// What begins the name of something that a world keeps for us.
+pub const SCHEME: &str = "dialtone:";
+pub fn is_stored(p: &Path) -> bool {
+    p.to_str().is_some_and(|p| p.starts_with(SCHEME))
+}
+
+// ---- lists of files as programs hand them to each other ----
+
+pub fn to_uris(v: &[PathBuf]) -> String {
+    v.iter().map(|p| {
+        let t: String = p.as_os_str().as_bytes().iter().map(|b| if b.is_ascii_alphanumeric() || b"/-_.~".contains(b) { (*b as char).to_string() } else { format!("%{b:02X}") }).collect();
+        if is_stored(p) { format!("{}{}\r\n", SCHEME, &t[SCHEME.len() + 2..]) } else { format!("file://{t}\r\n") }
+    }).collect()
+}
+/// The files of this computer among them.
+pub fn from_uris(t: &str) -> Vec<PathBuf> {
+    t.lines().map(str::trim).filter_map(|l| {
+        let (l, mut out) = match l.strip_prefix(SCHEME) {
+            Some(l) => (l, SCHEME.as_bytes().to_vec()),
+            None => {
+                let l = l.strip_prefix("file://")?;
+                // there may be the name of a computer first
+                (&l[l.find('/')?..], vec![])
+            }
+        };
+        let (b, mut i) = (l.as_bytes(), 0);
+        while i < b.len() {
+            let n = (b[i] == b'%').then(|| l.get(i + 1..i + 3).and_then(|h| u8::from_str_radix(h, 16).ok())).flatten();
+            out.push(n.unwrap_or(b[i]));
+            i += if n.is_some() { 3 } else { 1 };
+        }
+        Some(std::ffi::OsString::from_vec(out).into())
+    }).collect()
+}
+
+/// Have Files do something with files: `--give` or `--put`, and to whom or
+/// where. It shows itself only if that takes a while.
+pub fn errand(what: &[&str], files: &[PathBuf]) {
+    let quote = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
+    let words: Vec<String> = what.iter().map(|w| quote(w)).chain(files.iter().map(|f| quote(&f.to_string_lossy()))).collect();
+    crate::spawn(&format!("dtfiles {}", words.join(" ")));
+}
+
+/// For a window that only takes files.
+pub struct Taker {
+    a: Atoms,
+    coming: Option<In>,
+}
+impl Taker {
+    pub fn new(ui: &Ui, win: Window) -> Taker {
+        Taker { a: Atoms::new(ui, win), coming: None }
+    }
+    /// To ask others while a message is looked at.
+    pub fn take(&mut self) -> Taker {
+        Taker { a: self.a, coming: self.coming.take() }
+    }
+    /// Where in the window files are held now.
+    pub fn over(&self) -> Option<(i32, i32)> {
+        self.coming.as_ref().map(|c| c.at)
+    }
+    /// True if the message was about this. `takes` says whether a place does.
+    pub fn message(&mut self, ui: &Ui, win: Window, e: &ClientMessageEvent, takes: impl Fn(i32, i32) -> bool) -> bool {
+        let (d, a) = (e.data.as_data32(), &self.a);
+        match e.type_ {
+            k if k == a.enter => self.coming = Some(In::new(ui, a, &d)),
+            k if k == a.position => {
+                if let Some(c) = self.coming.as_mut().filter(|c| c.is_from(d[0])) {
+                    c.moved(ui, win, &d);
+                    c.answer(ui, a, win, takes(c.at.0, c.at.1));
+                }
+            }
+            k if k == a.leave => self.coming = None,
+            k if k == a.drop => {
+                if let Some(c) = &self.coming {
+                    c.fetch(ui, a, win, d[2]);
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+    /// What was let go here, and where. None if it is something else.
+    pub fn landed(&mut self, ui: &Ui, win: Window, e: &SelectionNotifyEvent) -> Option<(i32, i32, Vec<PathBuf>)> {
+        if e.selection != self.a.selection {
+            return None;
+        }
+        let v = crate::Clip::answer(ui, e).map(|t| from_uris(&t)).unwrap_or_default();
+        let Some(c) = self.coming.take() else { return Some((-1, -1, vec![])) };
+        let at = c.at;
+        c.done(ui, &self.a, win, !v.is_empty());
+        Some((at.0, at.1, v))
     }
 }

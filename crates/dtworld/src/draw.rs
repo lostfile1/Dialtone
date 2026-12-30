@@ -39,6 +39,7 @@ impl App {
             Overlay::Picture => self.draw_big(),
             _ => self.draw_list(),
         }
+        self.draw_landing();
         let _ = self.ui.conn.copy_area(self.buf, self.win, self.ui.gc, 0, 0, 0, 0, self.w.max(1) as u16, self.h.max(1) as u16);
     }
     /// Say where the screensaver can see the world we are in, if we are.

@@ -260,7 +260,7 @@ impl Files {
 
     pub fn start_edit(&mut self) {
         let [e] = &self.chosen()[..] else { return };
-        if e.item.is_some() || self.spot().is_some_and(|s| s.which != crate::store::Which::Mine) {
+        if e.item.is_some() || self.spot().is_some() && !crate::store::is_mine(e) {
             return;
         }
         let n = if self.spot().is_some() { e.name.clone() } else { e.path.file_name().unwrap_or_default().to_string_lossy().into_owned() };
@@ -276,7 +276,7 @@ impl Files {
         if !keep {
             return;
         }
-        if crate::store::is_stored(&e.path) {
+        if dtui::drag::is_stored(&e.path) {
             return self.rename_store(&e.path, &e.text.iter().collect::<String>());
         }
         match dtops::rename(&e.path, &e.text.iter().collect::<String>()) {
@@ -371,6 +371,8 @@ pub enum Do {
     NewText,
     NewWindow,
     Download,
+    /// one of the places in storage
+    To(usize),
     Share,
     TakeDown,
     Again,
@@ -408,25 +410,32 @@ impl Files {
             return r;
         }
         if let Some(s) = self.spot() {
-            let mine = s.which == crate::store::Which::Mine;
             if !v.is_empty() {
                 put("Open", "Enter", Do::Open);
                 put("Download", "", Do::Download);
                 put("Copy", "Ctrl+C", Do::Copy);
-                if mine {
+                if s.takes() && v.iter().all(|e| crate::store::is_mine(e)) {
+                    put("Cut", "Ctrl+X", Do::Cut);
                     put("", "", Do::Line);
+                    for t in (0..3).filter(|t| *t != s.tab()) {
+                        put(&format!("Move to {}", crate::store::TABS_AT[t]), "", Do::To(t));
+                    }
                     if v.len() == 1 {
-                        put("Share...", "", Do::Share);
+                        if s.tab() == 0 {
+                            put("Share with...", "", Do::Share);
+                        }
                         put("Rename", "F2", Do::Rename);
                     }
                     put("Delete for good...", "Del", Do::Delete);
-                } else if s.which == crate::store::Which::Everyone && self.staff() && v.iter().all(|e| e.kept.is_some()) {
+                } else if self.can_take_down(&v) {
                     put("", "", Do::Line);
                     put("Take down", "", Do::TakeDown);
                 }
                 return r;
             }
-            if mine {
+            // where things of several people are, the newest is always first
+            let sorts = s.takes() && !matches!(s.tab(), 2 | 4);
+            if self.adds() {
                 put("New folder", "Ctrl+Shift+N", Do::NewFolder);
                 put("Paste", "Ctrl+V", Do::Paste);
             }
@@ -434,6 +443,9 @@ impl Files {
             put("Search...", "Ctrl+F", Do::Find);
             put("Look again", "F5", Do::Again);
             put("New window", "Ctrl+N", Do::NewWindow);
+            if !sorts {
+                return r;
+            }
             put("", "", Do::Line);
             for (t, s) in [("By name", Sort::Name), ("By date", Sort::Date), ("By size", Sort::Size)] {
                 put(&format!("{t}{}", if self.sort == s { "  (now)" } else { "" }), "", Do::By(s));
@@ -593,6 +605,7 @@ impl Files {
             Do::NewText => self.new_text(),
             Do::NewWindow => self.new_window(),
             Do::Download => self.download(),
+            Do::To(t) => self.move_to(t),
             Do::Share => self.ask_share(),
             Do::TakeDown => self.take_down(),
             Do::Again => self.look(),

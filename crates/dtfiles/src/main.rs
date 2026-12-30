@@ -6,18 +6,20 @@
 //! some of one's own folders, the Trash, drives that are plugged in, and
 //! what one keeps on the servers of worlds.
 //!
-//! dtfiles [FOLDER | --trash | --drive ID | --storage [WORLD]]
+//! dtfiles [FOLDER | --trash | --drive ID]
+//! dtfiles --storage [WORLD [--shared | --shelf ID PLACE]]
+//! dtfiles --put WORLD PLACE FILES...      store them, and show a window
+//! dtfiles --give WORLD KEY NAME FILES...  only if it takes a while
 
 mod act;
-mod drag;
 mod draw;
 mod list;
 mod store;
 
 use act::{Dialog, Job, Menu, Todo};
-use drag::{How, In, Out};
 use dtdisks::Disk;
 use dtops::Work;
+use dtui::drag::{self, How, In, Out};
 use dtui::{pal, Clip, Key, Res, Ui};
 use list::{Entry, Hunt, Sort, Where};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -140,6 +142,12 @@ struct Files {
     trouble: Option<String>,
     /// a folder that was just made there, to be named
     new_one: Option<String>,
+    /// the world we are in, and up to when we had seen what is shared with us
+    seen_in: (String, u64),
+    /// a shelf we were sent to, and where it is
+    shelf_at: (String, String),
+    /// we only came to do one thing, and aren't seen yet
+    errand: Option<Instant>,
     /// what was copied here, or cut
     clip: Option<(bool, Vec<PathBuf>)>,
     press: Option<Press>,
@@ -165,7 +173,10 @@ fn main() -> Res<()> {
     let a = drag::Atoms::new(&ui, win);
     let buf = ui.conn.generate_id()?;
     ui.conn.create_pixmap(ui.depth, buf, win, w as u16, h as u16)?;
-    ui.conn.map_window(win)?;
+    let errand = args.first().is_some_and(|a| a == "--put" || a == "--give");
+    if !errand {
+        ui.conn.map_window(win)?;
+    }
     let keys = ui.keymap()?;
     ui.watch_settings();
     let (ask, asks) = channel();
@@ -178,11 +189,33 @@ fn main() -> Res<()> {
         a_files: ui.atom("x-special/gnome-copied-files"),
         ui, win, own, buf, w, h, at: Where::Folder("/".into()), entries: vec![], cur: 0, anchor: 0, marked: HashSet::new(), top: 0,
         hidden: dtui::setting("filehidden").as_deref() == Some("on"), sort, note: String::new(), last_click: (0, usize::MAX), seen: None, looked: Instant::now(),
-        disks: vec![], ask, want, edit: None, find: None, menu: None, dialog: None, job: None, queue: VecDeque::new(), told, stores: dtnet::bookmarks(), shelves: HashMap::new(), looking: false, asked: Instant::now(), trouble: None, new_one: None, clip: None, press: None, out: None, coming: None, a,
+        disks: vec![], ask, want, edit: None, find: None, menu: None, dialog: None, job: None, queue: VecDeque::new(), told, stores: dtnet::bookmarks(), shelves: HashMap::new(), looking: false, asked: Instant::now(), trouble: None, new_one: None, seen_in: Default::default(), shelf_at: Default::default(), errand: None, clip: None, press: None, out: None, coming: None, a,
     };
     let world = storage.then(|| args.get(1).cloned().or_else(|| dtui::setting("storeworld").filter(|w| f.stores.iter().any(|s| s.0 == *w))).or_else(|| f.stores.last().map(|s| s.0.clone())));
     if let Some(Some(w)) = &world {
-        f.go_store(store::Spot::root(w));
+        let a = |i: usize| args.get(i).map_or("", |a| a.as_str());
+        match a(2) {
+            "--shared" => f.go_store(store::Spot::in_tab(w, 3)),
+            "--shelf" => {
+                f.shelf_at = (a(3).into(), a(4).into());
+                f.go_store(store::Spot::at_shelf(w, a(3)));
+            }
+            _ => f.go_store(store::Spot::root(w)),
+        }
+    } else if errand && args.len() > 3 {
+        f.errand = Some(Instant::now());
+        let files = |n: usize| args[n..].iter().map(PathBuf::from).collect::<Vec<_>>();
+        if args[0] == "--put" {
+            f.go_store(store::Spot { dir: args[2].clone(), ..store::Spot::root(&args[1]) });
+            let to = f.at.clone();
+            f.receive(files(3), to, false);
+        } else {
+            f.go_store(store::Spot { dir: "Sent".into(), ..store::Spot::root(&args[1]) });
+            let to = args[3].split('#').next().unwrap_or("");
+            // said once, and we are gone by then
+            let done: &'static str = Box::leak(format!("given to {to}").into_boxed_str());
+            f.start_store(store::Deed::Give { addr: args[1].clone(), key: args[2].clone(), who: args[3].clone(), things: files(4) }, done);
+        }
     } else if trash { f.go(Where::Trash) } else { f.open_dir(start) }
     if f.seen.is_none() && f.at == Where::Folder("/".into()) {
         let why = std::mem::take(&mut f.note);
@@ -236,6 +269,18 @@ fn main() -> Res<()> {
             next = f.ui.conn.poll_for_event()?;
         }
         dirty |= f.tick();
+        if let Some(t) = f.errand {
+            // done before anybody had to wait: a notice will do
+            if f.job.is_none() {
+                f.ui.notify("Storage", &f.note, dtui::Go::Nowhere);
+                x11rb::wrapper::ConnectionExt::sync(&f.ui.conn)?;
+                return Ok(());
+            }
+            if t.elapsed() > Duration::from_millis(2500) || f.dialog.is_some() {
+                f.errand = None;
+                f.ui.conn.map_window(win)?;
+            }
+        }
         if dirty {
             f.draw();
         }
@@ -715,6 +760,10 @@ impl Files {
         if y < HEAD || y >= self.h - FOOT || x < 0 || x >= self.w {
             return None;
         }
+        if let Some(s) = self.spot().filter(|_| x >= SIDE && y < self.list_top()) {
+            let t = self.tabs().into_iter().find(|t| (t.2..t.2 + t.3).contains(&x))?;
+            return Some(store::Spot::in_tab(&s.addr, t.0)).filter(|s| s.takes()).map(Where::Stored);
+        }
         if x < SIDE {
             let rh = self.row_h();
             let i = (y - HEAD - 4).div_euclid(rh);
@@ -731,10 +780,10 @@ impl Files {
         if let Some(e) = self.row_at(x, y).map(|i| &self.entries[i]).filter(|e| e.dir && e.item.is_none()) {
             // not onto what is being dragged itself
             if !self.out.as_ref().is_some_and(|o| o.files.contains(&e.path)) {
-                return if self.spot().is_some() { self.spot_in(e).filter(|s| s.which == store::Which::Mine).map(Where::Stored) } else { Some(Where::Folder(e.path.clone())) };
+                return if self.spot().is_some() { self.spot_in(e).filter(|s| s.takes()).map(Where::Stored) } else { Some(Where::Folder(e.path.clone())) };
             }
         }
-        if self.spot().is_some_and(|s| s.which != store::Which::Mine) {
+        if self.spot().is_some_and(|s| !s.takes()) {
             return None;
         }
         // what was found is in many places
@@ -792,9 +841,10 @@ impl Files {
         if v.is_empty() || self.at == Where::Trash {
             return;
         }
-        let cut = cut && self.spot().is_none();
+        // only what is ours can be moved
+        let cut = cut && (self.spot().is_none() || self.chosen().iter().all(|e| store::is_mine(e)));
         if self.spot().is_some() {
-            self.note_copied(v.len());
+            self.note_copied(v.len(), cut);
         } else {
         self.note = format!("{} {}. Paste it where you want it.", act::count(v.len()), if cut { "cut" } else { "copied" });
         }
@@ -810,7 +860,7 @@ impl Files {
     fn got_selection(&mut self, e: SelectionNotifyEvent) {
         let t = Clip::answer(&self.ui, &e);
         if e.selection == self.a.selection {
-            return self.landed(t.map(|t| list::from_uris(&t)).unwrap_or_default());
+            return self.landed(t.map(|t| drag::from_uris(&t)).unwrap_or_default());
         }
         let Some(t) = t else {
             // others only have a plain list
@@ -821,7 +871,7 @@ impl Files {
             }
             return;
         };
-        let v = list::from_uris(&t);
+        let v = drag::from_uris(&t);
         if self.at == Where::Trash {
             return;
         }
@@ -829,8 +879,14 @@ impl Files {
             self.note = "There are no files to paste.".into();
             return;
         }
-        // what goes to a server stays here as well
-        let cut = e.target == self.a_files && t.lines().next() == Some("cut") && self.dir().is_some();
+        let stored = v.iter().any(|p| drag::is_stored(p));
+        let cut = e.target == self.a_files && t.lines().next() == Some("cut");
+        if stored && !cut && self.spot().is_some() {
+            self.note = "It is stored already. Use Cut to move it to another place.".into();
+            return;
+        }
+        // what goes to a server, or comes from one, stays there as well
+        let cut = cut && stored == self.spot().is_some();
         self.receive(v, self.at.clone(), cut);
         if cut {
             // they are there now, and can't be had a second time
@@ -856,9 +912,9 @@ impl Files {
         } else {
             let plain = || v.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join("\n");
             let text = match e.target {
-                t if t == self.a.uris => Some(list::to_uris(&v)),
+                t if t == self.a.uris => Some(drag::to_uris(&v)),
                 t if t == utf8 => Some(plain()),
-                t if t == self.a_files && !dragged => Some(format!("{}\n{}", if cut { "cut" } else { "copy" }, list::to_uris(&v).replace("\r\n", "\n").trim_end())),
+                t if t == self.a_files && !dragged => Some(format!("{}\n{}", if cut { "cut" } else { "copy" }, drag::to_uris(&v).replace("\r\n", "\n").trim_end())),
                 _ => None,
             };
             text.is_some_and(|t| c.change_property8(PropMode::REPLACE, e.requestor, to, e.target, t.as_bytes()).is_ok())

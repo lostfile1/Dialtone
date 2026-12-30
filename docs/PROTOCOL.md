@@ -96,7 +96,12 @@ Files that people keep on a server travel on a connection of their own: `Login` 
   out or added.
 - What describes a file (its name, size, time and key) is sealed for whom it is for, with the same
   sealing as letters: for the owner, and once for everyone it is shared with. For everyone in the
-  world it is given openly.
+  world, and for a shelf, it is given openly.
+- Where a file is, is in its name, which only its owner can read: `@friends/`, `@public/` and
+  `@shelf-ID/` are places, all else is private. The owner's program turns that into who may have it,
+  so a server can't move a file from one to the other.
+- `Files { piece }` opens a shelf in the world. The server lets that person read what is on it for
+  four hours, and add to it if they may build there.
 - Parts go as they are, not as text: four bytes of length, then the part sealed by the session.
   After `Go { at }` the client sends from there on, and after `Here { bytes }` the server.
 - The server checks who may have a file each time it is asked for. That it is locked as well means

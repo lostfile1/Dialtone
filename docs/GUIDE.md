@@ -589,12 +589,12 @@ The inventory opens on your home folder and can go anywhere on the disk.
 World items come first; they are ordinary files in `~/Dialtone/Items`.
 
 - **Enter** holds something up. For a file, others see its name only.
-- **G** gives it to someone in the room. Files are sealed between the two of
-  you and wait for their `/accept`.
+- **G** gives it to someone in the room. Files go through [storage](#storage), locked for them;
+  without storage they go from you to them and wait for their `/accept`.
 - **D** drops a copy of a file on the ground for anyone to take.
 - **O** opens it with your usual program.
 
-Nothing on your disk leaves it until you press G or D. What you receive
+Nothing on your disk leaves it until you press G or D, or drag it somewhere. What you accept
 goes to `~/Downloads`, never overwrites anything and is never opened for you.
 
 An item is a certificate signed by the world that gave it, naming your key.
@@ -734,32 +734,51 @@ empty the Trash to get the room on it back.
 
 ### Storage
 
-![Sharing a folder in storage](screenshot-storage.png)
+![A file in the Public place](screenshot-storage.png)
 
 You can keep files on the server of a world. **Storage** in the Dial menu opens it, and so do the
-worlds under "Storage" at the left in Files, and a **safe** in the furniture list, which you can
-put in your home. Everybody who opens a safe finds their own files, wherever it stands.
+worlds under "Storage" at the left in Files.
 
-- **To store** files or folders, drag them there, or copy and paste them. What is here stays here.
-- **To get them back**, drag them to a folder, or choose Download in the menu (right button), which
-  puts them in Downloads. A double-click opens a copy to look at; to change it, download it and
-  store it again.
-- Rename, folders and search work as with other files. There is no Trash: what you delete is gone.
+**Where a file is says who sees it:**
+
+| Place | Who can see and download it |
+|-------|-----------------------------|
+| **Private** | only you, and people you pick with "Share with..." |
+| **Friends** | everyone in your friends list, as it is now |
+| **Public** | everyone who comes to that world |
+| **Shelves** | who opens that shelf in the world, see below |
+
+Drag files and folders there from your computer, also right onto the names of the places, and from
+one place to another. Taken back to Private, a file is only yours again. Others can only look and
+download, never change it, and they keep what they have downloaded.
+
+**Shared with me** has all that others share with you, the newest first and with who it is from. A
+mark stands before what you haven't seen yet. In Public you find what everyone put there.
+
+**To get files**, drag them to a folder, or choose Download in the menu (right button), which puts
+them in Downloads. A double-click opens a copy to look at; to change it, download it and store it
+again. There is no Trash: what you delete is gone.
 
 A file can be up to 2 GB. If it breaks off, or you stop it, it shows how much came: put the same
 file there again within a week, and only the rest goes.
 
-**To share**, choose "Share..." in the menu. Tick people, add someone by name who has been in that
-world, or tick "Everyone". They find it under "Shared with me" or "For everyone", can open and
-download it, and can't change it. With a folder, all that is in it is shared, also what you add
-later. They see its name, not which folders of yours it is in. Two heads on the picture show what is
-shared. To take it back, untick them; what they have downloaded by then, they keep.
+**To give files to someone**, drop them on that person: in the world, in your friends list (F), or on
+their name in the chat. `/send NAME FILE` does the same. They get a notice, now or when they come
+back, and a click on it opens the files. You find what you gave in Private, under "Sent"; delete it
+there to take it back. Where you have no storage, files go from hand to hand: the other has to be
+there and type `/accept`.
+
+**Shelves.** Put a "Shelf with files" from the furniture list in a room. Who builds in that room can
+drop files on it, or open it and drag them in; everyone who can go in can open it and take copies,
+for some hours also after leaving. So a home for friends only makes a shelf for friends only. Take
+a file off, or the shelf away, and nobody gets it any more; it stays in your storage under
+"Shelves". A **safe** opens your own storage, whoever's room it stands in.
 
 **Who can read it.** Files are locked on your computer with a key of their own, and that is
-locked with yours. The server's owner sees how many files you have, how big they are, when they
-came and whom you share them with, but not their names or what is in them. What you share with
-everyone is open to the owner as well. If you lose your Dialtone key, nobody can open your files
-again: [back it up](#backup).
+locked with yours, and for those you share it with. The server's owner sees how many files you have,
+how big they are, when they came and whom you share them with, but not their names or what is in
+them. What is in Public or on a shelf is open to the owner as well. If you lose your Dialtone key,
+nobody can open your files again: [back it up](#backup).
 
 **If the world is yours**, you say who can have storage and how much. Admins and builders have it from
 the start.
@@ -774,7 +793,7 @@ the start.
     /storage clear NAME    delete all that someone keeps, asks first
 
 One GB of the server's disk always stays free. You and those with `order` can take down what others
-show everyone: right button, "Take down". It is still theirs, but only for them.
+put in Public: right button, "Take down". It is still theirs, but only for them.
 
 ### Drives
 
@@ -952,8 +971,9 @@ Everything else about you is in `~/.config/dialtone/`.
   a file unnoticed, but it could remove one or put an earlier version back.
   If everyone in it loses their Dialtone key, nobody can open it again: back
   your key up.
-- Storage: files up to 2 GB, 5,000 files and folders for each person, each shared with up to 50
-  people. Hidden files and links are not stored. The host can't read or alter a file unnoticed,
+- Storage: files up to 2 GB, 5,000 files and folders for each person, each shared with up to
+  100 people. With more friends than that, Friends is for the first 100. A friend who is taken off
+  the list while a world can't be reached loses access once your Dialtone reaches it again. Hidden files and links are not stored. The host can't read or alter a file unnoticed,
   but could remove one. Both the server and the desktop need 0.15 or later.
 - Someone taken out of a cabinet keeps the files they already have.
 - Calendars show events that repeat in unusual ways ("the first Monday")

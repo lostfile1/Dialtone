@@ -37,7 +37,8 @@ struct Tab {
     addr: String,
     from: From,
     log: Vec<(u32, String)>,
-    people: Vec<String>,
+    /// names and keys
+    people: Vec<(String, String)>,
     /// something was said while another tab was in front
     news: bool,
     typed: String,
@@ -90,6 +91,9 @@ struct App {
     /// when we came up, until we are shown: a world browser that called us
     /// says where it is, and we go beside it
     fresh: Option<Instant>,
+    taker: dtui::drag::Taker,
+    /// where people's names are: x, y, width, key and name
+    faces: Vec<(i32, i32, i32, String, String)>,
 }
 
 /// Wait for world browsers to call.
@@ -146,7 +150,8 @@ fn main() -> Res<()> {
     let keys = ui.keymap()?;
     ui.watch_settings();
     let ident = Arc::new(dtnet::identity()?);
-    let mut a = App { ui, win, buf, w, h, ident, tabs: vec![], at: 0, browsers: HashMap::new(), ignored: talk::ignored(), pick: None, clip: Clip::default(), tx, title: String::new(), fresh: Some(Instant::now()) };
+    let taker = dtui::drag::Taker::new(&ui, win);
+    let mut a = App { ui, win, buf, w, h, ident, tabs: vec![], at: 0, browsers: HashMap::new(), ignored: talk::ignored(), pick: None, clip: Clip::default(), tx, title: String::new(), fresh: Some(Instant::now()), taker, faces: vec![] };
     let asked = start.is_some();
     if let Some(s) = start {
         a.join(&s);
@@ -172,6 +177,11 @@ fn main() -> Res<()> {
                     dirty = true;
                 }
                 Event::SelectionNotify(e) => {
+                    if let Some((x, y, files)) = a.taker.landed(&a.ui, win, &e) {
+                        a.give(x, y, files);
+                        dirty = true;
+                        continue;
+                    }
                     if let Some(t) = Clip::answer(&a.ui, &e) {
                         let t: String = t.trim().chars().map(|c| if c.is_control() { ' ' } else { c }).take(800).collect();
                         a.type_on(&t);
@@ -188,6 +198,10 @@ fn main() -> Res<()> {
                 }
                 Event::Expose(_) => dirty = true,
                 Event::ClientMessage(e) if e.data.as_data32()[0] == del => return done(&path),
+                Event::ClientMessage(e) => {
+                    let (faces, h) = (&a.faces, a.ui.ch as i32 + 2);
+                    dirty |= a.taker.message(&a.ui, win, &e, |x, y| face_at(faces, h, x, y).is_some());
+                }
                 _ => {}
             }
         }
@@ -220,6 +234,14 @@ fn main() -> Res<()> {
 }
 
 impl App {
+    /// Files let go on someone's name are for them.
+    fn give(&mut self, x: i32, y: i32, files: Vec<std::path::PathBuf>) {
+        let Some((key, name)) = face_at(&self.faces, self.ui.ch as i32 + 2, x, y).map(|i| (self.faces[i].3.clone(), self.faces[i].4.clone())) else { return };
+        let Some(t) = self.tabs.get(self.at).filter(|_| !files.is_empty()) else { return };
+        dtui::drag::errand(&["--give", &t.addr, &key, &name], &files);
+        self.say(pal::SHADE, format!("Giving {} to {name}...", if files.len() == 1 { "a file".into() } else { format!("{} files", files.len()) }));
+    }
+
     // ---- worlds ----
     fn choose_world(&mut self) {
         let last = self.tabs.get(self.at).map(|t| t.addr.clone()).or_else(|| dtui::setting("chatworld"));
@@ -385,9 +407,9 @@ impl App {
                 }
             }
             ToChat::Gone => self.stay(n),
-            ToChat::People { names } => {
+            ToChat::People { names, keys } => {
                 if let Some(i) = self.tab_of(n) {
-                    self.tabs[i].people = names;
+                    self.tabs[i].people = names.into_iter().zip(keys.into_iter().chain(std::iter::repeat(String::new()))).collect();
                 }
             }
             ToChat::Lines { lines } => {
@@ -508,6 +530,10 @@ impl App {
                 past = lines.iter().rev().take(50).rev().filter(|l| !self.ignored.contains_key(&l.key)).map(talk::earlier).collect();
                 None
             }
+            S2C::Given { by, name, id, meta } => talk::given(&self.ident, &by, &name, &id, &meta).map(|(a, b)| {
+                self.ui.notify_shared(&a, &format!("{b} Click to see it."), &t.addr);
+                (pal::TITLE, format!("{b} It is in Storage, under Shared with me."))
+            }),
             S2C::Info { text } => Some((pal::TITLE, clean_text(&text, 1000))),
             S2C::Error { text } => Some((pal::HOT, clean_text(&text, 400))),
             _ => None,
@@ -612,6 +638,7 @@ impl App {
                 }
                 f.push(dtnet::Friend { key, name: name.clone() });
                 dtnet::save_friends(&f);
+                dtnet::store::friends_changed();
                 self.say(pal::TITLE, format!("{name} is now a friend. They are not told."));
             }),
             "/ignore" if a.is_empty() => {
@@ -640,7 +667,12 @@ impl App {
                 self.say(pal::TITLE, format!("Copied: {to}  Send it to someone; they paste it at \"Go to address\" in the World Browser."));
                 Ok(())
             }
-            "/send" | "/portal" | "/wear" | "/page" | "/accept" | "/decline" => Err("For that, go into the world with the World Browser.".into()),
+            "/send" if !b.is_empty() => who(self).map(|(key, name)| {
+                let p = b.strip_prefix("~/").map(|r| dtnet::home().join(r)).unwrap_or_else(|| b.clone().into());
+                dtui::drag::errand(&["--give", &self.tabs[self.at].addr, &key, &name], &[p]);
+            }),
+            "/send" => Err("Usage: /send NAME FILE - or drag a file onto their name.".into()),
+            "/portal" | "/wear" | "/page" | "/accept" | "/decline" => Err("For that, go into the world with the World Browser.".into()),
             _ => {
                 self.send(C2S::Chat { text: line.to_string() });
                 Ok(())
@@ -836,15 +868,34 @@ impl App {
         let who = match &t.from {
             From::Coming => format!("Going to {}...", t.name),
             From::Lost => "Not connected.".into(),
-            _ => format!("Here: {}", t.people.join(", ")),
+            _ => "Here:".into(),
         };
-        let mut here = dtui::wrap(&who, per);
-        here.truncate(2);
+        // names one by one, in two rows at most, so that files can be let go
+        // on them
+        let mut faces: Vec<(i32, i32, i32, String, String)> = vec![];
+        let mut here = vec![(12, BAR + 4, who)];
+        let mut x = 12 + 6 * cw;
+        let mut row = 0;
+        for (i, (n, k)) in t.people.iter().enumerate() {
+            let more = format!("and {} more", t.people.len() - i);
+            let nw = (n.chars().count() as i32 + 1) * cw;
+            if x + nw + (row * (more.len() as i32 + 1) * cw) > w - 12 {
+                if row == 1 {
+                    here.push((x, BAR + 4 + ch + 2, more));
+                    break;
+                }
+                (x, row) = (12, 1);
+            }
+            let y = BAR + 4 + row * (ch + 2);
+            here.push((x, y, format!("{n}{}", if i + 1 < t.people.len() { "," } else { "" })));
+            faces.push((x, y, nw - cw, k.clone(), dtnet::true_name(n.trim_end_matches(" (chat)"), k)));
+            x += nw + cw;
+        }
         // the line being typed may wrap; show its last three rows
         let typed = dtui::wrap(&format!("{}_", t.typed), per);
         let typed = &typed[typed.len().saturating_sub(3)..];
         let in_h = typed.len() as i32 * (ch + 2) + 8;
-        let top = BAR + 4 + here.len() as i32 * (ch + 2) + 4;
+        let top = BAR + 4 + (row + 1) * (ch + 2) + 4;
         let log_h = (h - top - in_h - 14).max(ch + 10);
         let rows = ((log_h - 10) / (ch + 2)).max(1) as usize;
         let mut lines: Vec<(u32, String, Option<(usize, u32)>)> = vec![];
@@ -856,9 +907,11 @@ impl App {
         let end = lines.len() - t.back;
         let start = end.saturating_sub(rows);
 
+        let self_people = t.people.clone();
+        let me = self.ident.public_hex();
         let ui = &self.ui;
-        for (i, l) in here.iter().enumerate() {
-            ui.text(b, 12, BAR + 4 + i as i32 * (ch + 2), pal::BLACK, pal::FACE, l);
+        for (x, y, l) in &here {
+            ui.text(b, *x, *y, pal::BLACK, pal::FACE, l);
         }
         ui.bevel(b, 6, top, w - 12, log_h, false, pal::PAPER);
         for (i, (col, text, badge)) in lines[start..end].iter().enumerate() {
@@ -867,17 +920,38 @@ impl App {
             if let Some((n, col)) = badge {
                 ui.text(b, 14, y, *col, pal::PAPER, &text.chars().take(*n).collect::<String>());
             }
+            // who said it: found by the part of the name that is from the key
+            if let Some((from, to)) = text.find('<').zip(text.find('>')).filter(|(a, b)| a < b) {
+                let name = &text[from + 1..to];
+                if let Some((_, k)) = name.split_once('#').and_then(|(_, t)| self_people.iter().find(|p| !p.1.is_empty() && tag(&p.1) == t)) {
+                    faces.push((14 + text[..from].chars().count() as i32 * cw, y, (name.chars().count() as i32 + 2) * cw, k.clone(), name.into()));
+                }
+            }
         }
         if t.back > 0 {
             let more = format!(" {} newer below ", t.back);
             ui.text(b, w - 14 - ui.text_w(&more), top + log_h - ch - 4, pal::BLACK, ui.theme.accent, &more);
         }
+        // nobody gives themselves anything
+        faces.retain(|f| !f.3.is_empty() && f.3 != me);
+        if let Some(f) = self.taker.over().and_then(|(x, y)| face_at(&faces, ch + 2, x, y)).map(|i| &faces[i]) {
+            for (x, y, w, h) in [(f.0 - 3, f.1 - 2, f.2 + 6, 2), (f.0 - 3, f.1 + ch, f.2 + 6, 2), (f.0 - 3, f.1 - 2, 2, ch + 4), (f.0 + f.2 + 1, f.1 - 2, 2, ch + 4)] {
+                ui.fill(b, pal::ACCENT, x, y, w, h);
+            }
+        }
+        self.faces = faces;
+        let ui = &self.ui;
         let iy = top + log_h + 6;
         ui.bevel(b, 6, iy, w - 12, in_h, false, pal::FIELD);
         for (i, l) in typed.iter().enumerate() {
             ui.text(b, 14, iy + 4 + i as i32 * (ch + 2), pal::BLACK, pal::FIELD, l);
         }
     }
+}
+
+/// Whose name is there?
+fn face_at(faces: &[(i32, i32, i32, String, String)], h: i32, x: i32, y: i32) -> Option<usize> {
+    faces.iter().position(|f| (f.0 - 3..f.0 + f.2 + 3).contains(&x) && (f.1..f.1 + h).contains(&y))
 }
 
 fn pick_top(ch: i32) -> i32 {

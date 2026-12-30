@@ -21,6 +21,8 @@ pub struct Kept {
     /// whom we share it with: key and name
     pub with: Vec<(String, String)>,
     pub everyone: bool,
+    /// shelves that it is on
+    pub shelves: Vec<String>,
 }
 impl Kept {
     pub fn whole(&self) -> bool {
@@ -35,6 +37,8 @@ pub struct Shelf {
     pub mine: Vec<Kept>,
     pub given: Vec<Kept>,
     pub everyone: Vec<Kept>,
+    /// shelves we have looked at: what is on them, and whether we may add
+    pub on: BTreeMap<String, (Vec<Kept>, bool)>,
 }
 impl Shelf {
     pub fn of(&self, w: Which) -> &Vec<Kept> {
@@ -66,13 +70,67 @@ fn over<'a>(mine: &'a [Kept], name: &'a str) -> impl Iterator<Item = &'a Kept> {
 /// What others see it as: from the outermost folder that they see too.
 /// What that folder is in is nobody's business.
 fn seen_as<'a>(mine: &[Kept], name: &'a str, sees: impl Fn(&Kept) -> bool) -> &'a str {
+    if place(name) != Place::Private {
+        return name.split_once('/').map_or(name, |n| n.1);
+    }
     let from = over(mine, name).find(|k| sees(k)).map_or(name, |k| k.meta.name.as_str());
-    &name[parent(from).len()..].trim_start_matches('/')
+    name[parent(from).len()..].trim_start_matches('/')
 }
-/// Whom something new in this folder is shared with.
-fn passed_on(mine: &[Kept], name: &str) -> (Vec<String>, bool) {
-    let dir = parent(name);
-    mine.iter().find(|k| k.meta.is_dir() && k.meta.name == dir).map_or((vec![], false), |k| (k.with.iter().map(|w| w.0.clone()).collect(), k.everyone))
+// ---- places ----
+// Where a file is says who sees it. These are the outermost folders that
+// mean something; all else is private, but for whom one picks.
+
+pub const FRIENDS: &str = "@friends";
+pub const PUBLIC: &str = "@public";
+const SHELF: &str = "@shelf-";
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum Place {
+    Private,
+    Friends,
+    Public,
+    Shelf(String),
+}
+pub fn place(name: &str) -> Place {
+    let first = name.split('/').next().unwrap_or("");
+    match first {
+        FRIENDS => Place::Friends,
+        PUBLIC => Place::Public,
+        f => f.strip_prefix(SHELF).filter(|s| shelf_ok(s)).map_or(Place::Private, |s| Place::Shelf(s.into())),
+    }
+}
+pub fn shelf_dir(id: &str) -> String {
+    format!("{SHELF}{id}")
+}
+/// No file of one's own can be called like a place.
+fn name_ok(name: &str) -> bool {
+    proto::cabinet::path_ok(name) && match place(name) { Place::Private => !name.starts_with(SHELF), _ => name.contains('/') }
+}
+
+/// Who sees something.
+#[derive(Clone, PartialEq, Debug, Default)]
+struct Sees {
+    with: Vec<String>,
+    everyone: bool,
+    shelves: Vec<String>,
+}
+/// Friends, as many as a file can be shared with.
+fn friend_keys() -> Vec<String> {
+    let mut v: Vec<String> = friends().into_iter().map(|f| f.key).filter(|k| unhex(k).is_some_and(|k| k.len() == 32)).take(PEOPLE_MAX).collect();
+    v.sort();
+    v
+}
+/// Who sees something by where it is.
+fn sees_at(mine: &[Kept], name: &str) -> Sees {
+    match place(name) {
+        Place::Friends => Sees { with: friend_keys(), ..Sees::default() },
+        Place::Public => Sees { everyone: true, ..Sees::default() },
+        Place::Shelf(s) => Sees { shelves: vec![s], ..Sees::default() },
+        Place::Private => {
+            let dir = parent(name);
+            Sees { with: mine.iter().find(|k| k.meta.is_dir() && k.meta.name == dir).map_or(vec![], |k| k.with.iter().map(|w| w.0.clone()).collect()), ..Sees::default() }
+        }
+    }
 }
 
 pub enum Fail {
@@ -149,7 +207,14 @@ impl Store {
     }
 
     fn list(&mut self, which: Which) -> Go<(Vec<Kept>, Room)> {
-        self.send(Ask::List { which })?;
+        self.list_of(Ask::List { which }, which)
+    }
+    /// What is on a shelf, and whether we may add to it.
+    pub fn on_shelf(&mut self, shelf: &str) -> Go<(Vec<Kept>, bool)> {
+        self.list_of(Ask::Shelf { shelf: shelf.into() }, Which::Everyone).map(|(v, r)| (v, r.adds))
+    }
+    fn list_of(&mut self, ask: Ask, which: Which) -> Go<(Vec<Kept>, Room)> {
+        self.send(ask)?;
         let mut out = vec![];
         loop {
             let Reply::List { items, more, room } = self.hear()? else { return Err(Fail::Not("the world sent something odd".into())) };
@@ -168,6 +233,7 @@ impl Store {
                     continue;
                 }
                 out.push(Kept {
+                    shelves: i.shelves.into_iter().filter(|s| shelf_ok(s)).collect(),
                     got: if i.size == 0 { 100 } else { (i.got.min(i.size) as u128 * 100 / i.size as u128) as u8 }.min(if i.got >= i.size { 100 } else { 99 }),
                     by_name: true_name(&i.name, &i.by),
                     by: i.by,
@@ -178,7 +244,7 @@ impl Store {
                 });
             }
             if !more {
-                return Ok((out, Room { world: clean_text(&room.world, 40), ..room }));
+                return Ok((out, Room { world: clean_text(&room.world, 40), shelves: room.shelves.into_iter().filter(|s| shelf_ok(&s.0)).map(|(s, n)| (s, clean_text(&n, 60))).collect(), ..room }));
             }
             if out.len() > 100_000 {
                 return Err(Fail::Not("that is more than can be shown".into()));
@@ -187,7 +253,12 @@ impl Store {
     }
     pub fn shelf(&mut self) -> Go<Shelf> {
         let (mine, room) = self.list(Which::Mine)?;
-        Ok(Shelf { mine, room, given: self.list(Which::Given)?.0, everyone: self.list(Which::Everyone)?.0 })
+        // nothing from those we don't want to hear of
+        let not = talk::ignored();
+        let mut v = [self.list(Which::Given)?.0, self.list(Which::Everyone)?.0];
+        v.iter_mut().for_each(|v| v.retain(|k| !not.contains_key(&k.by)));
+        let [given, everyone] = v;
+        Ok(Shelf { mine, room, given, everyone, on: BTreeMap::new() })
     }
     pub fn who(&mut self, name: &str) -> Go<(String, String)> {
         match self.ask(Ask::Who { name: name.into() })? {
@@ -197,38 +268,47 @@ impl Store {
     }
 
     /// Everything that hangs on a name and on who may see it.
-    fn set_all(&mut self, mine: &[Kept], meta: &Meta, with: &[String], everyone: bool, renamed: bool) -> Go<()> {
+    fn set_all(&mut self, mine: &[Kept], meta: &Meta, sees: &Sees, renamed: bool, quiet: bool) -> Go<()> {
         let own = renamed.then(|| meta.for_me(&self.me)).flatten();
-        let with = with.iter().filter_map(|k| {
+        let with = sees.with.iter().filter_map(|k| {
             let name = seen_as(mine, &meta.name, |f| f.with.iter().any(|w| w.0 == *k));
             Some((k.clone(), meta.for_them(&self.me, k, name)?))
         }).collect();
-        let public = everyone.then(|| Public { name: seen_as(mine, &meta.name, |f| f.everyone).into(), size: meta.size, key: meta.key.clone(), time: meta.time });
-        self.done(Ask::Set { id: meta.id.clone(), meta: own, with: Some(with), public: Some(public.into_iter().collect()) })
+        let open = Public { name: seen_as(mine, &meta.name, |_| false).into(), size: meta.size, key: meta.key.clone(), time: meta.time };
+        let shelves = sees.shelves.iter().map(|s| (s.clone(), open.clone())).collect();
+        self.done(Ask::Set { id: meta.id.clone(), meta: own, with: Some(with), public: Some(sees.everyone.then_some(open).into_iter().collect()), shelves: Some(shelves), quiet })
     }
-    /// Say who may see something of ours; for a folder, all that is in it.
-    pub fn share(&mut self, name: &str, dir: bool, with: &[(String, String)], everyone: bool) -> Go<()> {
+    /// Say who may see something of ours that is private; for a folder, all
+    /// that is in it.
+    pub fn share(&mut self, name: &str, dir: bool, with: &[(String, String)]) -> Go<()> {
+        if place(name) != Place::Private {
+            return Err(Fail::Not("where it is says who sees it. Put it in Private to choose people".into()));
+        }
         if dir {
             self.folder(name)?;
         }
         let (mut mine, _) = self.list(Which::Mine)?;
-        for k in mine.iter_mut().filter(|k| k.meta.name == name || dir && below(&k.meta.name, name)) {
-            (k.with, k.everyone) = (with.to_vec(), everyone);
+        let this = |k: &Kept| k.meta.name == name || dir && below(&k.meta.name, name);
+        for k in mine.iter_mut().filter(|k| this(k)) {
+            k.with = with.to_vec();
         }
-        let keys: Vec<String> = with.iter().map(|w| w.0.clone()).collect();
-        let these: Vec<Meta> = mine.iter().filter(|k| k.meta.name == name || dir && below(&k.meta.name, name)).map(|k| k.meta.clone()).collect();
+        let sees = Sees { with: with.iter().map(|w| w.0.clone()).collect(), ..Sees::default() };
+        let mut these: Vec<Meta> = mine.iter().filter(|k| this(k)).map(|k| k.meta.clone()).collect();
+        // the folder first: that is what they are told of
+        these.sort_by_key(|m| m.name.len());
         if these.is_empty() {
             return Err(Fail::Not("it is gone".into()));
         }
-        for m in these {
-            self.set_all(&mine, &m, &keys, everyone, false)?;
+        for (i, m) in these.into_iter().enumerate() {
+            self.set_all(&mine, &m, &sees, false, i > 0)?;
         }
         Ok(())
     }
-    /// Give something of ours, or a folder with all in it, another name.
+    /// Give something of ours, or a folder with all in it, another name or
+    /// another place. In another place it is for those who see that.
     pub fn rename(&mut self, from: &str, to: &str) -> Go<()> {
         let (mut mine, _) = self.list(Which::Mine)?;
-        if !proto::cabinet::path_ok(to) {
+        if !name_ok(to) {
             return Err(Fail::Not("a name like that can't be kept there".into()));
         }
         if to == from || below(to, from) {
@@ -237,33 +317,51 @@ impl Store {
         if mine.iter().any(|k| k.meta.name == to || below(&k.meta.name, to)) {
             return Err(Fail::Not(format!("there is \"{}\" already", last(to))));
         }
-        let moved: Vec<usize> = mine.iter().enumerate().filter(|(_, k)| k.meta.name == from || below(&k.meta.name, from)).map(|x| x.0).collect();
+        let mut moved: Vec<usize> = mine.iter().enumerate().filter(|(_, k)| k.meta.name == from || below(&k.meta.name, from)).map(|x| x.0).collect();
+        moved.sort_by_key(|i| mine[*i].meta.name.len());
         // too long names are found before anything was done
-        for i in &moved {
-            let n = format!("{to}{}", &mine[*i].meta.name[from.len()..]);
-            if !proto::cabinet::path_ok(&n) {
-                return Err(Fail::Not("the names would be too long".into()));
-            }
-            mine[*i].meta.name = n;
+        let names: Vec<String> = moved.iter().map(|i| format!("{to}{}", &mine[*i].meta.name[from.len()..])).collect();
+        if !names.iter().all(|n| proto::cabinet::path_ok(n)) {
+            return Err(Fail::Not("the names would be too long".into()));
         }
-        let into = passed_on(&mine, to);
-        for i in &moved {
-            // in another folder it is also for those who see that one
-            if parent(from) != parent(to) {
-                for k in &into.0 {
-                    if !mine[*i].with.iter().any(|w| w.0 == *k) {
-                        mine[*i].with.push((k.clone(), String::new()));
+        let into = sees_at(&mine, to);
+        let stays = place(from) == Place::Private && place(to) == Place::Private;
+        let changes = place(from) != place(to);
+        for (i, n) in moved.iter().zip(names) {
+            let k = &mut mine[*i];
+            k.meta.name = n;
+            let old = std::mem::take(&mut k.with);
+            // whom one picked stays with it, as long as it is private
+            k.with = if stays { old } else { vec![] };
+            if !stays || parent(from) != parent(to) {
+                for w in &into.with {
+                    if !k.with.iter().any(|x| x.0 == *w) {
+                        k.with.push((w.clone(), String::new()));
                     }
                 }
-                mine[*i].everyone |= into.1;
             }
         }
-        for i in moved {
+        for (n, i) in moved.into_iter().enumerate() {
             let k = mine[i].clone();
-            let keys: Vec<String> = k.with.iter().map(|w| w.0.clone()).collect();
-            self.set_all(&mine, &k.meta, &keys, k.everyone, true)?;
+            let sees = Sees { with: k.with.iter().map(|w| w.0.clone()).collect(), ..into.clone() };
+            self.set_all(&mine, &k.meta, &sees, true, n > 0 || !changes)?;
         }
         Ok(())
+    }
+    /// What is in Friends is for those who are friends now.
+    pub fn mind_friends(&mut self, mine: &[Kept]) -> Go<bool> {
+        let want = friend_keys();
+        let mut any = false;
+        for k in mine.iter().filter(|k| k.whole() && place(&k.meta.name) == Place::Friends) {
+            let mut has: Vec<String> = k.with.iter().map(|w| w.0.clone()).collect();
+            has.sort();
+            if has != want {
+                self.set_all(mine, &k.meta, &Sees { with: want.clone(), ..Sees::default() }, false, true)?;
+                any = true;
+            }
+        }
+        note_friends(&self.addr, mine.iter().any(|k| place(&k.meta.name) == Place::Friends));
+        Ok(any)
     }
     pub fn remove(&mut self, ids: Vec<String>) -> Go<()> {
         for v in ids.chunks(1000) {
@@ -271,20 +369,21 @@ impl Store {
         }
         Ok(())
     }
-    pub fn take_down(&mut self, by: &str, id: &str) -> Go<()> {
-        self.done(Ask::Hide { by: by.into(), id: id.into() })
+    /// No longer for everyone, or off a shelf.
+    pub fn take_down(&mut self, by: &str, id: &str, shelf: Option<String>) -> Go<()> {
+        self.done(Ask::Hide { by: by.into(), id: id.into(), shelf })
     }
     /// Make a folder, unless it is there.
     pub fn folder(&mut self, name: &str) -> Go<()> {
-        if !proto::cabinet::path_ok(name) {
-            return Err(Fail::Not("a name like that can't be kept there".into()));
+        if place(name) != Place::Private && !name.contains('/') {
+            return Ok(()); // a place is always there
         }
         let (mut mine, _) = self.list(Which::Mine)?;
         self.make_folder(&mut mine, name)
     }
     /// The same, for one who knows what there is, and learns of it.
     pub fn make_folder(&mut self, mine: &mut Vec<Kept>, name: &str) -> Go<()> {
-        if !proto::cabinet::path_ok(name) {
+        if !name_ok(name) {
             return Err(Fail::Not("a name like that can't be kept there".into()));
         }
         if mine.iter().any(|k| k.meta.is_dir() && k.meta.name == name) {
@@ -293,17 +392,17 @@ impl Store {
         let m = Meta::new(name, None, now() * 1000);
         let sealed = m.for_me(&self.me).ok_or("it could not be locked".to_string())?;
         self.done(Ask::New { id: m.id.clone(), size: 0, meta: sealed })?;
-        let (with, everyone) = passed_on(mine, name);
+        let sees = sees_at(mine, name);
         let by = self.me.public_hex();
-        mine.push(Kept { by_name: tag(&by), by, time: now(), got: 100, with: with.iter().map(|k| (k.clone(), String::new())).collect(), everyone, meta: m.clone() });
-        if with.is_empty() && !everyone { Ok(()) } else { self.set_all(mine, &m, &with, everyone, false) }
+        mine.push(Kept { by_name: tag(&by), by, time: now(), got: 100, with: sees.with.iter().map(|k| (k.clone(), String::new())).collect(), everyone: sees.everyone, shelves: sees.shelves.clone(), meta: m.clone() });
+        if sees == Sees::default() { Ok(()) } else { self.set_all(mine, &m, &sees, false, true) }
     }
 
     /// Put a file there under a name, in place of `instead` if there is one.
     /// `step` hears how far it is, and says whether to go on.
     pub fn put(&mut self, mine: &[Kept], file: &Path, name: &str, instead: Option<&Kept>, step: &mut dyn FnMut(u64) -> bool) -> Go<()> {
         let plain = |e: std::io::Error| Fail::Not(e.to_string());
-        if !proto::cabinet::path_ok(name) {
+        if !name_ok(name) {
             return Err(Fail::Not("a name like that can't be kept there".into()));
         }
         let mut f = File::open(file).map_err(plain)?;
@@ -341,13 +440,19 @@ impl Store {
                 Err(e) => return Err(e),
             }
         }
-        let (mut with, mut everyone) = passed_on(mine, name);
-        if let Some(k) = instead {
-            with.extend(k.with.iter().map(|w| w.0.clone()).filter(|k| !with.contains(k)).collect::<Vec<_>>());
-            everyone |= k.everyone;
+        let mut sees = sees_at(mine, name);
+        if let Some(k) = instead.filter(|_| place(name) == Place::Private) {
+            sees.with.extend(k.with.iter().map(|w| w.0.clone()).filter(|k| !sees.with.contains(k)).collect::<Vec<_>>());
         }
-        if !with.is_empty() || everyone {
-            self.set_all(mine, &meta, &with, everyone, false)?;
+        if sees != Sees::default() {
+            if let Err(e) = self.set_all(mine, &meta, &sees, false, false) {
+                // where it was to be seen it can't be, and it isn't kept
+                // as something else
+                if matches!(e, Fail::Not(_)) {
+                    let _ = self.remove(vec![meta.id.clone()]);
+                }
+                return Err(e);
+            }
         }
         // the old one goes last
         match instead {
@@ -465,20 +570,69 @@ impl Store {
     }
 }
 
+// ---- friends come and go ----
+
+fn friends_file() -> PathBuf {
+    config_dir().join("friendsin")
+}
+fn friends_mark() -> String {
+    sha256_hex(friend_keys().join(" ").as_bytes())[..16].into()
+}
+/// Worlds where we keep something for friends, and which friends it is for.
+fn friends_in() -> BTreeMap<String, String> {
+    std::fs::read_to_string(friends_file()).unwrap_or_default().lines().filter_map(|l| l.split_once('\t')).map(|(a, m)| (a.to_string(), m.to_string())).collect()
+}
+fn note_friends(addr: &str, any: bool) {
+    let mut v = friends_in();
+    let was = v.clone();
+    if any {
+        v.insert(addr.into(), friends_mark());
+    } else {
+        v.remove(addr);
+    }
+    if v != was {
+        let text: String = v.iter().map(|(a, m)| format!("{a}\t{m}\n")).collect();
+        let _ = write_file(&friends_file(), &text);
+    }
+}
+/// The list of friends may be another now: what is kept for friends goes to
+/// those on it, in every world. One that can't be reached waits for the
+/// next time.
+pub fn friends_changed() {
+    let mark = friends_mark();
+    let late: Vec<String> = friends_in().into_iter().filter(|f| f.1 != mark).map(|f| f.0).collect();
+    if !late.is_empty() {
+        std::thread::spawn(move || {
+            for a in late {
+                if let Ok(mut s) = Store::open(&a) {
+                    if let Ok((mine, _)) = s.list(Which::Mine) {
+                        let _ = s.mind_friends(&mine);
+                    }
+                }
+            }
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
     fn what_others_see() {
-        let dir = |n: &str, with: &[&str]| Kept { meta: Meta::new(n, None, 0), by: String::new(), by_name: String::new(), time: 0, got: 100, with: with.iter().map(|k| (k.to_string(), String::new())).collect(), everyone: false };
+        let dir = |n: &str, with: &[&str]| Kept { meta: Meta::new(n, None, 0), by: String::new(), by_name: String::new(), time: 0, got: 100, with: with.iter().map(|k| (k.to_string(), String::new())).collect(), everyone: false, shelves: vec![] };
         let mine = [dir("Secret", &[]), dir("Secret/Trip", &["ann"]), dir("Secret/Trip/Day 1", &["ann", "bob"])];
         let see = |who: &str, name: &'static str| seen_as(&mine, name, |k| k.with.iter().any(|w| w.0 == who));
         assert_eq!(see("ann", "Secret/Trip/Day 1/a.jpg"), "Trip/Day 1/a.jpg");
         assert_eq!(see("bob", "Secret/Trip/Day 1/a.jpg"), "Day 1/a.jpg");
         assert_eq!(see("eve", "Secret/Trip/Day 1/a.jpg"), "a.jpg");
         assert_eq!(see("ann", "Secret/Trip"), "Trip");
-        assert_eq!(passed_on(&mine, "Secret/Trip/new.txt").0, ["ann"]);
-        assert_eq!(passed_on(&mine, "top.txt").0, Vec::<String>::new());
+        assert_eq!(sees_at(&mine, "Secret/Trip/new.txt").with, ["ann"]);
+        assert_eq!(sees_at(&mine, "top.txt"), Sees::default());
+        assert!(sees_at(&mine, "@public/x").everyone && sees_at(&mine, "@shelf-0123456789abcdef/x").shelves == ["0123456789abcdef"]);
+        assert_eq!(see("ann", "@friends/Trip/x"), "Trip/x");
+        for (n, ok) in [("@public/x", true), ("@public", false), ("@home", true), ("@shelf-1/x", false), ("@shelf-0123456789abcdef", false), ("@shelf-0123456789abcdef/x", true), ("a/@public", true), ("@publicity", true)] {
+            assert_eq!(name_ok(n), ok, "{n}");
+        }
         assert!(below("a/b", "a") && !below("ab/c", "a") && !below("a", "a") && below("a", ""));
     }
 }

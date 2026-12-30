@@ -412,6 +412,20 @@ d.ellipse((4, 12, 11, 19), fill=GRY3, outline=K); d.line((7, 13, 7, 18), fill=GR
 box(d, 5, 21, 10, 24, (26, 40, 30)); dots(im, GRN3, (6, 22), (8, 22)); d.line((14, 11, 14, 14), fill=K); d.line((14, 21, 14, 24), fill=K)
 d.rectangle((1, 30, 3, 31), fill=K); d.rectangle((12, 30, 14, 31), fill=K)
 
+# shelf with files: folders standing in it, and a box of disks
+im, d = piece(2, 2)
+box(d, 0, 3, 31, 31, GRY2, hi=GRY)
+for y in (6, 18):
+    d.rectangle((2, y, 29, y + 9), fill=(54, 56, 66)); d.line((2, y + 10, 29, y + 10), fill=GRY3)
+for i, c in enumerate((YEL, TEAL, YEL, RED, CRM)):
+    x = 3 + i * 4
+    d.rectangle((x, 7, x + 2, 15), fill=c, outline=None); d.line((x + 3, 7, x + 3, 15), fill=K); d.line((x, 9, x + 2, 9), fill=WHT)
+d.polygon([(24, 15), (26, 8), (28, 8), (28, 15)], fill=BLU); d.line((26, 10, 27, 10), fill=WHT)
+box(d, 3, 22, 13, 27, WOOD, hi=WOOD3)
+for x, c in ((4, BLU), (7, RED), (10, TEAL)): d.rectangle((x, 20, x + 2, 23), fill=c); d.line((x, 20, x + 2, 20), fill=WHT)
+d.polygon([(16, 21), (20, 21), (21, 22), (28, 22), (28, 27), (16, 27)], fill=YEL, outline=K); d.line((17, 23, 27, 23), fill=CRM)
+box(d, 7, 0, 24, 4, WHT); d.line((10, 2, 21, 2), fill=BLU)
+
 # ---- the seasons ----
 LEAF, LEAF2, LEAF3 = (232, 120, 40), (176, 70, 28), (246, 178, 64)
 BLO, BLO2, BLO3 = (244, 168, 196), (214, 112, 156), (255, 214, 226)

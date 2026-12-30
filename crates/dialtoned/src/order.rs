@@ -148,7 +148,7 @@ impl State {
     pub fn role(&self, id: u32) -> S2C {
         {
             let key = &self.clients[&id].player.key;
-            S2C::Role { can_build: self.builds_here(id), staff: self.rank(key) > 0, bans: self.may(key, "ban"), ranks: self.may(key, "ranks") }
+            S2C::Role { can_build: self.builds_here(id), staff: self.rank(key) > 0, bans: self.may(key, "ban"), ranks: self.may(key, "ranks"), storage: self.may_keep(key) }
         }
     }
     /// How long someone is still muted for.

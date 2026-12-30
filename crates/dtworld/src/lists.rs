@@ -223,7 +223,7 @@ impl App {
                     .collect(),
                 sel: *sel,
                 empty: "No friends yet. Click someone in a world, then Add as friend.",
-                foot: vec!["Enter: go to them   L: letter   X: remove   R: look again", if self.share { "S: friends CAN see where you are (from your next visit)" } else { "S: friends can NOT see where you are" }],
+                foot: vec!["Enter: go to them   L: letter   X: remove   R: look again", "Drag files onto a name to give them", if self.share { "S: friends CAN see where you are (from your next visit)" } else { "S: friends can NOT see where you are" }],
             },
             Overlay::Jukebox(sel) => self.jukebox_list(*sel),
             Overlay::Homes(sel) => self.homes_list(*sel),
@@ -332,6 +332,13 @@ impl App {
         }
     }
 
+    /// Which row of the list is there?
+    pub fn list_row_at(&self, x: i32, y: i32) -> Option<usize> {
+        let l = self.list();
+        let g = self.list_box(&l);
+        let i = g.top + ((y - g.y).max(0) / g.row_h) as usize;
+        (x >= g.x && x < g.x + g.w && y >= g.y && y < g.y + g.rows * g.row_h && i < l.rows.len()).then_some(i)
+    }
     pub fn list_click(&mut self, x: i32, y: i32) {
         let l = self.list();
         let g = self.list_box(&l);
@@ -438,6 +445,7 @@ impl App {
             (Overlay::Friends(_), 'x') if sel < self.friends.len() => {
                 self.friends.remove(sel);
                 dtnet::save_friends(&self.friends);
+                dtnet::store::friends_changed();
                 self.set_sel(sel.saturating_sub(1));
             }
             (Overlay::Friends(_), 'l') if sel < self.friends.len() => {
@@ -478,7 +486,7 @@ impl App {
                 self.overlay = Overlay::None;
                 match self.bag.rows.get(self.bag.sel).cloned() {
                     Some(BagRow::Item(_, item)) => self.send(C2S::Give { to: id, item }),
-                    Some(BagRow::File(p, _)) => self.offer_file(id, &p),
+                    Some(BagRow::File(p, _)) => self.give_to(id, vec![p]),
                     _ => {}
                 }
             }

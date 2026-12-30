@@ -121,7 +121,7 @@ service write there: `sudo systemctl edit dialtone@main`, with the lines `[Servi
 `ReadWritePaths=/path/on/that/disk`.
 1 GB of the disk always stays free.
 
-What people show to everyone is not locked, and you can take it down. `/storage clear NAME`
+What people put in Public or on a shelf is not locked, and you can take down what is in Public. `/storage clear NAME`
 deletes all that one person keeps.
 
 32 rooms to a home is a sensible limit; a hundred would work too. What gives out

@@ -352,6 +352,8 @@ pub enum C2S {
     /// While in step: something about the cabinet `id`.
     Cab { id: String, ask: cabinet::Ask },
     Store { ask: store::Ask },
+    /// Open a shelf with files.
+    Files { piece: u32 },
     /// Look into a cabinet here; `mark` is from the last look.
     Cabinet { piece: u32, mark: String },
     /// Put one that stands nowhere into this piece.
@@ -611,6 +613,9 @@ pub enum S2C {
         bans: bool,
         #[serde(default)]
         ranks: bool,
+        /// may keep files on the server
+        #[serde(default)]
+        storage: bool,
     },
     Voice { id: u32, data: String },
     FileOffer { xfer: u32, from: u32, name: String, size: u64, eph: String, sig: String },
@@ -624,6 +629,19 @@ pub enum S2C {
     Error { text: String },
     Cab { id: String, reply: cabinet::Reply },
     Store { reply: store::Reply },
+    /// A shelf with files: what it is called, and where it is.
+    Files { shelf: String, place: String },
+    /// Somebody shares something of their storage with us. Without `by` it
+    /// was while we were out, and `name` may be several.
+    Given {
+        by: String,
+        name: String,
+        #[serde(default)]
+        id: String,
+        /// locked for us
+        #[serde(default)]
+        meta: String,
+    },
     /// `spare`: cabinets of yours that stand nowhere, if this piece has none
     Cabinet { piece: u32, view: Option<cabinet::View>, spare: Vec<(String, String)> },
     /// more of the files in the view just sent

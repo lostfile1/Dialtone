@@ -9,6 +9,7 @@ use x11rb::wrapper::ConnectionExt as _;
 pub use x11rb;
 
 mod choose;
+pub mod drag;
 mod icons;
 mod pets;
 mod scale;
@@ -376,6 +377,10 @@ impl Ui {
     /// A click on this one opens a folder.
     pub fn notify_folder(&self, title: &str, text: &str, dir: &std::path::Path) {
         self.leave_notice(title, text, &format!("folder={}", dir.display()))
+    }
+    /// A click on this one opens what others share with us in a world.
+    pub fn notify_shared(&self, title: &str, text: &str, addr: &str) {
+        self.leave_notice(title, text, &format!("shared={addr}"))
     }
     fn leave_notice(&self, title: &str, text: &str, go: &str) {
         let owner = self.conn.get_selection_owner(self.atom(PANEL_SELECTION)).ok().and_then(|c| c.reply().ok()).map_or(0, |r| r.owner);

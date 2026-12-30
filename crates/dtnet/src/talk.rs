@@ -15,7 +15,12 @@ pub enum ToChat {
     World { name: String, key: String, addr: String, win: u32 },
     /// We have left it.
     Gone,
-    People { names: Vec<String> },
+    /// and their keys, in the same order
+    People {
+        names: Vec<String>,
+        #[serde(default)]
+        keys: Vec<String>,
+    },
     /// Colour and text of new lines.
     Lines { lines: Vec<(u32, String)> },
     /// Come to the front, with this on the line to type on if there is any.
@@ -71,6 +76,20 @@ pub fn earlier(l: &proto::Said) -> String {
     format!("{EARLIER}{}", with_badge(badge.as_ref(), line))
 }
 
+/// Someone shares something with us: what to say of it, and whether we want
+/// to hear of them at all.
+pub fn given(me: &proto::Identity, by: &str, name: &str, id: &str, meta: &str) -> Option<(String, String)> {
+    if by.is_empty() {
+        let who: Vec<String> = name.split(", ").take(5).map(|n| proto::clean_text(n.split('#').next().unwrap_or(""), 16)).collect();
+        return Some(("While you were out".into(), format!("{} shared something with you.", who.join(", "))));
+    }
+    if ignored().contains_key(by) || by == me.public_hex() {
+        return None;
+    }
+    let what = proto::store::Meta::open(me, by, id, meta).map_or("something".into(), |m| format!("\"{}\"", proto::clean_text(crate::store::last(&m.name), 60)));
+    Some((format!("From {}", crate::true_name(name, by)), format!("{} shares {what} with you.", proto::clean_text(name.split('#').next().unwrap_or(""), 16))))
+}
+
 /// Is somebody saying this name?
 pub fn names(text: &str, nick: &str) -> bool {
     let nick = nick.to_lowercase();
@@ -102,8 +121,9 @@ pub fn honest(mut p: proto::Player) -> proto::Player {
     p
 }
 /// Those here, for the line above the chat.
-pub fn here<'a>(players: impl Iterator<Item = &'a proto::Player>) -> Vec<String> {
-    let mut v: Vec<String> = players.map(|p| format!("{}{}", p.name.split('#').next().unwrap_or(""), if p.away { " (chat)" } else { "" })).collect();
+/// The second is their key, or empty for one without.
+pub fn here<'a>(players: impl Iterator<Item = &'a proto::Player>) -> Vec<(String, String)> {
+    let mut v: Vec<(String, String)> = players.map(|p| (format!("{}{}", p.name.split('#').next().unwrap_or(""), if p.away { " (chat)" } else { "" }), if p.bot == 0 { p.key.clone() } else { String::new() })).collect();
     v.sort();
     v
 }

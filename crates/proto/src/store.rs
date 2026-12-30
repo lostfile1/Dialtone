@@ -17,7 +17,9 @@ pub const LOCKED_PART: usize = PART + 16;
 pub const FILE_MAX: u64 = 2 << 30;
 /// how many files and folders one person can have
 pub const FILES_MAX: usize = 5000;
-pub const PEOPLE_MAX: usize = 50;
+pub const PEOPLE_MAX: usize = 100;
+/// how many shelves a file can be on
+pub const SHELVES_MAX: usize = 8;
 pub const META_MAX: usize = 2048;
 /// parts asked for at once
 pub const PARTS_MAX: u32 = 32;
@@ -125,6 +127,8 @@ pub enum Which {
 #[serde(tag = "q")]
 pub enum Ask {
     List { which: Which },
+    /// What is on a shelf that we have opened in the world.
+    Shelf { shelf: String },
     /// A new file of this size, locked, or a folder if it is 0. Answered
     /// with Go, or Done for a folder.
     New { id: String, size: u64, meta: String },
@@ -144,10 +148,22 @@ pub enum Ask {
         /// one for everyone, none for not
         #[serde(default)]
         public: Option<Vec<Public>>,
+        /// shelves it is on, and what those who open them see
+        #[serde(default)]
+        shelves: Option<Vec<(String, Public)>>,
+        /// nobody needs to be told
+        #[serde(default)]
+        quiet: bool,
     },
     Drop { ids: Vec<String> },
-    /// For those who keep order: no longer for everyone.
-    Hide { by: String, id: String },
+    /// No longer for everyone, for those who keep order; or off a shelf,
+    /// for those who build where it stands.
+    Hide {
+        by: String,
+        id: String,
+        #[serde(default)]
+        shelf: Option<String>,
+    },
     /// Someone who was here, by the start of their name.
     Who { name: String },
 }
@@ -177,6 +193,12 @@ pub struct Room {
     /// may we take down what others show everyone?
     #[serde(default)]
     pub staff: bool,
+    /// shelves that hold something of ours, and where they are
+    #[serde(default)]
+    pub shelves: Vec<(String, String)>,
+    /// may we add to the shelf that was asked for?
+    #[serde(default)]
+    pub adds: bool,
 }
 
 /// A file as the server knows it.
@@ -188,6 +210,7 @@ pub struct Item {
     pub size: u64,
     /// how much of it is there
     pub got: u64,
+    /// when it came, or when it was first shared with us
     pub time: u64,
     /// locked for us; empty for one that is everyone's
     pub meta: String,
@@ -196,6 +219,8 @@ pub struct Item {
     /// for the owner: whom it is shared with, keys and names
     #[serde(default)]
     pub with: Vec<(String, String)>,
+    #[serde(default)]
+    pub shelves: Vec<String>,
 }
 
 /// Cut a long list so that each part fits in one message.
@@ -213,6 +238,9 @@ pub fn pages(items: Vec<Item>) -> Vec<Vec<Item>> {
     out
 }
 
+pub fn shelf_ok(id: &str) -> bool {
+    id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
 pub fn id_ok(id: &str) -> bool {
     id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
 }

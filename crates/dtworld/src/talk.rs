@@ -24,7 +24,7 @@ pub struct Talk {
     /// how much of the log it has
     pub sent: usize,
     world: Option<String>,
-    people: Vec<String>,
+    people: Vec<(String, String)>,
     /// something to type on, once it is there
     want: Option<Option<String>>,
     tried: Option<Instant>,
@@ -100,10 +100,11 @@ impl App {
         if self.talk.looked.is_none_or(|t| t.elapsed() > Duration::from_millis(400)) {
             self.talk.looked = Some(Instant::now());
             if let Screen::World(s) = &self.screen {
-                let names = here(s.players.values());
-                if names != self.talk.people {
-                    self.talk.people = names.clone();
-                    say.push(ToChat::People { names });
+                let all = here(s.players.values());
+                if all != self.talk.people {
+                    self.talk.people = all.clone();
+                    let (names, keys) = all.into_iter().unzip();
+                    say.push(ToChat::People { names, keys });
                 }
             }
         }

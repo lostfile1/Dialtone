@@ -30,7 +30,7 @@ use proto::jukebox::{self, Playing, Track};
 use proto::{arcade, checkers};
 use proto::*;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::io::BufReader;
 use std::net::{IpAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
@@ -357,7 +357,7 @@ impl Room {
             "paving" | "dial" | "homeboard" | "mapboard" | "phonebox" => 4,
             "todo" | "poll" | "noticeboard" | "eventboard" | "guestbook" => 5,
             "swapshelf" | "frame" => 6,
-            "safe" => 10,
+            "safe" | "fileshelf" => 10,
             _ => 1,
         };
         self.furniture.iter().filter(|f| ver >= since(&f.kind)).cloned().collect()
@@ -460,6 +460,8 @@ struct Client {
     held_pin: Option<(proto::pins::Kind, pins::Board)>,
     /// the same for a shelf (or a frame, if true)
     shelf: Option<u32>,
+    /// it understands what is said about storage
+    knows_storage: bool,
     held_shelf: Option<(bool, Vec<shelves::Kept>)>,
     /// a filing cabinet they have picked up and not put down yet
     lifted: Option<String>,
@@ -1552,14 +1554,14 @@ fn serve(stream: TcpStream, state: Arc<Mutex<State>>, ident: Arc<Identity>, exch
     let world_eph = eph.public_hex();
     write_msg(&mut out, &S2C::Hello { world_key: world_key.clone(), nonce: my_nonce.clone(), eph: world_eph.clone(), sig: ident.sign(&world_msg(&client_nonce, &client_eph, &world_eph)) })?;
     let Some((mut sealer, mut opener)) = eph.session(&client_eph, &world_eph, false) else { return Ok(()) };
-    let (key, nick, sig, look, sprite, visible_to, quiet, sync, bot, ver, chat, past) = match opener.recv(&mut rd)? {
+    let (key, nick, sig, look, sprite, visible_to, quiet, sync, bot, ver, chat, past, stores) = match opener.recv(&mut rd)? {
         C2S::Post { key, sig } => {
             if !verify(&key, &post_msg(&my_nonce, &world_key, &client_eph, &world_eph), &sig) {
                 return Ok(());
             }
             return exchange.post(key, sealer, opener, &mut rd, out);
         }
-        C2S::Login { key, nick, sig, look, sprite, visible_to, quiet, sync, bot, ver, chat } => (key, nick, sig, look, sprite, visible_to, quiet, sync, bot, if chat { 1 } else { ver }, chat, ver >= 9),
+        C2S::Login { key, nick, sig, look, sprite, visible_to, quiet, sync, bot, ver, chat } => (key, nick, sig, look, sprite, visible_to, quiet, sync, bot, if chat { 1 } else { ver }, chat, ver >= 9, ver >= 10),
         C2S::Describe => {
             let about = {
                 let st = state.lock().unwrap();
@@ -1658,7 +1660,7 @@ fn serve(stream: TcpStream, state: Arc<Mutex<State>>, ident: Arc<Identity>, exch
         st.cast(MAIN, &S2C::Join { player: player.clone() });
         println!("+ {}", player.name);
         let visible_to = visible_to.into_iter().take(500).collect();
-        st.clients.insert(id, Client { tx, player, room: MAIN.into(), visible_to, desk: None, feeds: VecDeque::new(), table: None, spoke: None, listens: true, coin: None, lifted: None, pin: None, held_pin: None, shelf: None, held_shelf: None, sock: Some(stream.try_clone()?), place: ip, land_at: None, ver, ranks_open: false });
+        st.clients.insert(id, Client { tx, player, room: MAIN.into(), visible_to, desk: None, feeds: VecDeque::new(), table: None, spoke: None, listens: true, coin: None, lifted: None, pin: None, held_pin: None, shelf: None, held_shelf: None, knows_storage: stores, sock: Some(stream.try_clone()?), place: ip, land_at: None, ver, ranks_open: false });
         if !chat {
             st.tell(id, &st.music_in(MAIN));
             st.sky_for(id);
@@ -1985,6 +1987,7 @@ fn handle(st: &mut State, id: u32, key: &str, msg: C2S, last_move: &mut Instant)
         C2S::Pin { piece, act } => st.pin_act(id, piece, act),
         C2S::Field { act } => st.field_act(id, act),
         C2S::Shelf { piece, act } => st.shelf_act(id, piece, act),
+        C2S::Files { piece } => st.open_files(id, piece),
         C2S::Page { home, act } => st.page_act(id, &home, act),
         C2S::Door { home, ask } => st.door_act(id, &home, ask),
         C2S::LeaveTable => st.leave_table(id),

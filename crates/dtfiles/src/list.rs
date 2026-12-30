@@ -1,7 +1,7 @@
 //! What is in a folder, in the Trash, or was found.
 
 use dtops::trash;
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -35,11 +35,13 @@ pub struct Entry {
     pub item: Option<trash::Item>,
     /// what is known of it, if it is on a server
     pub kept: Option<Box<dtnet::store::Kept>>,
+    /// whose it is, where things of several people are
+    pub from: String,
 }
 impl Entry {
     fn of(path: PathBuf, name: String) -> Entry {
         let m = path.metadata().or_else(|_| path.symlink_metadata()).ok();
-        Entry { dir: m.as_ref().is_some_and(|m| m.is_dir()), size: m.as_ref().map_or(0, |m| m.len()), when: m.map_or(0, |m| m.mtime()), path, name, item: None, kept: None }
+        Entry { dir: m.as_ref().is_some_and(|m| m.is_dir()), size: m.as_ref().map_or(0, |m| m.len()), when: m.map_or(0, |m| m.mtime()), path, name, item: None, kept: None, from: String::new() }
     }
 }
 
@@ -146,35 +148,6 @@ impl Drop for Hunt {
     }
 }
 
-// ---- lists of files as programs hand them to each other ----
-
-pub fn to_uris(v: &[PathBuf]) -> String {
-    v.iter().map(|p| {
-        let t: String = p.as_os_str().as_bytes().iter().map(|b| if b.is_ascii_alphanumeric() || b"/-_.~".contains(b) { (*b as char).to_string() } else { format!("%{b:02X}") }).collect();
-        if crate::store::is_stored(p) { format!("{}{}\r\n", crate::store::SCHEME, &t[crate::store::SCHEME.len() + 2..]) } else { format!("file://{t}\r\n") }
-    }).collect()
-}
-/// The files of this computer among them.
-pub fn from_uris(t: &str) -> Vec<PathBuf> {
-    t.lines().map(str::trim).filter_map(|l| {
-        let (l, mut out) = match l.strip_prefix(crate::store::SCHEME) {
-            Some(l) => (l, crate::store::SCHEME.as_bytes().to_vec()),
-            None => {
-                let l = l.strip_prefix("file://")?;
-                // there may be the name of a computer first
-                (&l[l.find('/')?..], vec![])
-            }
-        };
-        let (b, mut i) = (l.as_bytes(), 0);
-        while i < b.len() {
-            let n = (b[i] == b'%').then(|| l.get(i + 1..i + 3).and_then(|h| u8::from_str_radix(h, 16).ok())).flatten();
-            out.push(n.unwrap_or(b[i]));
-            i += if n.is_some() { 3 } else { 1 };
-        }
-        Some(std::ffi::OsString::from_vec(out).into())
-    }).collect()
-}
-
 /// `29 Dec 14:02`, or with the year if it was another.
 pub fn day(t: i64) -> String {
     unsafe {
@@ -211,6 +184,7 @@ mod tests {
     use super::*;
     #[test]
     fn handing_over() {
+        use dtui::drag::{from_uris, to_uris};
         let v: Vec<PathBuf> = vec!["/a b/é%.txt".into(), "/x#?".into()];
         let t = to_uris(&v);
         assert_eq!(t, "file:///a%20b/%C3%A9%25.txt\r\nfile:///x%23%3F\r\n");
@@ -224,7 +198,7 @@ mod tests {
     }
     #[test]
     fn in_order() {
-        let e = |n: &str, dir: bool, size: u64, when: i64| Entry { path: n.into(), name: n.into(), dir, size, when, item: None, kept: None };
+        let e = |n: &str, dir: bool, size: u64, when: i64| Entry { path: n.into(), name: n.into(), dir, size, when, item: None, kept: None, from: String::new() };
         let mut v = vec![e("b10", false, 1, 3), e("B2", false, 9, 1), e("a", false, 5, 2), e("z", true, 0, 0)];
         let names = |v: &[Entry]| v.iter().map(|e| e.name.clone()).collect::<Vec<_>>().join(" ");
         sort(&mut v, Sort::Name);

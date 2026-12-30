@@ -70,8 +70,8 @@ settings and backups. See [running a server](server/README.md).
 And what a desktop needs every day: Wi-Fi, Bluetooth, USB drives, sound, battery, tray icons, notices, screenshots,
 full screen, several monitors, a lock.
 
-**Storage** on a world's server: drag files in, share them with whom you like. They are locked before
-they leave your computer.
+**Storage** on a world's server: put files in Private, Friends or Public, drop them on a person, or on a
+shelf in your home. Private ones are locked before they leave your computer.
 
 Also: your real files as your inventory, sealed letters and private messages,
 talking out loud to those near you, daily backups, and tools to keep order.
