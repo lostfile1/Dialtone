@@ -1,0 +1,11 @@
+[package]
+name = "dtupdate"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+proto = { path = "../proto" }
+dtnet = { path = "../dtnet" }
+dtui = { path = "../dtui" }
+x11rb.workspace = true

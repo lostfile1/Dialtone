@@ -1,0 +1,10 @@
+# Puts in a newer Dialtone from its Releases page. It is started by
+# dialtone-update.path, never by itself.
+[Unit]
+Description=Put in a newer Dialtone
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/dialtone-world update --asked
+PrivateTmp=true

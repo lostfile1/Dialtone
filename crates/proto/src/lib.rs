@@ -196,6 +196,28 @@ impl Stroke {
     }
 }
 
+/// Most tiles that can be changed at once.
+pub const BULK_MAX: usize = 4096;
+/// A piece of a room, to put down elsewhere.
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct Clip {
+    pub w: i32,
+    pub h: i32,
+    /// hex, a byte for each tile, row by row; ff leaves what is there
+    pub tiles: String,
+    /// kind, place from the corner, and whether it is turned
+    pub furniture: Vec<(String, i32, i32, bool)>,
+}
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Said {
+    pub time: u64,
+    pub key: String,
+    pub from: String,
+    pub text: String,
+    #[serde(default)]
+    pub badge: Option<ranks::Badge>,
+}
+
 // ---- messages ----
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Player {
@@ -280,7 +302,8 @@ pub struct Portal {
 /// 6: pets, fishing, digging and growing, shelves, frames and home pages.
 /// 7: deleting and undoing, ranks.
 /// 8: being there for the chat only.
-pub const PROTO: u32 = 8;
+/// 9: building many tiles at once, and what was said before we came.
+pub const PROTO: u32 = 9;
 fn first() -> u32 {
     1
 }
@@ -427,6 +450,13 @@ pub enum C2S {
     SetTile { x: i32, y: i32, tile: u8 },
     /// Take away the topmost thing there.
     Delete { x: i32, y: i32 },
+    /// The same for many places, up to BULK_MAX, and one step to undo.
+    DeleteAll { spots: Vec<(i32, i32)> },
+    /// Paint many tiles, or all that hang together with this one.
+    Paint { spots: Vec<(i32, i32)>, tile: u8 },
+    Fill { x: i32, y: i32, tile: u8 },
+    /// Put down what was copied, its corner here.
+    Paste { x: i32, y: i32, clip: Clip },
     /// Take back the last thing we changed in this room, or do it again.
     Undo { again: bool },
     /// Look at the ranks here, and stop looking.
@@ -560,6 +590,9 @@ pub enum S2C {
     /// `edit`: may we change them?
     Ranks { ranks: Vec<ranks::View>, edit: bool },
     Tile { x: i32, y: i32, tile: u8 },
+    Painted { tiles: Vec<(i32, i32, u8)> },
+    /// What people said here lately, for someone who comes in.
+    Past { lines: Vec<Said> },
     Portals { portals: Vec<Portal> },
     Items { items: Vec<WorldItem> },
     Look { id: u32, look: Look, sprite: Option<String> },

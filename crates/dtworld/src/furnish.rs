@@ -117,7 +117,7 @@ impl App {
         }
     }
 
-    fn stamp(&self, kind: &str, flip: bool, small: bool, x: i32, y: i32) {
+    pub fn stamp(&self, kind: &str, flip: bool, small: bool, x: i32, y: i32) {
         let Some(s) = self.furnish.stamps.get(&(kind.to_string(), flip, small)) else { return };
         let c = &self.ui.conn;
         let _ = c.change_gc(self.furnish.stamp_gc, &ChangeGCAux::new().clip_mask(s.mask).clip_x_origin(x).clip_y_origin(y));
@@ -131,6 +131,7 @@ impl App {
             want.extend(s.furniture.iter().map(|f| (f.kind.clone(), f.flip, false)));
         }
         want.extend(self.furnish.carry.iter().map(|c| (c.kind.clone(), c.flip, false)));
+        want.extend(self.clip.iter().flat_map(|c| &c.furniture).map(|f| (f.0.clone(), f.3, false)));
         if self.overlay == Overlay::Furnish {
             let (top, n) = self.shown_cells();
             want.extend(self.cells().into_iter().skip(top).take(n).map(|(k, _, _)| (k, false, true)));
@@ -503,18 +504,6 @@ impl App {
         let f = self.piece_at(s, tx, ty).and_then(|f| Some((f.x, f.y, self.furnish.def(&f.kind)?)));
         f.map_or((tx, ty, 1, 1), |(x, y, d)| (x, y, d.w, d.h))
     }
-    pub fn draw_erase(&self, s: &Session, cx: i32, cy: i32) {
-        let (mx, my) = self.furnish.mouse;
-        if !s.build || !s.erase || self.furnish.carry.is_some() || my >= self.map_h() || self.overlay != Overlay::None {
-            return;
-        }
-        let (x, y, w, h) = self.doomed(s, (mx + cx).div_euclid(TS), (my + cy).div_euclid(TS));
-        let (x, y, w, h) = (x * TS - cx, y * TS - cy, w * TS, h * TS);
-        for (a, b, c, d) in [(x, y, w, 2), (x, y + h - 2, w, 2), (x, y, 2, h), (x + w - 2, y, 2, h)] {
-            self.ui.fill(self.buf, 0xf03030, a, b, c, d);
-        }
-    }
-
     /// The right button while building: let go of the piece in hand, or
     /// lift the one under the mouse.
     pub fn lift(&mut self, x: i32, y: i32) {

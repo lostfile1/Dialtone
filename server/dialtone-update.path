@@ -1,0 +1,9 @@
+# A world whose owner types /update leaves a file; this sees it.
+[Unit]
+Description=Updates asked for by Dialtone worlds
+
+[Path]
+PathExistsGlob=/var/lib/dialtone/*/world.update
+
+[Install]
+WantedBy=multi-user.target

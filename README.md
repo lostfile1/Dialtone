@@ -96,6 +96,7 @@ talking out loud to those near you, daily backups, and tools to keep order.
 |--------------|------------|
 | `dialtoned`  | World server, also by itself on a machine without a screen |
 | `dtworld`    | World browser |
+| `dtupdate`   | Puts in a newer version |
 | `dtchat`     | Chat, by itself or beside the world browser |
 | `dtmail`     | Mail: sealed letters, collected from every world you visit |
 | `dialtone-window` | The whole desktop in a window, for testing |

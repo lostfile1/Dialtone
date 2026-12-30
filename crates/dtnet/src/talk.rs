@@ -60,6 +60,17 @@ pub fn split_badge(line: &str) -> (&str, Option<(usize, u32)>) {
     (rest, Some((n, COLORS[c].1)))
 }
 
+/// Stands before what was said before we came, so that a chat that was there
+/// already can leave it out.
+pub const EARLIER: char = '\u{3}';
+/// A line said before we came.
+pub fn earlier(l: &proto::Said) -> String {
+    let badge = l.badge.as_ref().map(|b| Badge { text: b.plain(), color: b.color });
+    let bot = if l.from.ends_with(" (bot)") { " (bot)" } else { "" };
+    let line = format!("<{}{bot}> {}  ({})", crate::true_name(&l.from, &l.key), proto::clean_text(&l.text, 200), crate::ago(l.time));
+    format!("{EARLIER}{}", with_badge(badge.as_ref(), line))
+}
+
 /// Is somebody saying this name?
 pub fn names(text: &str, nick: &str) -> bool {
     let nick = nick.to_lowercase();

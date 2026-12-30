@@ -31,7 +31,7 @@ const BEFORE: [(&str, &str); 10] = [
     ("Terminal", "!terminal"),
     ("", ""),
 ];
-const AFTER: [(&str, &str); 7] = [("Add a Shortcut...", "dtapps"), ("", ""), ("Look & Settings", "dtsettings"), ("Welcome Tour", "dtworld --tour"), ("", ""), ("Log Out", "!quit"), ("Shut Down...", "!leave")];
+const AFTER: [(&str, &str); 8] = [("Add a Shortcut...", "dtapps"), ("", ""), ("Look & Settings", "dtsettings"), ("Welcome Tour", "dtworld --tour"), ("Update...", "dtupdate"), ("", ""), ("Log Out", "!quit"), ("Shut Down...", "!leave")];
 
 fn icon_of(command: &str) -> String {
     match command {
@@ -48,7 +48,7 @@ fn icon_of(command: &str) -> String {
 fn menu_items(sh: i32) -> Vec<Shortcut> {
     let own = |v: &[(&str, &str)]| v.iter().map(|(a, b)| Shortcut { name: a.to_string(), command: b.to_string(), icon: icon_of(b), ..Shortcut::default() }).collect::<Vec<_>>();
     let mut m = own(&BEFORE);
-    let after = if system::in_a_window() { &AFTER[..6] } else { &AFTER[..] };
+    let after = if system::in_a_window() { &AFTER[..7] } else { &AFTER[..] };
     let ours = BEFORE.iter().chain(after).filter(|x| !x.0.is_empty()).count() as i32;
     let room = ((sh - PANEL_H as i32 - 8 - 3 * 8) / ITEM_H - ours).max(0) as usize;
     m.extend(dtlaunch::load().into_iter().filter(|s| s.menu).take(room));

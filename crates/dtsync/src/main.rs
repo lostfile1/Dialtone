@@ -616,7 +616,7 @@ fn main() {
         if let Some(ui) = &ui {
             reminders.give(ui);
             for v in news.try_iter() {
-                ui.notify(&format!("Dialtone {v} is out"), &format!("You have {}. Get it at {}", dtnet::news::HERE, dtnet::news::PAGE), dtui::Go::Nowhere);
+                ui.notify(&format!("Dialtone {v} is out"), &format!("You have {}. Click here to put it in.", dtnet::news::HERE), dtui::Go::Update);
             }
             use x11rb::protocol::xproto::ConnectionExt;
             if ui.conn.get_input_focus().ok().and_then(|c| c.reply().ok()).is_none() {

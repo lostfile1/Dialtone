@@ -43,7 +43,8 @@ That takes away the house such worlds began with.
 | J | the jukebox, if there is one |
 | Tab | wardrobe, including your own 16x16 `~/Dialtone/avatar.png` |
 | B | build, if you may: click to paint, `1`-`8` pick a tile |
-| X, Z, Y | while building: delete, undo, redo |
+| D, O, L, C, P, X | while building: brush, box, fill, copy, paste, delete |
+| Z, Y | while building: undo, redo |
 | Esc, twice | back to your list of worlds |
 | H | the homes in this world |
 | F4, in that list | read a home's page |
@@ -73,9 +74,21 @@ Admins: `/door ROOM`, `/undoor`, `/rooms`, `/portal ADDRESS LABEL`, `/unportal`,
 `/helper NAME`, `/kick NAME`, `/ban NAME`, `/unban KEY`, `/bans`.
 
 Owner: all of these, and `/admin NAME`, `/rank`, `/name NAME`, `/homes`, `/homelist`,
-`/unhome NAME`, `/endless`, `/drops` (let everyone drop files, not just where they may
+`/unhome NAME`, `/endless`, `/recent`, `/update`, `/drops` (let everyone drop files, not just where they may
 build). Item kinds: key, flower, gem, star, cup,
 book, disk, coin.
+
+### Taking back what someone did
+
+`/rollback NAME 2h` counts what someone changed outside and in the world's rooms in the last
+two hours, and with `yes` after it takes it all back: tiles, furniture and notes. `30m`, `3d` and
+`all` work too. Where somebody else has changed it since, it stays. It works for people who
+have left or are banned, and Z takes it back in turn. `/whodid` tells who changed the tile you
+stand on, or one beside it.
+
+It takes a rank with `outside` and `order`, such as Admin, and works on those below you. Changes
+are kept for 30 days. Left out are homes, which are their owners' business, and rooms, places
+and portals made with a command.
 
 ### The chat
 
@@ -93,6 +106,8 @@ it, and Esc comes back.
 - **Only there:** what people say, private messages, who comes and goes, files offered to you and
   the answers to commands. The line at the bottom of the world has tips, and what the world tells
   you about what you do in it.
+- **When you come in** you see the last 50 things said outside, unless the owner turned that off
+  with `/recent`. Turning it off forgets them. Who is banned takes their words along.
 - **Worlds...** (Ctrl+T) joins another in a new tab. Tab goes to the next one, and the cross or
   Ctrl+W leaves. A name in red has something new. Closing the window leaves all of them.
 
@@ -154,9 +169,19 @@ planting are for everyone.
 
 ### Deleting and undoing
 
-Press **B** to build. **Delete** (X) turns clicks into taking away what is outlined in red:
-furniture first, then a note or an item, then what was painted, back to the ground
-that was there. Press it again to go on painting.
+Press **B** to build. The tools are at the top:
+
+| Tool | Does |
+|------|------|
+| **Brush** (D) | paints where you click or drag |
+| **Box** (O) | drag for a filled box; with Shift only its edge, for walls |
+| **Fill** (L) | changes all that is joined up and the same, up to 4,096 tiles |
+| **Copy** (C) | drag over a part, with the furniture that is all in it |
+| **Paste** (P) | puts it down where you click, also in another room or world |
+| **Delete** (X) | takes away what is outlined in red; drag for more, with Shift a whole box |
+
+Delete takes furniture first, then a note or an item, then what was painted, back to the
+ground that was there. Esc goes back to the brush.
 
 **Undo** (Z) takes back your last 200 changes in the place where you are, one at a time,
 and **Redo** (Y) does them again. A board, shelf or cabinet comes back with all that was on it.
@@ -788,6 +813,15 @@ desktop from Files becomes a shortcut to its program.
 
 Once a day Dialtone asks GitHub whether a newer version is out, and tells you if
 so. Nothing about you is sent. "Updates" in Settings turns it off.
+
+### Updating
+
+**Update...** in the Dial menu looks for a newer Dialtone and shows what is new. The notice about
+a new version leads there too. Update fetches it from the Releases page, checks its
+sum, and opens a window that asks for your password. Log out and in again to use it.
+
+A server is updated by itself: see [its own guide](../server/README.md), or type `/update` in the
+chat of your world.
 
 ### Notices
 

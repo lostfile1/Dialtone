@@ -43,12 +43,19 @@ struct Tab {
     typed: String,
     /// lines scrolled back from the newest
     back: usize,
+    /// we heard what was said here ourselves
+    heard: bool,
 }
 impl Tab {
     fn new(name: String, key: String, addr: String, from: From) -> Tab {
-        Tab { name, key, addr, from, log: vec![], people: vec![], news: false, typed: String::new(), back: 0 }
+        Tab { name, key, addr, from, log: vec![], people: vec![], news: false, typed: String::new(), back: 0, heard: false }
     }
     fn say(&mut self, col: u32, text: String) {
+        let text = match text.strip_prefix(talk::EARLIER) {
+            Some(_) if self.heard => return,
+            Some(t) => t.to_string(),
+            None => text,
+        };
         self.log.push((col, text));
         if self.log.len() > LOG_MAX {
             self.log.drain(0..200);
@@ -302,6 +309,7 @@ impl App {
                                 continue;
                             }
                             let t = &mut self.tabs[i];
+                            t.heard = t.key == o.world_key;
                             (t.name, t.key, t.people) = (name, o.world_key.clone(), talk::here(o.players.values()));
                             t.say(pal::TITLE, format!("You are in the chat of {}. You hear what is said outside there.", t.name));
                             t.from = From::Own(Box::new(o));
@@ -358,9 +366,11 @@ impl App {
                             let i = if j < i { i - 1 } else { i };
                             self.at = i;
                             let t = &mut self.tabs[i];
+                            t.heard = t.key == key;
                             (t.name, t.key, t.addr, t.from) = (name, key, addr, from);
                         } else {
                             let t = &mut self.tabs[i];
+                            t.heard = t.key == key;
                             (t.name, t.key, t.addr, t.from) = (name, key, addr, from);
                         }
                     }
@@ -441,6 +451,7 @@ impl App {
     }
     fn take_in(&mut self, i: usize, m: S2C) {
         let mut tell = None;
+        let mut past: Vec<String> = vec![];
         let me = self.ident.public_hex();
         let t = &mut self.tabs[i];
         let From::Own(o) = &mut t.from else { return };
@@ -493,11 +504,16 @@ impl App {
                 Some((pal::HOT, format!("{name} rings at {}. /letin {name} lets them in.", clean_text(&home, 40))))
             }
             S2C::Soon { text, .. } => Some((pal::TITLE, format!("Beginning soon, or now: {}", clean_text(&text, 200)))),
+            S2C::Past { lines } => {
+                past = lines.iter().rev().take(50).rev().filter(|l| !self.ignored.contains_key(&l.key)).map(talk::earlier).collect();
+                None
+            }
             S2C::Info { text } => Some((pal::TITLE, clean_text(&text, 1000))),
             S2C::Error { text } => Some((pal::HOT, clean_text(&text, 400))),
             _ => None,
         };
         t.people = talk::here(o.players.values());
+        past.into_iter().for_each(|l| t.say(pal::SHADE, l));
         if let Some((c, l)) = line {
             t.say(c, l);
         }

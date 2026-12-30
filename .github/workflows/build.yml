@@ -65,6 +65,21 @@ jobs:
           test "$(sudo dialtone-world invite third | cut -d/ -f2)" = "$(./dialtoned --data ../old/world.json --key)"
           sudo dialtone-world tell third who
           sudo dialtone-world stop second
+          # a newer version is put in, here and when an owner asks; this one
+          # says it is 99.0.0 and is otherwise the same
+          new=dialtone-server-99.0.0-linux-$(uname -m)
+          mkdir -p ../rel ../new && cp -r . "../new/$new"
+          tar -C ../new -czf "../rel/$new.tar.gz" "$new"
+          (cd ../rel && sha256sum *.tar.gz > SHA256SUMS)
+          export DIALTONE_RELEASES="file://$GITHUB_WORKSPACE/try/rel"
+          sudo -E dialtone-world update | tee ../updated
+          grep "Made a backup of main" ../updated && grep "restarted dialtone@main" ../updated && grep "^Updated from Dialtone .* to 99.0.0" ../updated
+          sudo dialtone-world backups main | grep .
+          echo "damaged" >> "../rel/$new.tar.gz"
+          ! sudo -E dialtone-world update > ../damaged; grep "thrown away" ../damaged
+          sleep 2; sudo dialtone-world tell main update yes
+          for i in $(seq 40); do sudo dialtone-world tell main log 20 | grep "The update" && break; sleep 2; done
+          sudo dialtone-world tell main log 20 | grep "The update"
           sudo test -s /var/lib/dialtone/main/world.json
           sudo journalctl -u dialtone@main -o cat | tail -20
           sudo ./install.sh --uninstall

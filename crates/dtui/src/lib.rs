@@ -39,6 +39,8 @@ pub enum Go {
     Nowhere,
     Mail,
     Calendar,
+    /// the window that puts in a newer version
+    Update,
     Window(Window),
 }
 
@@ -366,6 +368,7 @@ impl Ui {
             Go::Nowhere => "-".to_string(),
             Go::Mail => "mail".to_string(),
             Go::Calendar => "calendar".to_string(),
+            Go::Update => "update".to_string(),
             Go::Window(w) => w.to_string(),
         };
         self.leave_notice(title, text, &go)

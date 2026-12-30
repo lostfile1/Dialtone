@@ -34,6 +34,7 @@ its own that can only write to `/var/lib/dialtone`.
 
 | Command | Does |
 |---------|------|
+| `sudo dialtone-world update` | looks for a newer version, makes a backup of each world, and puts it in |
 | `sudo dialtone-world list` | every world here, and whether it runs |
 | `sudo dialtone-world console main` | who is here, notices, kick, ban, settings; `help` lists it all |
 | `sudo dialtone-world tell main say Tea is ready` | one such command, for scripts |
@@ -62,7 +63,7 @@ left alone.
 **Several worlds** can run side by side: `dialtone-world new` again with another
 name. Each has its own port, key, owner and backups. Join them with `/portal`.
 
-**To update**, unpack the new version and run `sudo ./install.sh` again. Worlds
+**To update**, run `sudo dialtone-world update`, or type `/update` in the chat as the owner. By hand: unpack the new version and run `sudo ./install.sh` again. Worlds
 that run are restarted; visitors with an older or newer Dialtone can still come.
 
 **To move** to another machine, stop the world and copy its folder in

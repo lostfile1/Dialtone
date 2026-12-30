@@ -73,6 +73,73 @@ pub fn check() -> Option<String> {
     newer(&v)
 }
 
+// ---- getting it ----
+
+const GET: &str = "https://github.com/lostfile1/Dialtone/releases/latest/download";
+const NOTES: &str = "https://raw.githubusercontent.com/lostfile1/Dialtone/";
+
+/// A version that is ready to be fetched for this kind of machine.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ready {
+    pub version: String,
+    pub file: String,
+    sum: String,
+}
+
+/// Find ours in the list that comes with each version: a sum and a file on
+/// each line.
+fn ours(list: &str, arch: &str) -> Option<Ready> {
+    list.lines().find_map(|l| {
+        let (sum, file) = l.split_once(char::is_whitespace)?;
+        let file = file.trim_start_matches([' ', '*']);
+        let v = file.strip_prefix("dialtone-")?.strip_suffix(&format!("-linux-{arch}.tar.gz"))?;
+        (numbers(v).is_some() && sum.len() == 64 && sum.bytes().all(|b| b.is_ascii_hexdigit())).then(|| Ready { version: v.into(), file: file.into(), sum: sum.to_lowercase() })
+    })
+}
+fn from() -> String {
+    std::env::var("DIALTONE_RELEASES").unwrap_or_else(|_| GET.into())
+}
+/// Is there a newer one to fetch? Asks now, however lately we asked.
+pub fn ready() -> Result<Option<Ready>, String> {
+    let list = fetch(&format!("{}/SHA256SUMS", from())).ok_or("The page with new versions could not be reached, or a new one is still being made. Try again in a few minutes.")?;
+    let r = ours(&list, std::env::consts::ARCH).ok_or("There is nothing there for this kind of machine.")?;
+    let _ = write_file(&file(), &format!("{}\n{}\n", now(), r.version));
+    Ok(newer(&r.version).map(|_| r))
+}
+/// What is new in a version, as plain lines.
+pub fn notes(version: &str) -> Vec<String> {
+    let at = std::env::var("DIALTONE_NOTES").unwrap_or_else(|_| format!("{NOTES}v{version}/CHANGELOG.md"));
+    let t = fetch(&at).unwrap_or_default();
+    // everything since the version we have
+    t.lines().skip_while(|l| !l.starts_with("## ")).take_while(|l| l.strip_prefix("## ").is_none_or(|v| newer(v).is_some())).take(200).map(|l| clean_text(&l.replace("**", "").replace('`', ""), 400)).collect()
+}
+/// Fetch it into a folder and see that it came whole. `so_far` is told how
+/// many bytes there are, now and then.
+pub fn get(r: &Ready, dir: &Path, so_far: impl Fn(u64)) -> Result<PathBuf, String> {
+    let to = dir.join(&r.file);
+    let _ = std::fs::remove_file(&to);
+    let url = format!("{}/{}", from(), r.file);
+    let out = to.display().to_string();
+    let ways: [(&str, Vec<&str>); 2] = [("curl", vec!["-fsSL", "--max-time", "1800", "--max-filesize", "200000000", "-o", &out, &url]), ("wget", vec!["-q", "--timeout=60", "--tries=2", "-O", &out, &url])];
+    let mut child = ways.iter().find_map(|(p, a)| Command::new(p).args(a).stdin(Stdio::null()).stderr(Stdio::null()).spawn().ok()).ok_or("It needs curl or wget.")?;
+    loop {
+        if let Some(s) = child.try_wait().map_err(|e| e.to_string())? {
+            if !s.success() {
+                return Err("The download was broken off. Try again.".into());
+            }
+            break;
+        }
+        so_far(std::fs::metadata(&to).map_or(0, |m| m.len()));
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let data = std::fs::read(&to).map_err(|e| e.to_string())?;
+    if sha256_hex(&data) != r.sum {
+        let _ = std::fs::remove_file(&to);
+        return Err("What came is not what was sent, so it was thrown away. Try again.".into());
+    }
+    Ok(to)
+}
+
 /// With whichever program for it is there.
 pub fn fetch(url: &str) -> Option<String> {
     let agent = format!("Dialtone/{HERE}");
@@ -94,6 +161,14 @@ mod tests {
         let k = "ab".repeat(32);
         let l = read_starters(&format!("# Dialtone\nhost.example:4040/{k}  Greenwood\nhost:1/short x\nho st/{k} y\nh;x/{k} z\nh:1/{k}\n"));
         assert_eq!(l.iter().map(|s| (s.addr.as_str(), s.name.as_str())).collect::<Vec<_>>(), [("host.example:4040", "Greenwood")]);
+    }
+    #[test]
+    fn ours_in_the_list() {
+        let s = "ab".repeat(32);
+        let l = format!("{s}  dialtone-9.1.0-linux-aarch64.tar.gz\n{s}  dialtone-server-9.1.0-linux-x86_64.tar.gz\nshort  dialtone-9.1.0-linux-x86_64.tar.gz\n{s} *dialtone-9.2.0-linux-x86_64.tar.gz\n");
+        assert_eq!(ours(&l, "x86_64").map(|r| (r.version, r.file)), Some(("9.2.0".into(), "dialtone-9.2.0-linux-x86_64.tar.gz".into())));
+        assert_eq!(ours(&l, "riscv64"), None);
+        assert_eq!(ours(&format!("{s}  dialtone-1/../x-linux-x86_64.tar.gz"), "x86_64"), None);
     }
     #[test]
     fn which_is_newer() {

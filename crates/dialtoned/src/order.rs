@@ -24,6 +24,12 @@ pub struct Order {
     /// no one new may come in
     #[serde(default)]
     closed: bool,
+    /// what was said outside lately
+    #[serde(default)]
+    said: VecDeque<Said>,
+    /// and whether not to show it to people who come in
+    #[serde(default)]
+    forget: bool,
     /// no voices here
     #[serde(default)]
     silent: bool,
@@ -55,13 +61,15 @@ struct Entry {
     what: String,
 }
 
+/// how much of what was said is shown to those who come later
+const SAID_MAX: usize = 50;
 const LOG_MAX: usize = 1000;
 const SEEN_MAX: usize = 5000;
 /// how long newcomers are kept out from where a banned person came
 const BAN_PLACE: u64 = 7 * 86_400;
 const DAY: u64 = 86_400;
 
-fn length(secs: u64) -> String {
+pub fn length(secs: u64) -> String {
     match secs.div_ceil(60) {
         1 => "a minute".into(),
         m @ 2..=90 => format!("{m} minutes"),
@@ -78,6 +86,56 @@ impl Order {
 }
 
 impl State {
+    /// Something said outside is kept for those who come later.
+    pub fn keep_said(&mut self, id: u32, text: &str) {
+        let c = &self.clients[&id];
+        if c.room != MAIN || self.world.order.forget {
+            return;
+        }
+        let s = Said { time: now(), key: c.player.key.clone(), from: c.player.name.clone(), text: text.into(), badge: c.player.badge.clone() };
+        let v = &mut self.world.order.said;
+        v.push_back(s);
+        while v.len() > SAID_MAX {
+            v.pop_front();
+        }
+        self.dirty = true;
+    }
+    pub fn tell_said(&self, id: u32) {
+        let v = &self.world.order.said;
+        if !v.is_empty() {
+            self.tell(id, &S2C::Past { lines: v.iter().cloned().collect() });
+        }
+    }
+
+    // ---- newer versions ----
+
+    /// Leave word for the part that looks after this machine, which looks
+    /// for a newer version, and puts it in.
+    fn ask_update(&mut self, id: u32, rest: &str) {
+        let have = env!("CARGO_PKG_VERSION");
+        if !std::path::Path::new("/etc/systemd/system/dialtone-update.path").exists() {
+            return self.info(id, &format!("This world runs Dialtone {have}. It can't update itself here: put a newer dialtoned in its place and start it again."));
+        }
+        if rest != "yes" {
+            return self.info(id, &format!("This world runs Dialtone {have}. /update yes looks for a newer one. If there is one, a backup is made, it is put in, and the world is away for a moment."));
+        }
+        let asked = std::fs::write(self.path.with_extension("update"), "wanted\n");
+        self.note_by(id, "asked for an update".into());
+        self.info(id, if asked.is_ok() { "Looking for a newer version. You will hear what came of it." } else { "The request could not be written down. Is the disk full?" });
+    }
+    /// What came of it.
+    pub fn mind_update(&mut self) {
+        let p = self.path.with_extension("said");
+        let Ok(t) = std::fs::read_to_string(&p) else { return };
+        let _ = std::fs::remove_file(&p);
+        let t = clean_text(t.trim(), 300);
+        if !t.is_empty() {
+            self.note("The update", t.clone());
+            for c in self.clients.values().filter(|c| self.is_owner(&c.player.key)).map(|c| c.player.id).collect::<Vec<_>>() {
+                self.info(c, &t);
+            }
+        }
+    }
     /// 2 for the owner, 1 for those who keep order, 0 for everyone else.
     pub fn rank(&self, key: &str) -> u8 {
         if self.is_owner(key) { 2 } else { self.may(key, "order") as u8 }
@@ -206,7 +264,7 @@ impl State {
             "report" => 0,
             "ban" | "unban" | "bans" => if self.may(key, "ban") { 0 } else { 3 },
             "mute" | "unmute" | "kick" | "mutes" | "log" | "newcomers" => 1,
-            "voices" | "backup" | "backups" => 2,
+            "voices" | "recent" | "update" | "backup" | "backups" => 2,
             _ => return false,
         };
         if rank < need {
@@ -251,6 +309,15 @@ impl State {
                 self.note(&me, if s { "turned voices off" } else { "turned voices on" }.into());
                 self.info(id, if s { "Nobody can talk out loud here now." } else { "People can talk out loud here again." });
             }
+            "recent" => {
+                let o = &mut self.world.order;
+                o.forget = !o.forget;
+                o.said.clear();
+                let off = o.forget;
+                self.save();
+                self.info(id, if off { "People who come in see nothing of what was said before, and none of it is kept." } else { "People who come in see the last 50 things said outside." });
+            }
+            "update" => self.ask_update(id, rest),
             "backup" => {
                 self.backup.want = Some(id);
                 self.info(id, "Making a backup...");
@@ -339,6 +406,7 @@ impl State {
                             self.world.bans.push(k.clone());
                         }
                         self.world.ranks.forget(&k);
+                        self.world.order.said.retain(|s| s.key != k);
                         self.world.order.banned.insert(k.clone(), Ban { name: n.clone(), time: now(), from });
                         self.note(&me, format!("banned {n}{why}"));
                         self.put_out(&k, &format!("You were banned from this world{why}."));
@@ -354,7 +422,7 @@ impl State {
     pub fn order_status(&self) -> serde_json::Value {
         let o = &self.world.order;
         serde_json::json!({
-            "closed": o.closed, "silent": o.silent,
+            "closed": o.closed, "silent": o.silent, "recent": !o.forget,
             "log": o.log.iter().rev().take(60).map(|e| serde_json::json!({"time": e.time, "by": e.by, "what": e.what})).collect::<Vec<_>>(),
             "bans": self.world.bans.iter().map(|k| serde_json::json!({"key": k, "name": o.banned.get(k).map_or_else(|| tag(k), |b| b.name.clone())})).collect::<Vec<_>>(),
             "mutes": o.mutes.iter().filter_map(|(k, m)| Some(serde_json::json!({"name": m.1, "mins": self.muted(k)?.div_ceil(60)}))).collect::<Vec<_>>(),

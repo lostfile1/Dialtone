@@ -229,6 +229,11 @@ impl Theme {
         let large = match crate::size_now() { 1 => String::new(), k => format!(" -fa Monospace -fs {}", 9 * k) };
         format!("xterm{large} -bg '#{:06x}' -fg '#{:06x}' -cr '#{:06x}' || x-terminal-emulator", self.paper, readable(self.ink, self.paper), readable(self.hot, self.paper))
     }
+    /// The same, with a program in it.
+    pub fn terminal_with(&self, command: &str) -> String {
+        let (t, _) = self.terminal().split_once(" || ").map(|(a, b)| (a.to_string(), b.to_string())).unwrap_or_default();
+        format!("if command -v xterm >/dev/null; then {t} -title 'Dialtone update' -e {command}; else x-terminal-emulator -e {command}; fi")
+    }
     /// Where windows can be: the first row below the panel, and how many.
     pub fn room(&self, sh: i32) -> (i32, i32) {
         (if self.top { crate::PANEL_H as i32 } else { 0 }, sh - crate::PANEL_H as i32)

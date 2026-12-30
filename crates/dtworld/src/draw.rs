@@ -107,7 +107,7 @@ impl App {
             }
         }
         if let Some(v) = &self.newer {
-            let t = format!("Dialtone {v} is out: {}", dtnet::news::PAGE);
+            let t = format!("Dialtone {v} is out. Click here to update.");
             ui.text(b, 16, self.h - ch - 8, th.title, pal::FACE, &dtui::Ui::cut(&t, per));
         }
         for (i, line) in dtui::wrap(&self.msg, per).iter().take(3).enumerate() {
@@ -115,7 +115,7 @@ impl App {
         }
     }
 
-    fn draw_tile(&self, t: u8, tx: i32, ty: i32, x: i32, y: i32) {
+    pub fn draw_tile(&self, t: u8, tx: i32, ty: i32, x: i32, y: i32) {
         let ui = &self.ui;
         let b = self.buf;
         if let Some(sheet) = self.tileset {
@@ -676,7 +676,7 @@ impl App {
         }
         if self.overlay == Overlay::None {
             self.draw_carry(s, cx, cy);
-            self.draw_erase(s, cx, cy);
+            self.draw_tool(s, cx, cy);
             self.draw_placing(s, cx, cy);
         }
         // what you are standing on
@@ -706,15 +706,16 @@ impl App {
             let fb = furniture_button(ui);
             ui.bevel(b, 4, 2, fb.0 + fb.1 + 2, 30, true, pal::FACE);
             ui.button(b, fb.0, 5, fb.1, 24, "Furniture", self.furnish.carry.is_some());
-            let tools = tool_buttons(ui, w);
-            let end = tools[2].0 + tools[2].2;
+            let tools = tools::tool_buttons(ui, w);
+            let end = tools[tools.len() - 1].0 + tools[tools.len() - 1].2;
             ui.bevel(b, tools[0].0 - 4, tools[0].1 - 3, end - tools[0].0 + 8, 30, true, pal::FACE);
             for (i, t) in tools.iter().enumerate() {
-                ui.button(b, t.0, t.1, t.2, 24, TOOLS[i], i == 0 && s.erase);
+                let (name, tool) = tools::TOOLS[i];
+                ui.button(b, t.0, t.1, t.2, 24, name, tool == Some(s.tool) && self.furnish.carry.is_none());
             }
             for t in 0..TILE_COUNT {
                 let x = 8 + t as i32 * 30;
-                ui.fill(b, if t == s.brush && !s.erase { pal::HOT } else { pal::DARK }, x, 4, 28, 26);
+                ui.fill(b, if t == s.brush && matches!(s.tool, tools::Tool::Brush | tools::Tool::Box | tools::Tool::Fill) { pal::HOT } else { pal::DARK }, x, 4, 28, 26);
                 if let Some(sheet) = self.tileset {
                     let _ = ui.conn.copy_area(sheet, b, ui.gc, (t as i32 * TS + 5) as i16, 6, x as i16 + 3, 7, 22, 20);
                 } else {
@@ -734,10 +735,15 @@ impl App {
             &["Click: your house goes there", "Esc: leave it"]
         } else if self.furnish.carry.is_some() {
             &["Click: put it down", "R: turn it", "Right-click or Esc: let go"]
-        } else if s.build && s.erase {
-            &["Click: delete what is there", "Z: undo", "Y: redo", "X: back to painting", "B: stop building"]
         } else if s.build {
-            &["Click: paint", "X: delete", "Z: undo", "Y: redo", "1-8: tile", "F: furniture", "Right-click: move", "B: stop building"]
+            match s.tool {
+                tools::Tool::Erase => &["Click or drag: delete", "Shift+drag: a whole box", "Z: undo", "Esc: back to the brush"],
+                tools::Tool::Box => &["Drag: a filled box", "Shift+drag: only its edge", "Z: undo", "Esc: back to the brush"],
+                tools::Tool::Fill => &["Click: fill all that is joined up", "Z: undo", "Esc: back to the brush"],
+                tools::Tool::Copy => &["Drag over what to copy", "Esc: back to the brush"],
+                tools::Tool::Paste => &["Click: put it there", "Z: undo", "Esc: put it away"],
+                tools::Tool::Brush => &["Click or drag: paint", "Z: undo", "1-8: tile", "F: furniture", "Right-click: move", "B: stop building"],
+            }
         } else if s.can_build {
             &["Enter: chat", "V: talk", "B: build", "U: furniture", "I: inventory", "Tab: wardrobe", "F: friends", "M: mail", "H: homes", "N: map", "E: explore", "C: finds"]
         } else {

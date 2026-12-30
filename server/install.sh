@@ -13,8 +13,10 @@ command -v systemctl >/dev/null || {
 running=$(systemctl list-units --plain --no-legend --state=active 'dialtone@*' 'dialtone-bot@*' | awk '{print $1}')
 if [ "${1:-}" = "--uninstall" ]; then
     for u in $running; do systemctl disable --now "$u"; done
+    systemctl disable --now dialtone-update.path 2>/dev/null || true
     rm -f /usr/local/bin/dialtoned /usr/local/bin/dialtone-world /usr/local/bin/dtbot \
-        /etc/systemd/system/dialtone@.service /etc/systemd/system/dialtone-bot@.service
+        /etc/systemd/system/dialtone@.service /etc/systemd/system/dialtone-bot@.service \
+        /etc/systemd/system/dialtone-update.path /etc/systemd/system/dialtone-update.service
     systemctl daemon-reload
     echo "The server is removed. Your worlds are still in /var/lib/dialtone,"
     echo "and their settings in /etc/dialtone."
@@ -28,8 +30,9 @@ for f in dialtoned dialtone-world dtbot; do
     install -m 755 "$f" "/usr/local/bin/.$f.new"
     mv -f "/usr/local/bin/.$f.new" "/usr/local/bin/$f"
 done
-install -m 644 dialtone@.service dialtone-bot@.service /etc/systemd/system/
+install -m 644 dialtone@.service dialtone-bot@.service dialtone-update.path dialtone-update.service /etc/systemd/system/
 systemctl daemon-reload
+systemctl enable --now dialtone-update.path 2>/dev/null || true
 for u in $running; do systemctl restart "$u" && echo "restarted $u"; done
 [ -n "$running" ] || echo "Installed. Now make a world: sudo dialtone-world new main --owner YOUR_KEY --title \"My Place\"
 YOUR_KEY is what \`dtworld --whoami\` prints on the computer you play on."

@@ -12,7 +12,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 pub const CONSOLE: &str = "console";
 
 /// What makes sense without standing anywhere.
-pub const WORKS: [&str; 32] = ["rank", "ranks", "admin", "admins", "homelist", "unhome", "who", "say", "rooms", "name", "homes", "drops", "builder", "builders", "helper", "helpers", "voices", "backup", "backups", "mute", "unmute", "mutes", "kick", "ban", "unban", "bans", "newcomers", "log", "time", "weather", "bots", "help"];
+pub const WORKS: [&str; 35] = ["rollback", "recent", "update", "rank", "ranks", "admin", "admins", "homelist", "unhome", "who", "say", "rooms", "name", "homes", "drops", "builder", "builders", "helper", "helpers", "voices", "backup", "backups", "mute", "unmute", "mutes", "kick", "ban", "unban", "bans", "newcomers", "log", "time", "weather", "bots", "help"];
 
 impl State {
     /// Do what a line says and give back what a person would have read.
@@ -34,9 +34,12 @@ impl State {
                     "helper NAME, helpers     who may keep order",
                     "ranks, rank             all ranks; how to make and change them",
                     "builder NAME, builders   who may make a home",
+                    "rollback NAME 2h         take back what someone changed: 30m, 2h, 3d or all",
                     "newcomers                let in only people who were here before, or all",
                     "homelist, unhome NAME    everyone's homes, the longest unvisited first; remove one",
                     "homes, drops, voices     turn on or off: homes for visitors, dropping files, talking out loud",
+                    "recent                   show people who come in what was said lately, or not",
+                    "update                   look for a newer version and put it in",
                     "name TEXT                call the world something else",
                     "time, weather, rooms, bots, backup, backups",
                 ].map(String::from).into();

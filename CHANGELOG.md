@@ -1,5 +1,26 @@
 # What's new
 
+## 0.14.0
+
+**Updates with one click.** "Update..." in the Dial menu, or a click on the notice, shows what is
+new, fetches it, checks that it came whole and puts it in. It asks for your password. On
+a server, `sudo dialtone-world update` does the same with a backup first, and so does the
+owner's `/update` in the chat, or Update on its web page.
+
+**Building goes faster**
+
+- Hold the mouse and drag to paint or delete.
+- Box: filled, or only its edge with Shift. Fill: all that is joined up.
+- Copy a part with its furniture and paste it, here, in another room or in another world.
+- Each of these is one step to undo. Furniture can now stand anywhere on the land.
+
+**Take back what someone did.** `/rollback NAME 2h` undoes what one person changed outside
+and in the world's rooms, except where others have changed it since. `/whodid` says who changed
+what you stand on. Changes are kept for 30 days, from this version on.
+
+**What was said lately.** Who comes in sees the last 50 things said outside. `/recent` turns it
+off, and forgets them.
+
 ## 0.13.0
 
 **The chat is a program of its own.** It is in the Dial menu with its own icon, and no longer

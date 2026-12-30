@@ -16,6 +16,8 @@ dialtone-world console NAME     look after it: who is here, kick, ban, notices, 
 dialtone-world tell NAME WORDS  one such command, for scripts
 dialtone-world web NAME         the same as a web page: where, and its password
 dialtone-world backups NAME     and: dialtone-world restore NAME latest
+dialtone-world update           look for a newer version and put it in; each world gets
+                                a backup first, and is away for a moment
 dialtone-world adopt NAME FOLDER [--port N]
                                 take in a world from somewhere else, such as one
                                 made at home by Dialtone 0.1
@@ -73,6 +75,49 @@ C
     exec "$0" invite "$1"
 }
 port_of() { sed -n 's/^OPTIONS=.*--listen [^ ]*:\([0-9]*\).*/\1/p' "$CONF/$1.conf"; }
+
+# where new versions are put
+FROM=${DIALTONE_RELEASES:-https://github.com/lostfile1/Dialtone/releases/latest/download}
+get() {
+    if command -v curl >/dev/null; then curl -fsSL --max-time 1800 -o "$2" "$FROM/$1"
+    else wget -q --timeout=60 --tries=2 -O "$2" "$FROM/$1"; fi
+}
+# Fetch the newest version, see that it came whole, and install it. The last
+# line it prints is what came of it.
+update() {
+    have=$(/usr/local/bin/dialtoned --version | cut -d' ' -f2)
+    tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+    get SHA256SUMS "$tmp/SHA256SUMS" || { echo "The page with new versions could not be reached, or a new one is still being made. Try again in a few minutes."; return 1; }
+    file=$(sed -n "s/^[0-9a-f]\{64\} [ *]\(dialtone-server-[0-9.]*-linux-$(uname -m)\.tar\.gz\)\$/\1/p" "$tmp/SHA256SUMS" | head -n 1)
+    [ -n "$file" ] || { echo "There is nothing there for this kind of machine."; return 1; }
+    new=${file#dialtone-server-}; new=${new%%-linux-*}
+    if [ "$(printf '%s\n%s\n' "$have" "$new" | sort -V | tail -n 1)" = "$have" ]; then
+        echo "Dialtone $have is the newest version."
+        return 0
+    fi
+    echo "Fetching Dialtone $new..."
+    get "$file" "$tmp/$file" || { echo "The download was broken off. Nothing was changed."; return 1; }
+    (cd "$tmp" && grep -F " $file" SHA256SUMS | sha256sum -c --status) || { echo "What came is not what was sent, so it was thrown away. Nothing was changed."; return 1; }
+    tar xzf "$tmp/$file" -C "$tmp" --no-same-owner && [ -x "$tmp/${file%.tar.gz}/install.sh" ] || { echo "It could not be unpacked. Nothing was changed."; return 1; }
+    for c in "$CONF"/*.conf; do
+        [ -e "$c" ] || break
+        n=$(basename "$c" .conf)
+        systemctl is-active --quiet "dialtone@$n" || continue
+        case "$(cat "$c")" in *--no-backups*) continue ;; esac
+        was=$("$0" backups "$n" 2>/dev/null | head -n 1)
+        "$0" tell "$n" say "This world gets a newer version of Dialtone and will be back in a moment." >/dev/null 2>&1 || true
+        "$0" tell "$n" backup >/dev/null 2>&1 || continue
+        i=0
+        while [ "$("$0" backups "$n" 2>/dev/null | head -n 1)" = "$was" ]; do
+            i=$((i + 1))
+            [ $i -lt 120 ] || { echo "No backup of $n could be made, so nothing was changed."; return 1; }
+            sleep 1
+        done
+        echo "Made a backup of $n."
+    done
+    (cd "$tmp/${file%.tar.gz}" && ./install.sh) || { echo "The installer stopped halfway. Run this again: sudo dialtone-world update"; return 1; }
+    echo "Updated from Dialtone $have to $new."
+}
 
 [ $# -gt 0 ] || usage
 do=$1; shift
@@ -151,6 +196,26 @@ restore)
     systemctl stop "dialtone@$1"
     as_it "$1" $(sed -n 's/^OPTIONS=.*\(--backups [^ ]*\).*/\1/p' "$CONF/$1.conf") --restore "$2" || { systemctl start "dialtone@$1"; exit 1; }
     systemctl start "dialtone@$1"
+    ;;
+update)
+    root
+    if [ "${1:-}" != --asked ]; then update; exit; fi
+    # A world left word that its owner wants this. Its folder belongs to the
+    # server's user, so nothing is written there as root.
+    asked=
+    for c in "$CONF"/*.conf; do
+        n=$(basename "$c" .conf)
+        [ -e "$DATA/$n/world.update" ] || continue
+        rm -f "$DATA/$n/world.update"
+        asked="$asked $n"
+    done
+    [ -n "$asked" ] || exit 0
+    out=$(update 2>&1) || true
+    echo "$out"
+    for n in $asked; do
+        named "$n"
+        printf '%s\n' "$out" | tail -n 1 | setpriv --reuid=dialtone --regid=dialtone --clear-groups sh -c 'cat > "$1"' - "$DATA/$n/world.said"
+    done
     ;;
 help | --help | -h) usage 0 ;;
 *) usage ;;

@@ -5,6 +5,7 @@
 
 mod backup;
 mod build;
+mod changes;
 mod ranks;
 mod cabinets;
 mod club;
@@ -523,6 +524,7 @@ struct State {
     dirty: bool,
     /// what people changed, by their key, to undo
     past: HashMap<String, build::Past>,
+    changes: changes::Changes,
 }
 
 impl State {
@@ -570,6 +572,7 @@ impl State {
         self.save_homes();
         self.save_land();
         self.save_field();
+        self.save_changes();
         world_as_text(&mut self.world);
         let tmp = self.path.with_extension("tmp");
         if let Ok(s) = serde_json::to_string(&self.world) {
@@ -1393,11 +1396,12 @@ fn main() {
         None => println!("owner:     unclaimed - the first key to log in becomes the owner"),
     }
 
-    let state = Arc::new(Mutex::new(State { world, backup, kicked: HashMap::new(), made: BTreeMap::new(), clients: HashMap::new(), next_id: 1, path: data, ident: ident.clone(), xfers: HashMap::new(), next_xfer: 1, uploads: HashMap::new(), jukes: HashMap::new(), tables: HashMap::new(), club: HashMap::new(), memory: Default::default(), homes: Default::default(), doors: Default::default(), field: Default::default(), homes_max, rooms_each, lights: HashSet::new(), sky_shown: None, max_players, cabs: BTreeMap::new(), shared_max, dirty: false, past: HashMap::new() }));
+    let state = Arc::new(Mutex::new(State { world, backup, kicked: HashMap::new(), made: BTreeMap::new(), clients: HashMap::new(), next_id: 1, path: data, ident: ident.clone(), xfers: HashMap::new(), next_xfer: 1, uploads: HashMap::new(), jukes: HashMap::new(), tables: HashMap::new(), club: HashMap::new(), memory: Default::default(), homes: Default::default(), doors: Default::default(), field: Default::default(), homes_max, rooms_each, lights: HashSet::new(), sky_shown: None, max_players, cabs: BTreeMap::new(), shared_max, dirty: false, past: HashMap::new(), changes: Default::default() }));
     {
         let mut st = state.lock().unwrap();
         st.load_made();
         st.load_cabinets();
+        st.load_changes();
         if let Err(e) = st.load_land().and_then(|_| st.load_homes()).and_then(|_| st.load_field()) {
             die(e);
         }
@@ -1464,6 +1468,7 @@ fn main() {
                     st.mind_lights();
                     st.mind_homes();
                     st.mind_events();
+                    st.mind_update();
                 }
                 if n % 3000 == 2999 {
                     st.field_again();
@@ -1540,14 +1545,14 @@ fn serve(stream: TcpStream, state: Arc<Mutex<State>>, ident: Arc<Identity>, exch
     let world_eph = eph.public_hex();
     write_msg(&mut out, &S2C::Hello { world_key: world_key.clone(), nonce: my_nonce.clone(), eph: world_eph.clone(), sig: ident.sign(&world_msg(&client_nonce, &client_eph, &world_eph)) })?;
     let Some((mut sealer, mut opener)) = eph.session(&client_eph, &world_eph, false) else { return Ok(()) };
-    let (key, nick, sig, look, sprite, visible_to, quiet, sync, bot, ver, chat) = match opener.recv(&mut rd)? {
+    let (key, nick, sig, look, sprite, visible_to, quiet, sync, bot, ver, chat, past) = match opener.recv(&mut rd)? {
         C2S::Post { key, sig } => {
             if !verify(&key, &post_msg(&my_nonce, &world_key, &client_eph, &world_eph), &sig) {
                 return Ok(());
             }
             return exchange.post(key, sealer, opener, &mut rd, out);
         }
-        C2S::Login { key, nick, sig, look, sprite, visible_to, quiet, sync, bot, ver, chat } => (key, nick, sig, look, sprite, visible_to, quiet, sync, bot, if chat { 1 } else { ver }, chat),
+        C2S::Login { key, nick, sig, look, sprite, visible_to, quiet, sync, bot, ver, chat } => (key, nick, sig, look, sprite, visible_to, quiet, sync, bot, if chat { 1 } else { ver }, chat, ver >= 9),
         C2S::Describe => {
             let about = {
                 let st = state.lock().unwrap();
@@ -1653,6 +1658,9 @@ fn serve(stream: TcpStream, state: Arc<Mutex<State>>, ident: Arc<Identity>, exch
             st.land_for(id);
             st.show_hung(MAIN, Some(id));
         }
+        if past {
+            st.tell_said(id);
+        }
         st.came(id);
         if !chat {
             st.tell_news(id);
@@ -1682,6 +1690,7 @@ fn serve(stream: TcpStream, state: Arc<Mutex<State>>, ident: Arc<Identity>, exch
     let mut looks = Bucket::new(2.0, 10.0);
     let mut edits = Bucket::new(100.0, 200.0);
     let mut voice = Bucket::new(26.0, 40.0);
+    let mut bulk = Bucket::new(5.0, 15.0);
     let mut warned = Instant::now() - Duration::from_secs(60);
     loop {
         let msg = match opener.recv::<C2S>(&mut rd) {
@@ -1702,6 +1711,7 @@ fn serve(stream: TcpStream, state: Arc<Mutex<State>>, ident: Arc<Identity>, exch
         let ok = match &msg {
             C2S::FileChunk { .. } | C2S::DropChunk { .. } | C2S::Edit { .. } => true,
             C2S::Club { ask: proto::club::Ask::Guess { .. } } | C2S::HomeSet { .. } | C2S::Door { .. } | C2S::Pin { act: proto::pins::Act::Add { .. } | proto::pins::Act::Title { .. }, .. } | C2S::Shelf { act: proto::shelf::Act::Put { .. }, .. } | C2S::Page { act: proto::page::Act::Set { .. }, .. } => talk.take(),
+            C2S::Paint { .. } | C2S::Fill { .. } | C2S::Paste { .. } | C2S::DeleteAll { .. } => bulk.take(),
             C2S::Far { .. } | C2S::Homes | C2S::Visit { .. } | C2S::Page { .. } => looks.take(),
             // 25 packets make a second; more than that is not speech
             C2S::Voice { .. } => {
@@ -1803,6 +1813,7 @@ fn handle(st: &mut State, id: u32, key: &str, msg: C2S, last_move: &mut Instant)
             } else if !text.is_empty() {
                 let from = st.clients[&id].player.name.clone();
                 let badge = st.clients[&id].player.badge.clone();
+                st.keep_said(id, &text);
                 st.cast_from(id, &S2C::Chat { from, text: text.clone(), badge });
                 st.folk_hear(id, &text);
             }
@@ -1835,6 +1846,10 @@ fn handle(st: &mut State, id: u32, key: &str, msg: C2S, last_move: &mut Instant)
         }
         C2S::SetTile { x, y, tile } => st.set_tile(id, x, y, tile),
         C2S::Delete { x, y } => st.delete_at(id, x, y),
+        C2S::DeleteAll { spots } => st.delete_all(id, spots),
+        C2S::Paint { spots, tile } => st.paint(id, spots, tile),
+        C2S::Fill { x, y, tile } => st.fill_in(id, x, y, tile),
+        C2S::Paste { x, y, clip } => st.paste(id, x, y, clip),
         C2S::Undo { again } => st.undo(id, again),
         C2S::Ranks { on } => {
             st.clients.get_mut(&id).unwrap().ranks_open = on;
@@ -2451,6 +2466,11 @@ fn command(st: &mut State, id: u32, is_owner: bool, cmd: &str) {
     if st.order_command(id, key, verb, rest) {
         return;
     }
+    match verb {
+        "rollback" => return st.rollback(id, key, rest),
+        "whodid" => return st.who_did(id, key),
+        _ => {}
+    }
     let staff = st.rank(key) > 0;
     if OWNER_ONLY.contains(&verb) && !is_owner {
         return st.info(id, "Only the world's owner can do that.");
@@ -2505,10 +2525,10 @@ fn command(st: &mut State, id: u32, is_owner: bool, cmd: &str) {
             }
             if is_owner {
                 st.info(id, "Owner: /homes (may everyone make homes, or only builders?)  /homelist  /unhome NAME  /endless  /name NAME  /drops");
-                st.info(id, "Owner: /admin NAME (lets them change the world outside, and keep order)  /helper NAME (lets them only keep order)  /ranks (all ranks)  /rank (make and change them, and their prefixes)  /voices (on or off)  /backup  /backups");
+                st.info(id, "Owner: /admin NAME (lets them change the world outside, and keep order)  /helper NAME (lets them only keep order)  /ranks (all ranks)  /rank (make and change them, and their prefixes)  /voices (on or off)  /recent (show newcomers what was said lately, or not)  /update  /backup  /backups");
             }
             if staff {
-                st.info(id, "Keeping order: /mute NAME MINUTES WHY  /unmute NAME  /mutes  /kick NAME WHY  /ban NAME WHY  /unban NAME  /bans  /newcomers  /log");
+                st.info(id, "Keeping order: /mute NAME MINUTES WHY  /unmute NAME  /mutes  /kick NAME WHY  /ban NAME WHY  /unban NAME  /bans  /newcomers  /log  /rollback NAME 2h (takes back what they changed)  /whodid (who changed what is under or beside you)");
             }
         }
         "time" | "weather" | "roof" => st.sky_command(id, verb, rest),

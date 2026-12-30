@@ -88,11 +88,12 @@ function show(d){
         btn("Ban",()=>{const w=prompt("Ban "+p.name+"? You can say why.");if(w!==null)run("ban "+n+" "+w)}),give(p,n,d.ranks))}
     return e}),"Nobody is here.");
   // only when something changed, so that what is being used stays put
-  const now=JSON.stringify([d.order.closed,d.order.silent,d.homes,d.drops,d.name]);
+  const now=JSON.stringify([d.order.closed,d.order.silent,d.order.recent,d.homes,d.drops,d.name]);
   if(now!=sets&&(sets=now))$("sets").replaceChildren(
-    toggle("Let newcomers in",!d.order.closed,"newcomers"),toggle("Talking out loud",!d.order.silent,"voices"),toggle("Everyone can make a home",d.homes,"homes"),toggle("Anyone can drop files",d.drops,"drops"),
+    toggle("Let newcomers in",!d.order.closed,"newcomers"),toggle("Talking out loud",!d.order.silent,"voices"),toggle("Show what was said lately",d.order.recent,"recent"),toggle("Everyone can make a home",d.homes,"homes"),toggle("Anyone can drop files",d.drops,"drops"),
     choose("Weather",["auto","clear","rain","snow","fog"],"weather"),choose("Time of day",["quick","real","morning","day","evening","night"],"time"),
-    (()=>{const x=el("div",null,"set");x.append(el("span","Name of the world"),btn("Change",()=>{const n=prompt("What should it be called?",d.name);if(n&&n!=d.name)run("name "+n)}));return x})());
+    (()=>{const x=el("div",null,"set");x.append(el("span","Name of the world"),btn("Change",()=>{const n=prompt("What should it be called?",d.name);if(n&&n!=d.name)run("name "+n)}));return x})(),
+    (()=>{const x=el("div",null,"set");x.append(el("span","Dialtone "+d.version),btn("Update",()=>{if(confirm("Look for a newer version? If there is one, a backup is made, it is put in, and the world is away for a moment."))run("update yes")}));return x})());
   fill($("log"),d.order.log.map(l=>{const e=el("div");e.append(el("time",ago(d.now-l.time)+": "),l.by+" "+l.what);return e}),"Nothing yet.");
   fill($("bans"),d.order.bans.map(b=>{const e=el("div",null,"person");e.append(el("b",b.name),btn("Lift the ban",()=>run("unban #"+b.key.slice(0,12))));return e})
     .concat(d.order.mutes.map(m=>{const e=el("div",null,"person");e.append(el("b",m.name+", muted for "+m.mins+" min"),btn("Unmute",()=>run("unmute "+m.name)));return e})),"Nobody.");

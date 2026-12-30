@@ -11,10 +11,10 @@ const STEPS: usize = 200;
 
 /// What was on a piece when it was taken away.
 #[derive(Default)]
-struct On {
-    pin: Option<(proto::pins::Kind, pins::Board)>,
-    shelf: Option<(bool, Vec<shelves::Kept>)>,
-    cab: Option<String>,
+pub struct On {
+    pub pin: Option<(proto::pins::Kind, pins::Board)>,
+    pub shelf: Option<(bool, Vec<shelves::Kept>)>,
+    pub cab: Option<String>,
 }
 impl On {
     fn is_empty(&self) -> bool {
@@ -22,13 +22,24 @@ impl On {
     }
 }
 
-enum What {
-    Tile { x: i32, y: i32, was: u8, now: u8 },
+pub enum What {
+    /// where, what was there and what is now
+    Tiles(Vec<(i32, i32, u8, u8)>),
     Put(Furn),
     Took(Furn, On),
     /// a note, or something to take
     Laid(WorldItem),
     Cleared(WorldItem),
+    /// all of these, one after another
+    Many(Vec<What>),
+}
+impl What {
+    fn each(&mut self, f: &mut impl FnMut(&mut What)) {
+        match self {
+            What::Many(v) => v.iter_mut().for_each(|w| w.each(f)),
+            w => f(w),
+        }
+    }
 }
 
 struct Step {
@@ -48,7 +59,7 @@ pub struct Past {
 }
 
 /// Why something could not be taken back.
-enum No {
+pub enum No {
     /// not now, but maybe later
     Wait(&'static str),
     /// it can never be
@@ -99,7 +110,10 @@ impl State {
 
     fn keep_step(&mut self, id: u32, what: What) {
         let c = &self.clients[&id];
-        let (key, room) = (c.player.key.clone(), c.room.clone());
+        self.keep_step_in(c.player.key.clone(), c.room.clone(), what);
+    }
+    pub fn keep_step_in(&mut self, key: String, room: String, what: What) {
+        self.changed(&key, &room, &what);
         if self.past.len() > 60 {
             let here: HashSet<&String> = self.clients.values().map(|c| &c.player.key).collect();
             let gone: Vec<String> = self.past.keys().filter(|k| !here.contains(k)).cloned().collect();
@@ -122,15 +136,48 @@ impl State {
     }
     /// Pictures that were kept only to be put back.
     fn let_go(&self, old: Vec<Step>) {
-        for s in old {
-            if let What::Took(_, On { shelf: Some((_, v)), .. }) = s.what {
-                self.forget_looks(&v);
-            }
+        for mut s in old {
+            s.what.each(&mut |w| {
+                if let What::Took(_, On { shelf: Some((_, v)), .. }) = w {
+                    self.forget_looks(v);
+                }
+            });
         }
     }
 
-    /// Lay a tile. Nothing if it was like that already.
+    /// Lay a tile and show it. Nothing if it was like that already.
     fn lay_tile(&mut self, room: &str, x: i32, y: i32, tile: u8) -> Result<Option<u8>, &'static str> {
+        let was = self.change_tile(room, x, y, tile)?;
+        if was.is_some() {
+            self.cast(room, &S2C::Tile { x, y, tile });
+        }
+        Ok(was)
+    }
+    /// Lay many. What was changed, how many could not be, and why not.
+    fn lay_all(&mut self, room: &str, tiles: impl Iterator<Item = (i32, i32, u8)>) -> (Vec<(i32, i32, u8, u8)>, usize, &'static str) {
+        let (mut did, mut not, mut why) = (vec![], 0, "");
+        for (x, y, t) in tiles {
+            match self.change_tile(room, x, y, t) {
+                Ok(Some(was)) => did.push((x, y, was, t)),
+                Ok(None) => {}
+                Err(e) => (not, why) = (not + 1, e),
+            }
+        }
+        if let [(x, y, _, tile)] = did[..] {
+            self.cast(room, &S2C::Tile { x, y, tile });
+        } else if !did.is_empty() {
+            let all = S2C::Painted { tiles: did.iter().map(|d| (d.0, d.1, d.3)).collect() };
+            for c in self.clients.values().filter(|c| c.room == room && !c.player.away) {
+                if c.ver >= 9 {
+                    self.tell(c.player.id, &all);
+                } else {
+                    did.iter().for_each(|d| self.tell(c.player.id, &S2C::Tile { x: d.0, y: d.1, tile: d.3 }));
+                }
+            }
+        }
+        (did, not, why)
+    }
+    fn change_tile(&mut self, room: &str, x: i32, y: i32, tile: u8) -> Result<Option<u8>, &'static str> {
         let occupied = self.clients.values().any(|c| c.room == room && c.player.x == x && c.player.y == y);
         let r = &self.world.rooms[room];
         let Some(was) = r.tile(x, y).filter(|t| *t != tile && tile < TILE_COUNT) else { return Ok(None) };
@@ -156,13 +203,16 @@ impl State {
             self.field_cover(room, x, y);
         }
         self.dirty = true;
-        self.cast(room, &S2C::Tile { x, y, tile });
         Ok(Some(was))
     }
 
     /// Put a piece down. It takes what its maker has in hand for it.
     fn put(&mut self, id: u32, room: &str, kind: String, (x, y): (i32, i32), flip: bool) -> Result<Furn, &'static str> {
         let d = self.def(&kind).ok_or("This world doesn't have that piece.")?;
+        // far-out numbers are simply not floor
+        if x.unsigned_abs() > land::EDGE as u32 || y.unsigned_abs() > land::EDGE as u32 {
+            return Err("It needs clear floor.");
+        }
         if let Some(why) = self.no_room_for(room, &d, x, y) {
             return Err(why);
         }
@@ -216,7 +266,7 @@ impl State {
         }
         let room = self.clients[&id].room.clone();
         match self.lay_tile(&room, x, y, tile) {
-            Ok(Some(was)) => self.keep_step(id, What::Tile { x, y, was, now: tile }),
+            Ok(Some(was)) => self.keep_step(id, What::Tiles(vec![(x, y, was, tile)])),
             Ok(None) => {}
             Err(e) => self.info(id, e),
         }
@@ -224,10 +274,6 @@ impl State {
     pub fn put_furniture(&mut self, id: u32, kind: String, x: i32, y: i32, flip: bool) {
         if !self.builds_here(id) {
             return self.info(id, self.why_not(id));
-        }
-        // far-out numbers are simply not floor
-        if !(0..=500).contains(&x) || !(0..=500).contains(&y) {
-            return;
         }
         let room = self.clients[&id].room.clone();
         match self.put(id, &room, kind, (x, y), flip) {
@@ -255,6 +301,134 @@ impl State {
         self.keep_step(id, What::Laid(item));
     }
 
+    /// Say how much of it could not be done.
+    fn left_out(&self, id: u32, not: usize, why: &str) {
+        match not {
+            0 => {}
+            1 => self.info(id, why),
+            n => self.info(id, &format!("{n} places were left as they are. {why}")),
+        }
+    }
+    pub fn paint(&mut self, id: u32, spots: Vec<(i32, i32)>, tile: u8) {
+        if !self.builds_here(id) {
+            return self.info(id, self.why_not(id));
+        }
+        let room = self.clients[&id].room.clone();
+        let (did, not, why) = self.lay_all(&room, spots.into_iter().take(BULK_MAX).map(|(x, y)| (x, y, tile)));
+        if !did.is_empty() {
+            self.keep_step(id, What::Tiles(did));
+        }
+        self.left_out(id, not, why);
+    }
+    /// Everything that hangs together with a tile and is of its kind.
+    pub fn fill_in(&mut self, id: u32, x: i32, y: i32, tile: u8) {
+        if !self.builds_here(id) {
+            return self.info(id, self.why_not(id));
+        }
+        let room = self.clients[&id].room.clone();
+        let r = &self.world.rooms[&room];
+        // flowers grow in grass
+        let kind = |t: u8| if t == T_FLOWERS { T_GRASS } else { t };
+        let Some(t) = r.tile(x, y).map(kind) else { return };
+        let (mut seen, mut next) = (HashSet::from([(x, y)]), vec![(x, y)]);
+        while let Some((x, y)) = next.pop() {
+            for (dx, dy) in BESIDE {
+                let p = (x + dx, y + dy);
+                if r.tile(p.0, p.1).map(kind) == Some(t) && seen.insert(p) {
+                    next.push(p);
+                }
+            }
+            if seen.len() > BULK_MAX {
+                return self.info(id, "That place isn't closed off, or it is very big. Draw round it first, or use Box.");
+            }
+        }
+        let (did, not, why) = self.lay_all(&room, seen.into_iter().map(|(x, y)| (x, y, tile)));
+        if !did.is_empty() {
+            self.keep_step(id, What::Tiles(did));
+        }
+        self.left_out(id, not, why);
+    }
+    pub fn paste(&mut self, id: u32, x: i32, y: i32, c: Clip) {
+        if !self.builds_here(id) {
+            return self.info(id, self.why_not(id));
+        }
+        let Some(t) = unhex(&c.tiles).filter(|t| (1..=500).contains(&c.w) && (1..=500).contains(&c.h) && t.len() == (c.w * c.h) as usize && t.len() <= BULK_MAX) else { return };
+        if x.unsigned_abs() > land::EDGE as u32 || y.unsigned_abs() > land::EDGE as u32 {
+            return;
+        }
+        let room = self.clients[&id].room.clone();
+        let (did, mut not, mut why) = self.lay_all(&room, t.iter().enumerate().filter(|t| *t.1 < TILE_COUNT).map(|(i, t)| (x + i as i32 % c.w, y + i as i32 / c.w, *t)));
+        let mut all = if did.is_empty() { vec![] } else { vec![What::Tiles(did)] };
+        // nothing in our hands goes into the copies
+        let had = self.in_hand(id, On::default());
+        for (kind, dx, dy, flip) in c.furniture.into_iter().take(200).filter(|f| (0..c.w).contains(&f.1) && (0..c.h).contains(&f.2)) {
+            match self.put(id, &room, kind, (x + dx, y + dy), flip) {
+                Ok(f) => all.push(What::Put(f)),
+                Err(e) => (not, why) = (not + 1, e),
+            }
+        }
+        self.in_hand(id, had);
+        if !all.is_empty() {
+            self.keep_step(id, What::Many(all));
+        }
+        self.left_out(id, not, why);
+    }
+    pub fn delete_all(&mut self, id: u32, mut spots: Vec<(i32, i32)>) {
+        if !self.builds_here(id) {
+            return self.info(id, self.why_not(id));
+        }
+        if spots.len() == 1 {
+            return self.delete_at(id, spots[0].0, spots[0].1);
+        }
+        spots.truncate(BULK_MAX);
+        let room = self.clients[&id].room.clone();
+        let mut all = vec![];
+        // pieces and what lies there; a big one that was hit twice goes once
+        let r = &self.world.rooms[&room];
+        let mut pieces: Vec<u32> = vec![];
+        let mut ground = vec![];
+        for (x, y) in &spots {
+            match self.piece_on(r, *x, *y) {
+                Some(p) => if !pieces.contains(&p) { pieces.push(p) },
+                None => ground.push((*x, *y)),
+            }
+        }
+        let items: Vec<WorldItem> = r.items.iter().filter(|i| ground.contains(&(i.x, i.y))).cloned().collect();
+        let out = self.outdoors(&room);
+        let tiles: Vec<(i32, i32, u8)> = ground.iter().filter(|p| !r.items.iter().any(|i| (i.x, i.y) == **p) && !r.special(p.0, p.1)).map(|p| (p.0, p.1, r.plain(p.0, p.1, out))).collect();
+        for p in pieces {
+            if let Some((f, on)) = self.take_whole(id, &room, p) {
+                all.push(What::Took(f, on));
+            }
+        }
+        let mut kept = 0;
+        for i in items {
+            if i.thing.is_some() || i.file.is_some() {
+                kept += 1;
+                continue;
+            }
+            self.clear_spot(&room, i.x, i.y);
+            all.push(What::Cleared(i));
+        }
+        if all.iter().any(|w| matches!(w, What::Cleared(_))) {
+            self.show_items(&room);
+        }
+        let (did, not, why) = self.lay_all(&room, tiles.into_iter());
+        if !did.is_empty() {
+            all.push(What::Tiles(did));
+        }
+        if !all.is_empty() {
+            self.keep_step(id, What::Many(all));
+        }
+        if kept > 0 {
+            self.info(id, "Whiteboards, documents and files were left. Stand on one and type /pickup.");
+        }
+        self.left_out(id, not, why);
+    }
+    fn piece_on(&self, r: &Room, x: i32, y: i32) -> Option<u32> {
+        r.furniture.iter().rev().filter_map(|f| Some((f, self.def(&f.kind)?))).filter(|(f, d)| d.covers((f.x, f.y), x, y)).min_by_key(|(_, d)| d.is == Kind::Rug).map(|(f, _)| f.id)
+    }
+
     /// Take away the topmost thing on a tile: furniture, what lies there,
     /// or what was painted on the ground.
     pub fn delete_at(&mut self, id: u32, x: i32, y: i32) {
@@ -266,8 +440,7 @@ impl State {
         if room == MAIN && self.in_a_house(x, y) {
             return self.info(id, "That is somebody's house. /unhome NAME removes a home.");
         }
-        let hit = r.furniture.iter().rev().filter_map(|f| Some((f, self.def(&f.kind)?))).filter(|(f, d)| d.covers((f.x, f.y), x, y)).min_by_key(|(_, d)| d.is == Kind::Rug).map(|(f, _)| f.id);
-        if let Some(piece) = hit {
+        if let Some(piece) = self.piece_on(r, x, y) {
             if let Some((f, on)) = self.take_whole(id, &room, piece) {
                 self.keep_step(id, What::Took(f, on));
             }
@@ -291,7 +464,7 @@ impl State {
         match self.lay_tile(&room, x, y, plain) {
             Ok(Some(was)) => {
                 let now = self.world.rooms[&room].tile(x, y).unwrap_or(was);
-                self.keep_step(id, What::Tile { x, y, was, now });
+                self.keep_step(id, What::Tiles(vec![(x, y, was, now)]));
             }
             Ok(None) => self.info(id, "There is nothing to delete there."),
             Err(e) => self.info(id, e),
@@ -301,14 +474,34 @@ impl State {
     // ---- taking it back ----
 
     /// Do the opposite of a step, and give back how to do it again.
-    fn reverse(&mut self, id: u32, room: &str, what: &mut What) -> Result<What, No> {
+    pub fn reverse(&mut self, id: u32, room: &str, what: &mut What) -> Result<What, No> {
         Ok(match what {
-            What::Tile { x, y, was, now } => {
-                if self.world.rooms[room].tile(*x, *y) != Some(*now) {
+            What::Tiles(v) => {
+                let r = &self.world.rooms[room];
+                let back: Vec<(i32, i32, u8)> = v.iter().rev().filter(|(x, y, _, now)| r.tile(*x, *y) == Some(*now)).map(|t| (t.0, t.1, t.2)).collect();
+                if back.is_empty() {
                     return Err(No::Gone(CHANGED));
                 }
-                self.lay_tile(room, *x, *y, *was).map_err(No::Wait)?;
-                What::Tile { x: *x, y: *y, was: *now, now: *was }
+                let (did, _, why) = self.lay_all(room, back.into_iter());
+                if did.is_empty() {
+                    return Err(No::Wait(why));
+                }
+                What::Tiles(did)
+            }
+            What::Many(v) => {
+                // what can't be taken back stays, the rest goes
+                let (mut did, mut wait) = (vec![], None);
+                for w in v.iter_mut().rev() {
+                    match self.reverse(id, room, w) {
+                        Ok(w) => did.push(w),
+                        Err(No::Wait(e)) => wait = Some(e),
+                        Err(No::Gone(_)) => {}
+                    }
+                }
+                if did.is_empty() {
+                    return Err(wait.map_or(No::Gone(CHANGED), No::Wait));
+                }
+                What::Many(did)
             }
             What::Put(f) => {
                 if !self.world.rooms[room].furniture.contains(f) {
@@ -337,11 +530,13 @@ impl State {
                 let old = f.id;
                 if let Some(p) = self.past.get_mut(&self.clients[&id].player.key) {
                     for s in p.done.iter_mut().chain(&mut p.undone).filter(|s| s.room == room) {
-                        if let What::Put(o) = &mut s.what {
-                            if o.id == old && o.kind == new.kind && (o.x, o.y) == (new.x, new.y) {
-                                o.id = new.id;
+                        s.what.each(&mut |w| {
+                            if let What::Put(o) = w {
+                                if o.id == old && o.kind == new.kind && (o.x, o.y) == (new.x, new.y) {
+                                    o.id = new.id;
+                                }
                             }
-                        }
+                        });
                     }
                 }
                 What::Put(new)
@@ -384,6 +579,7 @@ impl State {
             let mut step = from.remove(at);
             match self.reverse(id, &room, &mut step.what) {
                 Ok(what) => {
+                    self.changed(&key, &room, &what);
                     let p = self.past.get_mut(&key).unwrap();
                     let (from, to) = if again { (&mut p.undone, &mut p.done) } else { (&mut p.done, &mut p.undone) };
                     let mut what = what;

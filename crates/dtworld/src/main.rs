@@ -7,6 +7,7 @@
 
 mod cabinet;
 mod talk;
+mod tools;
 mod club;
 mod desk;
 mod draw;
@@ -95,8 +96,8 @@ struct Session {
     blocked: std::collections::HashSet<(i32, i32)>,
     build: bool,
     brush: u8,
-    /// a click takes away instead of painting
-    erase: bool,
+    tool: tools::Tool,
+    drag: Option<tools::Drag>,
     /// what the world speaks; see PROTO
     ver: u32,
     /// where a click told us to walk, nearest step first
@@ -156,6 +157,9 @@ struct App {
     a_reload: Atom,
     furnish: furnish::Furnish,
     talk: talk::Talk,
+    /// what was copied last, for other places too
+    clip: Option<Clip>,
+    shift: bool,
     desk: desk::Desk,
     log: Vec<(u32, String)>,
     ranks: ranks::Ranks,
@@ -254,7 +258,7 @@ fn connect(addr: &str, expect: Option<&str>, ident: &Identity, me: &Me) -> Resul
     });
     let name = clean_text(&name, 40);
     let s = Session {
-        link: Outbox { out: stream, sealer }, rx, you, ver, erase: false, can_build, staff: false, bans: false, ranks: false, items, motion: HashMap::new(), trail: HashMap::new(), name, world_key, room, doors, tile_hash: tileset, w, h, tiles,
+        link: Outbox { out: stream, sealer }, rx, you, ver, tool: tools::Tool::Brush, drag: None, can_build, staff: false, bans: false, ranks: false, items, motion: HashMap::new(), trail: HashMap::new(), name, world_key, room, doors, tile_hash: tileset, w, h, tiles,
         players: people(players), portals, furniture, blocked: Default::default(), build: false, brush: T_WALL, path: VecDeque::new(), land: None, houses: vec![], last_step: Instant::now(),
     };
     Ok((s, owner))
@@ -339,7 +343,7 @@ fn main() -> Res<()> {
         return Ok(());
     }
     let (w, h) = (20 * TS, 13 * TS + ui.ch as i32 + 10);
-    let mask = EventMask::EXPOSURE | EventMask::KEY_PRESS | EventMask::BUTTON_PRESS | EventMask::POINTER_MOTION | EventMask::STRUCTURE_NOTIFY;
+    let mask = EventMask::EXPOSURE | EventMask::KEY_PRESS | EventMask::BUTTON_PRESS | EventMask::BUTTON_RELEASE | EventMask::POINTER_MOTION | EventMask::STRUCTURE_NOTIFY;
     let win = ui.window(0, 0, w as u16, h as u16, pal::FACE, mask, false)?;
     let del = ui.setup_app(win, "Dialtone World Browser");
     if other == 0 {
@@ -357,7 +361,7 @@ fn main() -> Res<()> {
     let mut app = App {
         view: None,
         voice: voice::Voice::new(&keys), sky: sky::Sky::new(&ui, win)?, homes: Default::default(), boards: Default::default(), out: Default::default(), shelves: Default::default(), pages, newer: None, bye: None, leaving: None, tour: tour::Tour::default(), cab: cabinet::Cab::default(), addr: String::new(),
-        games: games::Games::new(&ui, &keys)?, sound: music::Sound::new(), a_reload: ui.atom("_DT_RELOAD"), talk: Default::default(), desk, furnish, ranks: Default::default(), log: vec![], alerts: vec![], heard: (0, Instant::now()), pos: (44, 58),
+        games: games::Games::new(&ui, &keys)?, sound: music::Sound::new(), a_reload: ui.atom("_DT_RELOAD"), talk: Default::default(), clip: None, shift: false, desk, furnish, ranks: Default::default(), log: vec![], alerts: vec![], heard: (0, Instant::now()), pos: (44, 58),
         ui, win, buf, w, h, ident, me, nick: dtnet::nick(), screen: Screen::Menu, bookmarks: dtnet::bookmarks(), friends: dtnet::friends(), whereabouts: vec![],
         share: dtui::setting("share").as_deref() == Some("on"), sel: 0, input: String::new(), msg: String::new(), frame: 0, look: Look::default(), sprite: None,
         picture_error: String::new(), tileset: None, holding: Holding::Nothing, overlay: Overlay::None, bag: Bag::default(), found: vec![], exploring: false, peeking: false,
@@ -415,7 +419,15 @@ fn main() -> Res<()> {
                 Event::MotionNotify(e) if e.event == app.games.win => app.club_drag(e.event_x as i32, e.event_y as i32),
                 Event::ButtonRelease(e) if e.event == app.games.win => app.club_ink(false),
                 Event::ButtonPress(e) if e.event == app.desk.win => app.desk_press(e.event_x as i32, e.event_y as i32, e.detail, u16::from(e.state) & 1 != 0, e.time),
-                Event::MotionNotify(e) if e.event == app.win => app.furnish.mouse = (e.event_x as i32, e.event_y as i32),
+                Event::MotionNotify(e) if e.event == app.win => {
+                    app.furnish.mouse = (e.event_x as i32, e.event_y as i32);
+                    app.shift = u16::from(e.state) & 1 != 0;
+                    app.build_drag();
+                }
+                Event::ButtonRelease(e) if e.event == app.win && e.detail == 1 => {
+                    app.shift = u16::from(e.state) & 1 != 0;
+                    app.build_up();
+                }
                 Event::MotionNotify(e) if e.event == app.desk.win => app.desk_drag(e.event_x as i32, e.event_y as i32),
                 Event::ButtonRelease(e) if e.event == app.desk.win => app.lift_pen(),
                 Event::Expose(e) if e.window == app.desk.win => app.desk.dirty = true,
@@ -936,6 +948,7 @@ impl App {
                     s.can_build = can_build;
                     s.build &= can_build;
                     s.path.clear();
+                    s.drag = None;
                     s.motion.clear();
                     s.trail.clear();
                     self.furnish.carry = None;
@@ -959,6 +972,16 @@ impl App {
             }
             S2C::Tile { x, y, tile } => {
                 s.set_tile(x, y, tile);
+            }
+            S2C::Painted { tiles } => {
+                for (x, y, t) in tiles {
+                    s.set_tile(x, y, t.min(TILE_COUNT - 1));
+                }
+            }
+            S2C::Past { lines } => {
+                for l in lines.iter().rev().take(50).rev().filter(|l| !self.voice.ignores(&l.key)) {
+                    self.log.push((pal::SHADE, talk::only(dtnet::talk::earlier(l))));
+                }
             }
             S2C::Portals { portals } => s.portals = portals,
             S2C::Items { items } => s.items = items,
@@ -1320,6 +1343,8 @@ impl App {
                     Key::Home => self.go_start(),
                     Key::Escape if self.homes.placing.is_some() => self.homes.placing = None,
                     Key::Escape if self.furnish.carry.is_some() => self.furnish.carry = None,
+                    Key::Escape if s.build && s.drag.is_some() => s.drag = None,
+                    Key::Escape if s.build && s.tool != tools::Tool::Brush => s.tool = tools::Tool::Brush,
                     Key::Escape if s.build => s.build = false,
                     // and that only if it is meant
                     Key::Escape if self.leaving.is_some_and(|l| l.elapsed() < Duration::from_secs(4)) => self.leave(""),
@@ -1327,11 +1352,12 @@ impl App {
                         self.leaving = Some(Instant::now());
                         self.say(pal::TITLE, "Press Esc again to leave this world.".into());
                     }
-                    Key::Delete if s.build => self.eraser(),
+                    Key::Delete if s.build => self.take_tool(tools::Tool::Erase),
                     Key::Tab => self.function(6),
                     Key::Char(c) => match c.to_ascii_lowercase() {
                         'b' if s.can_build => {
                             s.build = !s.build;
+                            s.drag = None;
                             self.furnish.carry = None;
                             s.path.clear();
                         }
@@ -1339,10 +1365,23 @@ impl App {
                             let why = if s.room == "main" { "Only the owner and admins can build outside. H: your home" } else { "You can't build in this room." };
                             self.say(pal::HOT, why.into());
                         }
-                        c @ '1'..='8' if s.build => (s.brush, s.erase) = (c as u8 - b'1', false),
+                        c @ '1'..='8' if s.build => {
+                            s.brush = c as u8 - b'1';
+                            if matches!(s.tool, tools::Tool::Erase | tools::Tool::Copy | tools::Tool::Paste) {
+                                s.tool = tools::Tool::Brush;
+                            }
+                        }
+                        'd' if s.build => {
+                            s.tool = tools::Tool::Brush;
+                            self.furnish.carry = None;
+                        }
+                        'o' if s.build => self.take_tool(tools::Tool::Box),
+                        'l' if s.build => self.take_tool(tools::Tool::Fill),
+                        'c' if s.build => self.take_tool(tools::Tool::Copy),
+                        'p' if s.build => self.take_tool(tools::Tool::Paste),
                         'z' if s.build => self.undo(false),
                         'y' if s.build => self.undo(true),
-                        'x' if s.build => self.eraser(),
+                        'x' if s.build => self.take_tool(tools::Tool::Erase),
                         ' ' | 'g' => self.take(),
                         'i' => self.function(5),
                         'r' if self.furnish.carry.is_some() => self.flip_carry(),
@@ -1363,26 +1402,6 @@ impl App {
                 }
             }
         }
-    }
-
-    /// From the brush to the rubber and back. A piece in hand is gone at once.
-    fn eraser(&mut self) {
-        let Screen::World(s) = &mut self.screen else { return };
-        if self.furnish.carry.take().is_some() {
-            return;
-        }
-        if s.ver < 7 {
-            return self.say(pal::HOT, "This world runs an older Dialtone, which can't delete or undo.".into());
-        }
-        s.erase = !s.erase;
-    }
-    fn undo(&mut self, again: bool) {
-        if matches!(&self.screen, Screen::World(s) if s.ver < 7) {
-            return self.say(pal::HOT, "This world runs an older Dialtone, which can't delete or undo.".into());
-        }
-        // it may be the piece in hand that goes back
-        self.furnish.carry = None;
-        self.send(C2S::Undo { again });
     }
 
     /// Pick up a copy of what we stand on, unless we already have it.
@@ -1505,6 +1524,9 @@ impl App {
                 }
                 return;
             }
+            if self.newer.is_some() && y > self.h - self.ui.ch as i32 - 14 {
+                return dtui::spawn("dtupdate");
+            }
             let (y0, row_h, vis, top) = self.menu_list();
             let i = top + ((y - y0).max(0) / row_h) as usize;
             if y >= y0 && y < y0 + vis * row_h && i < self.bookmarks.len() {
@@ -1529,8 +1551,8 @@ impl App {
             if y < 34 && x >= fx.0 && x < fx.0 + fx.1 {
                 return self.open_furnish();
             }
-            if let Some(i) = tool_buttons(&self.ui, self.w).iter().position(|t| x >= t.0 && x < t.0 + t.2 && y >= t.1 && y < t.1 + 28) {
-                return match i { 0 => self.eraser(), i => self.undo(i == 2) };
+            if let Some(i) = tools::tool_buttons(&self.ui, self.w).iter().position(|t| x >= t.0 && x < t.0 + t.2 && y >= t.1 && y < t.1 + 28) {
+                return match tools::TOOLS[i].1 { Some(t) => self.take_tool(t), None => self.undo(tools::TOOLS[i].0 == "Redo") };
             }
             if self.furnish.carry.is_some() {
                 self.furnish.mouse = (x, y);
@@ -1540,17 +1562,14 @@ impl App {
             if y < 32 && x < 8 + TILE_COUNT as i32 * 30 {
                 let i = ((x - 8).max(0) / 30) as u8;
                 if let Screen::World(s) = &mut self.screen {
-                    (s.brush, s.erase) = (i.min(TILE_COUNT - 1), false);
+                    s.brush = i.min(TILE_COUNT - 1);
+                    if matches!(s.tool, tools::Tool::Erase | tools::Tool::Copy | tools::Tool::Paste) {
+                        s.tool = tools::Tool::Brush;
+                    }
                 }
                 return;
             }
-            if s.erase {
-                // the top of something tall belongs to what stands below
-                let (x, y, w, h) = self.doomed(s, tx, ty);
-                return self.send(C2S::Delete { x: tx.clamp(x, x + w - 1), y: ty.clamp(y, y + h - 1) });
-            }
-            let tile = s.brush;
-            return self.send(C2S::SetTile { x: tx, y: ty, tile });
+            return self.build_down(x, y);
         }
         // people stand taller than their tile, so a click on the head counts
         let person = s.players.values().filter(|p| p.id != s.you && !p.away).find(|p| {
@@ -1635,20 +1654,6 @@ impl App {
 /// Where the Furniture button is on the building strip: x and width.
 fn furniture_button(ui: &Ui) -> (i32, i32) {
     (12 + TILE_COUNT as i32 * 30 + 8 * ui.cw as i32, ui.text_w("Furniture") + 18)
-}
-
-pub const TOOLS: [&str; 3] = ["Delete", "Undo", "Redo"];
-/// x, y and width of each: beside the furniture, or below in a narrow window.
-fn tool_buttons(ui: &Ui, w: i32) -> [(i32, i32, i32); 3] {
-    let f = furniture_button(ui);
-    let wide = |t: &str| ui.text_w(t) + 18;
-    let all: i32 = TOOLS.iter().map(|t| wide(t) + 4).sum();
-    let (mut x, y) = if f.0 + f.1 + 8 + all < w - 8 { (f.0 + f.1 + 8, 5) } else { (8, 37) };
-    TOOLS.map(|t| {
-        let at = (x, y, wide(t));
-        x += at.2 + 4;
-        at
-    })
 }
 
 /// Shortest walk to a tile, never cutting through a door or portal on the

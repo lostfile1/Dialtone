@@ -89,6 +89,7 @@ impl Panel {
             let go = match go {
                 "mail" => To::Go(Go::Mail),
                 "calendar" => To::Go(Go::Calendar),
+                "update" => To::Go(Go::Update),
                 g => match g.strip_prefix("folder=") {
                     Some(d) => To::Folder(d.into()),
                     None => To::Go(g.parse().map(Go::Window).unwrap_or(Go::Nowhere)),
@@ -365,6 +366,7 @@ impl Panel {
         };
         match go {
             Go::Nowhere => {}
+            Go::Update => dtui::spawn("dtupdate"),
             Go::Mail => {
                 // a mail window that is already open comes forward
                 match self.tasks.iter().find(|t| t.title == "Mail").map(|t| t.win) {

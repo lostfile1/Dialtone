@@ -462,3 +462,144 @@ fn only_for_the_chat() {
     drop(a);
     b.hear("her going", |m| matches!(m, S2C::Leave { id } if *id == you).then_some(()));
 }
+
+fn painted(b: &mut Me) -> Vec<(i32, i32, u8)> {
+    b.hear("many tiles", |m| match m { S2C::Painted { tiles } => Some(tiles.clone()), _ => None })
+}
+
+#[test]
+fn much_at_once() {
+    let boss = someone();
+    let w = World::new(&boss);
+    let mut b = Me::new(&w, &boss, "boss");
+    b.send(home("boss"));
+    b.room();
+    // a room in the room, filled inside, and a floor that is not closed off
+    let ring: Vec<(i32, i32)> = (2..7).flat_map(|x| (2..6).map(move |y| (x, y))).filter(|(x, y)| *x == 2 || *x == 6 || *y == 2 || *y == 5).collect();
+    b.send(C2S::DeleteAll { spots: (1..15).flat_map(|x| (1..9).map(move |y| (x, y))).collect() });
+    b.unplaced();
+    b.undo();
+    b.placed();
+    b.redo();
+    std::thread::sleep(Duration::from_millis(300));
+    b.send(C2S::Paint { spots: ring.clone(), tile: T_WALL });
+    assert_eq!(painted(&mut b).len(), ring.len());
+    b.send(C2S::Fill { x: 4, y: 3, tile: T_WATER });
+    assert_eq!(painted(&mut b).len(), 6);
+    b.undo();
+    assert!(painted(&mut b).iter().all(|t| t.2 == T_FLOOR));
+    b.redo();
+    painted(&mut b);
+    // copied to somewhere else, with a lamp
+    let mut clip = Clip { w: 3, h: 2, tiles: hex(&[T_WALL, T_GRASS, 255, T_GRASS, T_GRASS, T_WALL]), furniture: vec![("lamp".into(), 1, 1, false), ("nothing".into(), 0, 1, false)] };
+    b.send(C2S::Paste { x: 9, y: 4, clip: clip.clone() });
+    assert_eq!(painted(&mut b), [(9, 4, T_WALL), (10, 4, T_GRASS), (9, 5, T_GRASS), (10, 5, T_GRASS), (11, 5, T_WALL)]);
+    let lamp = b.placed();
+    assert_eq!((lamp.x, lamp.y), (10, 5));
+    b.undo();
+    assert_eq!(b.unplaced(), lamp.id);
+    assert_eq!(painted(&mut b).len(), 5);
+    b.redo();
+    painted(&mut b);
+    b.placed();
+    // nonsense
+    clip.w = 400;
+    b.send(C2S::Paste { x: 1, y: 1, clip: clip.clone() });
+    clip.w = 3;
+    b.send(C2S::Paste { x: i32::MAX, y: i32::MIN, clip });
+    b.send(C2S::Fill { x: i32::MAX, y: 1, tile: 1 });
+    b.send(C2S::Paint { spots: vec![(i32::MIN, 0), (0, i32::MAX)], tile: 200 });
+    // out there: too big to fill, and furniture far from the start
+    b.say("/warp 3000 -2000");
+    b.at = b.hear("the way", |m| match m { S2C::Room { players, .. } => players.iter().find(|p| p.name.starts_with("boss")).map(|p| (p.x, p.y)), _ => None });
+    let (x, y) = b.at;
+    for i in 0..8 {
+        b.send(C2S::Fill { x: x + i * 61, y: y + 90, tile: T_SAND });
+    }
+    b.told("isn't closed off");
+    b.send(C2S::Paint { spots: vec![(x + 2, y), (x + 3, y)], tile: T_FLOOR });
+    b.hear("the floor", |m| matches!(m, S2C::Painted { tiles } if tiles.iter().all(|t| t.2 == T_FLOOR)).then_some(()));
+    assert_eq!(b.put("lamp", x + 2, y).x, x + 2);
+}
+
+#[test]
+fn taking_back_what_someone_did() {
+    let (boss, sam) = (someone(), someone());
+    let mut w = World::new(&boss);
+    let mut b = Me::new(&w, &boss, "boss");
+    let mut s = Me::new(&w, &sam, "sam");
+    b.say("/admin sam");
+    s.told("rank admin here now");
+    let (x, y) = (s.at.0 + 40, s.at.1);
+    // clear ground first
+    let spots: Vec<(i32, i32)> = (0..10).map(|i| (x + i, y)).collect();
+    b.send(C2S::Paint { spots: spots.clone(), tile: T_SAND });
+    painted(&mut b);
+    s.send(C2S::Paint { spots: spots.clone(), tile: T_FLOOR });
+    s.hear("mine", |m| matches!(m, S2C::Painted { tiles } if tiles[0].2 == T_FLOOR).then_some(()));
+    s.put("lamp", x + 4, y);
+    // somebody else has changed one since
+    b.send(C2S::SetTile { x, y, tile: T_GRASS });
+    b.tile();
+    // who did it is still known after a restart
+    std::thread::sleep(Duration::from_millis(3400));
+    drop((b, s));
+    let _ = w.child.kill();
+    let _ = w.child.wait();
+    w.child = Command::new(env!("CARGO_BIN_EXE_dialtoned")).current_dir(&w.dir).args(["--listen", &w.addr, "--no-backups"]).stdout(Stdio::null()).spawn().unwrap();
+    std::thread::sleep(Duration::from_millis(1200));
+    let mut b = Me::new(&w, &boss, "boss");
+    let mut s = Me::new(&w, &sam, "sam");
+    s.say("/rollback boss 1h");
+    s.told("as high as you");
+    b.say("/rollback sam soon");
+    b.told("Usage");
+    b.say("/rollback sam 2h");
+    b.told("sam#");
+    b.say("/rollback sam 2h yes");
+    b.unplaced();
+    let back = painted(&mut b);
+    assert_eq!(back.len(), 9, "{back:?}");
+    assert!(back.iter().all(|t| t.2 == T_SAND && t.0 > x));
+    b.told("Taken back");
+    b.say("/rollback sam all");
+    b.told("changed nothing");
+    // and that can be undone as well
+    b.undo();
+    assert!(painted(&mut b).iter().all(|t| t.2 == T_FLOOR));
+    b.placed();
+    b.say(&format!("/warp {} {}", x + 2, y));
+    b.say("/whodid");
+    b.told("boss#");
+}
+
+#[test]
+fn what_was_said_before() {
+    let (boss, ann, eve) = (someone(), someone(), someone());
+    let w = World::new(&boss);
+    let mut b = Me::new(&w, &boss, "boss");
+    let mut e = Me::new(&w, &eve, "eve");
+    b.say("first");
+    b.say("second");
+    e.say("rude");
+    b.hear("rude", |m| matches!(m, S2C::Chat { text, .. } if text == "rude").then_some(()));
+    let past = |m: &mut Me| m.hear("the past", |m| match m { S2C::Past { lines } => Some(lines.iter().map(|l| l.text.clone()).collect::<Vec<_>>()), _ => None });
+    let mut a = Me::new(&w, &ann, "ann");
+    assert_eq!(past(&mut a), ["first", "second", "rude"]);
+    drop(a);
+    // those who are banned take their words with them
+    b.say("/ban eve");
+    b.told("is banned");
+    let mut c = dtnet::dial(&w.addr, None, Duration::from_secs(10)).unwrap();
+    dtnet::login_chat(&mut c, &w.addr, &ann, &dtnet::Me { nick: "ann".into(), ..Default::default() }).unwrap();
+    let mut a = Me { w: c, can: false, at: (0, 0) };
+    assert_eq!(past(&mut a), ["first", "second"]);
+    drop(a);
+    b.say("/recent");
+    b.told("see nothing");
+    b.say("third");
+    let mut a = Me::new(&w, &ann, "ann");
+    a.say("/who");
+    let none = a.hear("nothing", |m| match m { S2C::Past { .. } => Some(false), S2C::Info { text } if text.starts_with("Here now") => Some(true), _ => None });
+    assert!(none);
+}
