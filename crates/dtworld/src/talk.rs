@@ -6,6 +6,16 @@ use dtnet::talk::{here, send, socket, FromChat, ToChat};
 use std::io::BufRead;
 use std::os::unix::net::UnixStream;
 
+/// Stands before what is only for the chat, and not for the line below the
+/// world. Nothing anyone sends can hold it.
+const ONLY: char = '\u{2}';
+pub fn only(line: String) -> String {
+    if line.starts_with(ONLY) { line } else { format!("{ONLY}{line}") }
+}
+pub fn for_all(line: &str) -> bool {
+    !line.starts_with(ONLY)
+}
+
 #[derive(Default)]
 pub struct Talk {
     link: Option<(UnixStream, Receiver<FromChat>)>,
@@ -19,6 +29,15 @@ pub struct Talk {
     want: Option<Option<String>>,
     tried: Option<Instant>,
     looked: Option<Instant>,
+    /// when a command was last typed there
+    pub asked: Option<Instant>,
+}
+
+impl Talk {
+    /// Is what the world says now likely an answer to a command?
+    pub fn answers(&self) -> bool {
+        self.asked.is_some_and(|t| t.elapsed() < Duration::from_millis(1500))
+    }
 }
 
 impl App {
@@ -75,7 +94,7 @@ impl App {
         }
         let from = self.talk.sent.min(self.log.len());
         if from < self.log.len() {
-            say.push(ToChat::Lines { lines: self.log[from..].to_vec() });
+            say.push(ToChat::Lines { lines: self.log[from..].iter().map(|(c, l)| (*c, l.trim_start_matches(ONLY).to_string())).collect() });
             self.talk.sent = self.log.len();
         }
         if self.talk.looked.is_none_or(|t| t.elapsed() > Duration::from_millis(400)) {

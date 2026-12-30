@@ -11,6 +11,9 @@ opens or closes with the World Browser.
 - With the World Browser open in the same world, both work together: Enter in the world goes
   to the chat, and you are there only once.
 - Leave the world, and you stay in its chat until you close the tab or the window.
+- The line at the bottom of the world shows tips and what the world tells you about what you
+  do there. Talk, private messages, who comes and goes, files offered, mail and the answers to
+  commands you type are only in the chat.
 
 Joining a chat without going in needs this version on the world's server too. On an older one,
 you are seen standing where people arrive.

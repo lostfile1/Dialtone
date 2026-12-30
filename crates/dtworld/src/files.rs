@@ -108,7 +108,7 @@ impl App {
         let size = data.len() as u64;
         let sig = self.ident.sign(&file_offer_msg(&my_eph, &name, size, &self.me, &to_key));
         self.send(C2S::FileOffer { to, name: name.clone(), size, eph: my_eph.clone(), sig });
-        self.say(pal::TITLE, format!("Offered {name} ({}) to {to_name}. Waiting for them to accept.", human(size)));
+        self.say_chat(pal::TITLE, format!("Offered {name} ({}) to {to_name}. Waiting for them to accept.", human(size)));
         self.outgoing.push(Outgoing { xfer: None, to_key, to_name, name, data, pos: 0, eph: Some(eph), my_eph, sealer: None });
     }
 
@@ -178,7 +178,7 @@ impl App {
                 if !good || self.incoming.len() >= 8 {
                     self.refuse(xfer);
                     if !good {
-                        self.say(pal::HOT, format!("Ignored a file offer from {from_name}: its signature was wrong."));
+                        self.say_chat(pal::HOT, format!("Ignored a file offer from {from_name}: its signature was wrong."));
                     }
                     return;
                 }
@@ -186,7 +186,7 @@ impl App {
                     return self.refuse(xfer);
                 }
                 self.alerts.push((format!("File from {from_name}"), format!("{} ({}). Accept or decline in chat.", clean_text(&name, 60), human(size)), self.talk_window()));
-                self.say(pal::HOT, format!("{from_name} wants to give you \"{}\" ({}). Type /accept or /decline.", clean_text(&name, 60), human(size)));
+                self.say_chat(pal::HOT, format!("{from_name} wants to give you \"{}\" ({}). Type /accept or /decline.", clean_text(&name, 60), human(size)));
                 self.incoming.push(Incoming { xfer, from_key, from_name, name, size, their_eph: eph, sink: None });
             }
             // the world answers offers in the order we made them
@@ -204,11 +204,11 @@ impl App {
                 match session {
                     Some((sealer, _)) => {
                         o.sealer = Some(sealer);
-                        self.say(pal::TITLE, format!("{to_name} accepted {name}. Sending..."));
+                        self.say_chat(pal::TITLE, format!("{to_name} accepted {name}. Sending..."));
                     }
                     None => {
                         self.outgoing.remove(i);
-                        self.say(pal::TITLE, format!("{to_name} did not take {name}."));
+                        self.say_chat(pal::TITLE, format!("{to_name} did not take {name}."));
                     }
                 }
             }
@@ -228,7 +228,7 @@ impl App {
                     None => {
                         self.incoming.remove(i);
                         self.refuse(xfer);
-                        self.say(pal::HOT, "A file arrived damaged and was thrown away.".into());
+                        self.say_chat(pal::HOT, "A file arrived damaged and was thrown away.".into());
                     }
                 }
             }
@@ -237,7 +237,7 @@ impl App {
                 let out = self.outgoing.iter().position(|o| o.xfer == slot).map(|i| self.outgoing.remove(i).name);
                 let inc = self.incoming.iter().position(|i| i.xfer == xfer).map(|i| self.incoming.remove(i).name);
                 if let Some(n) = out.or(inc) {
-                    self.say(pal::HOT, format!("{} was not transferred: {}.", clean_text(&n, 60), clean_text(&why, 100)));
+                    self.say_chat(pal::HOT, format!("{} was not transferred: {}.", clean_text(&n, 60), clean_text(&why, 100)));
                 }
             }
             S2C::DropReady => {

@@ -495,7 +495,9 @@ fn main() -> Res<()> {
                 app.log.drain(0..n - 800);
                 app.talk.sent = app.talk.sent.saturating_sub(n - 800);
             }
-            app.heard = (app.log.len(), Instant::now());
+            // what is only for the chat is nothing new down here
+            let new = app.log.iter().skip(app.heard.0.min(n)).any(|l| talk::for_all(&l.1)) || n > 1000;
+            app.heard = (app.log.len(), if new { Instant::now() } else { app.heard.1 });
             dirty = true;
         }
         if last_peek.elapsed() > Duration::from_secs(120) {
@@ -595,9 +597,14 @@ impl App {
 
     fn say(&mut self, col: u32, text: String) {
         match &self.screen {
-            Screen::World(_) => self.log.push((col, text)),
+            Screen::World(_) => self.log.push((col, if self.talk.answers() { talk::only(text) } else { text })),
             Screen::Menu => self.msg = text,
         }
+    }
+    /// Something between people: for the chat, not for the line below.
+    fn say_chat(&mut self, col: u32, text: String) {
+        let in_world = matches!(self.screen, Screen::World(_));
+        self.say(col, if in_world { talk::only(text) } else { text });
     }
 
     fn send(&mut self, m: C2S) {
@@ -835,7 +842,7 @@ impl App {
         if !from.is_empty() {
             self.alerts.push(("New mail".into(), format!("From {}", from.join(", ")), dtui::Go::Mail));
             let key = if matches!(self.screen, Screen::Menu) { "F4" } else { "M" };
-            self.say(pal::HOT, format!("You have mail from {}. {key} opens it.", from.join(", ")));
+            self.say_chat(pal::HOT, format!("You have mail from {}. {key} opens it.", from.join(", ")));
         }
     }
 
@@ -845,6 +852,10 @@ impl App {
     fn pump(&mut self) -> bool {
         let mut changed = false;
         for c in std::mem::take(&mut self.pending) {
+            // what a command brings back belongs where it was typed
+            if c.trim_start().starts_with('/') {
+                self.talk.asked = Some(Instant::now());
+            }
             self.run(&c);
             changed = true;
         }
@@ -889,13 +900,13 @@ impl App {
                 let player = dtnet::talk::honest(player);
                 // we may be in the chat as well
                 if player.id != s.you && player.key != self.me {
-                    self.log.push((pal::SHADE, format!("{} {}", player.name, if player.away { "is in the chat." } else { "arrived." })));
+                    self.log.push((pal::SHADE, talk::only(format!("{} {}", player.name, if player.away { "is in the chat." } else { "arrived." }))));
                 }
                 s.players.insert(player.id, player);
             }
             S2C::Leave { id } if id != s.you => {
                 if let Some(p) = s.players.remove(&id).filter(|p| p.key != self.me) {
-                    self.log.push((pal::SHADE, format!("{} left{}.", p.name, if p.away { " the chat" } else { "" })));
+                    self.log.push((pal::SHADE, talk::only(format!("{} left{}.", p.name, if p.away { " the chat" } else { "" }))));
                 }
             }
             S2C::Move { id, x, y } => {
@@ -944,7 +955,7 @@ impl App {
                 if !mine && dtnet::talk::names(&text, &self.nick) {
                     self.alerts.push((format!("{} mentioned you", clean_text(&from, 30)), clean_text(&text, 200), talk));
                 }
-                self.log.push((pal::BLACK, dtnet::talk::with_badge(badge.as_ref(), format!("<{}> {}", clean_text(&from, 30), clean_text(&text, 200)))));
+                self.log.push((pal::BLACK, talk::only(dtnet::talk::with_badge(badge.as_ref(), format!("<{}> {}", clean_text(&from, 30), clean_text(&text, 200))))));
             }
             S2C::Tile { x, y, tile } => {
                 s.set_tile(x, y, tile);
@@ -952,7 +963,10 @@ impl App {
             S2C::Portals { portals } => s.portals = portals,
             S2C::Items { items } => s.items = items,
             S2C::Doors { doors } => s.doors = doors,
-            S2C::Info { text } => self.log.push((pal::TITLE, clean_text(&text, 400))),
+            S2C::Info { text } => {
+                let text = clean_text(&text, 400);
+                self.log.push((pal::TITLE, if self.talk.answers() { talk::only(text) } else { text }))
+            }
             S2C::Error { text } => {
                 self.bye = Some((clean_text(&text, 300), Instant::now()));
                 self.log.push((pal::HOT, clean_text(&text, 400)))
@@ -993,11 +1007,11 @@ impl App {
                         // a host could hold a message back; say so if it is old
                         let age = now().saturating_sub(t);
                         let late = if age > 600 { format!(" (written {} min ago)", age / 60) } else { String::new() };
-                        self.log.push((pal::HOT, format!("[from {name}]{late} {}", clean_text(&text, 1000))));
+                        self.log.push((pal::HOT, talk::only(format!("[from {name}]{late} {}", clean_text(&text, 1000)))));
                         self.alerts.push((format!("Message from {name}"), clean_text(&text, 200), talk));
                         self.last_from = Some((from_key, name));
                     }
-                    None => self.log.push((pal::HOT, format!("A private message claiming to be from {name} did not check out, so it was ignored."))),
+                    None => self.log.push((pal::HOT, talk::only(format!("A private message claiming to be from {name} did not check out, so it was ignored.")))),
                 }
             }
             S2C::Mail { mails } => {

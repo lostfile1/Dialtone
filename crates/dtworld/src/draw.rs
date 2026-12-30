@@ -746,7 +746,7 @@ impl App {
         let near = if s.build || self.furnish.carry.is_some() { None } else if self.shelf_near().is_some() { Some("Space: look at it") } else { self.field_here().map(|f| f.1) };
         let all: Vec<&str> = near.into_iter().chain(all.iter().copied()).collect();
         let hint = &dtui::hints(&all, per);
-        match self.log.last().filter(|_| self.heard.1.elapsed() < FRESH) {
+        match self.log.iter().rev().find(|l| talk::for_all(&l.1)).filter(|_| self.heard.1.elapsed() < FRESH) {
             Some((col, text)) => ui.text(b, 10, mh + 5, *col, pal::FACE, &dtui::Ui::cut(dtnet::talk::split_badge(text).0, per)),
             None => ui.text(b, 10, mh + 5, pal::SHADE, pal::FACE, hint),
         }

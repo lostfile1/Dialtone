@@ -90,6 +90,9 @@ it, and Esc comes back.
   building, giving things or notes, doesn't.
 - **With it:** the chat shows the room you are in, and takes every command. When you leave the
   world, you stay in its chat.
+- **Only there:** what people say, private messages, who comes and goes, files offered to you and
+  the answers to commands. The line at the bottom of the world has tips, and what the world tells
+  you about what you do in it.
 - **Worlds...** (Ctrl+T) joins another in a new tab. Tab goes to the next one, and the cross or
   Ctrl+W leaves. A name in red has something new. Closing the window leaves all of them.
 
