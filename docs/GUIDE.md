@@ -505,9 +505,9 @@ Dial > Look & Settings, or right-click the desktop. Everything changes at once.
 
 - **Themes:** 26, light and dark, 8 of them for a season. The arrow keys go through them.
 - **Background:** scenes and patterns in the colours of your theme, six for a time of the
-  year (press Seasons), or a PNG or JPEG
-  of yours: filled, whole, stretched, centred or tiled. In Files, select a picture and
-  press Background.
+  year (press Seasons), or a PNG, JPEG
+  or WebP picture of yours: filled, whole, stretched, centred or tiled. In Files, right-click
+  a picture and choose "Use as background".
 - **Colours:** change any colour of the theme you have. The first change makes a
   theme of your own, which you can name.
 - **Cursor:** ten kinds, three sizes. "Add your own" takes a PNG with a clear
@@ -586,6 +586,32 @@ this computer, or not allowed to you. It needs systemd-logind or elogind. If you
 passphrase, the screen is locked before the computer sleeps, also when you close the lid.
 In a window for testing it isn't there, since it would shut down the real computer.
 
+### Files
+
+Click to select, with Ctrl for one more and Shift for all up to there. Double-click or
+Enter opens. **The right button has all that can be done**, and so has Menu for the folder.
+
+| Keys | |
+|------|---|
+| Ctrl+C / X / V | copy / cut / paste |
+| F2, Ctrl+Shift+N | rename, new folder |
+| Del, Shift+Del | to the Trash, delete for good |
+| Ctrl+A / F / H / N | all / search / hidden files / another window |
+| Backspace | the folder above |
+
+**Drag** files to a folder, a place at the left, another window or another program. On the
+same drive that moves them, to another it copies; Ctrl always copies, Shift always moves.
+
+Nothing is ever written over without asking. When there is one of that name already, you
+can replace it, keep both or leave it, for this one or for all that follow. A large copy
+shows how far it is, and Stop leaves nothing half done.
+
+**The Trash** is at the left. Choose something in it and Restore puts it back where it was.
+It is the same Trash that other Linux desktops use. A USB drive has one of its own, so
+empty the Trash to get the room on it back.
+
+**Search** looks in this folder and all below it, by name.
+
 ### Drives
 
 When you plug in a USB drive or a card, a notice tells you; click it to open the drive. In
@@ -655,7 +681,7 @@ keys, such as Alt+Tab, and pressing it again gives them back.
 Right-click the desktop, or Dial > Add a Shortcut (Ctrl+Alt+A). It lists
 the applications installed on your computer; type to narrow the list, then
 put one on the desktop or in the Dial menu. Anything else you type can be
-used as a command. In Files, "To desktop" does the same for a file or
+used as a command. In Files, "Shortcut on desktop" in the right-click menu does the same for a file or
 folder.
 
 Double-click an icon to open it, drag to move it, right-click for the rest.

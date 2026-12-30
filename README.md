@@ -115,7 +115,7 @@ talking out loud to those near you, daily backups, and tools to keep order.
 | `dtbot`      | Lets a program of yours be in a world |
 | `dtfiles`    | File manager |
 | `dtsettings` | Themes, background, colours, cursor, windows, nickname, key backup |
-| `proto`, `dtnet`, `dtui`, `dtlaunch`, `dtwall`, `dtsound`, `dtchime`, `dtbus`, `dtdisks` | Libraries: protocol and crypto, client networking and records, drawing, shortcuts and icons, backgrounds and cursors, sounds, D-Bus, drives |
+| `proto`, `dtnet`, `dtui`, `dtlaunch`, `dtwall`, `dtsound`, `dtchime`, `dtbus`, `dtdisks`, `dtops` | Libraries: protocol and crypto, client networking and records, drawing, shortcuts and icons, backgrounds and cursors, sounds, D-Bus, drives, what is done to files |
 
 Everything is Rust. The desktop draws with plain X11 requests (`x11rb`), so
 there is no toolkit to install.

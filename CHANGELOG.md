@@ -1,5 +1,24 @@
 # What's new
 
+## 0.11.0
+
+**Fixed: the background was not always shown.** After logging in it could be painted over
+with a plain colour, and choosing the same one again did nothing.
+
+**Files can now do things to files**
+
+- Copy, cut and paste, also to and from other file managers. If there is one of that name
+  already, you are asked: replace it, keep both, or leave it.
+- Rename, new folder, new text file, and "Open with".
+- Choose several with Ctrl or Shift.
+- **A Trash**, the one that other Linux desktops use, from which things can be restored.
+- Drag files to another folder, window or program, or to the Trash.
+- Search a folder and all below it as you type.
+- Dates, sorting, hidden files, and how far a large copy is, with a button to stop it.
+- All of it is in the menu of the right button.
+
+Backgrounds can be WebP pictures too.
+
 ## 0.10.0
 
 - **Start programs at login**: Look & Settings > Apps. What you had set up to start in
