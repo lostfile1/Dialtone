@@ -22,6 +22,11 @@ pub fn hash(x: i32, y: i32) -> u32 {
 }
 
 
+/// The same colour in the shade.
+fn dim(c: u32) -> u32 {
+    (c >> 2 & 0x3f3f3f) * 3
+}
+
 impl App {
     pub fn draw(&self) {
         match &self.screen {
@@ -305,25 +310,36 @@ impl App {
         }
     }
 
+    /// Where to draw someone: on their tile or on the way to it, and higher
+    /// on a seat.
+    pub fn stands(&self, s: &Session, p: &Player, cx: i32, cy: i32) -> (i32, i32) {
+        let (x, y) = s.at(p);
+        let there = (x - p.x * TS).abs().max((y - p.y * TS).abs()) < TS / 2;
+        (x - cx, y - cy - if there && self.seated(s, p.x, p.y) { 7 } else { 0 })
+    }
     /// An avatar standing on the tile whose top-left corner is (x, y).
-    fn draw_avatar(&self, x: i32, y: i32, look: Look, sprite: Option<&str>, key: &str, dir: u8, stride: bool) {
+    /// `leg` is the one that is out: 1 left, 2 right, or 0 for neither.
+    fn draw_avatar(&self, x: i32, y: i32, look: Look, sprite: Option<&str>, key: &str, dir: u8, leg: u8) {
         let (ui, b) = (&self.ui, self.buf);
         let f = |c: u32, dx: i32, dy: i32, w: i32, h: i32| ui.fill(b, c, x + dx, y + dy, w, h);
         if let Some(px) = sprite.and_then(unhex).filter(|p| p.len() == 768) {
             // a picture of the player's own: 16x16, drawn double size
             f(0x1a3a22, 7, 28, 18, 3);
-            let lift = stride as i32;
+            // it hops a little, and the half with the lifted foot goes up
+            let hop = i32::from(leg > 0) * 2;
             for row in 0..16usize {
                 let mut c = 0;
                 while c < 16 {
+                    let half = if c < 8 { 8 } else { 16 };
+                    let foot = i32::from(row >= 13 && leg == if c < 8 { 1 } else { 2 }) * 2;
                     let at = |c: usize| { let i = (row * 16 + c) * 3; (px[i] as u32) << 16 | (px[i + 1] as u32) << 8 | px[i + 2] as u32 };
                     let col = at(c);
                     let mut e = c + 1;
-                    while e < 16 && at(e) == col {
+                    while e < half && at(e) == col {
                         e += 1;
                     }
                     if col != 0xff00ff {
-                        f(col, c as i32 * 2, row as i32 * 2 - 2 - lift, (e - c) as i32 * 2, 2);
+                        f(col, c as i32 * 2, row as i32 * 2 - 2 - if row < 13 { hop } else { foot }, (e - c) as i32 * 2, 2);
                     }
                     c = e;
                 }
@@ -336,17 +352,43 @@ impl App {
         let pants = DYE[look.pants as usize];
         let hair = DYE[look.hair_col as usize];
         f(0x1a3a22, 7, 28, 18, 3);
-        // legs: one lifts while walking
-        let (l, r) = if stride { (5, 8) } else { (8, 8) };
-        f(pal::DARK, 10, 21, 5, l + 1);
-        f(pants, 11, 21, 3, l);
-        f(pal::DARK, 17, 21, 5, r + 1);
-        f(pants, 18, 21, 3, r);
-        // body and hands
-        f(pal::DARK, 8, 10, 16, 12);
-        f(shirt, 9, 11, 14, 10);
-        f(skin, 7, 14, 2, 5);
-        f(skin, 23, 14, 2, 5);
+        let side = dir == 1 || dir == 2;
+        // legs, two each: from the side they swing, else one is lifted
+        let swing = match (leg, dir) { (0, _) => 0, (1, 2) | (2, 1) => 4, _ => -4 };
+        if side && leg > 0 {
+            // the far one first; each bends to its foot
+            for (s, c) in [(-swing, dim(pants)), (swing, pants)] {
+                f(pal::DARK, 13 + s / 2, 20, 6, 6);
+                f(pal::DARK, 13 + s, 24, 6, 6);
+                f(c, 14 + s / 2, 20, 4, 6);
+                f(c, 14 + s, 24, 4, 5);
+            }
+        } else if side {
+            f(pal::DARK, 12, 21, 8, 9);
+            f(dim(pants), 13, 21, 3, 8);
+            f(pants, 16, 21, 3, 8);
+        } else {
+            for (x, up) in [(10, leg == 1), (17, leg == 2)] {
+                let l = if up { 5 } else { 8 };
+                f(pal::DARK, x, 21, 5, l + 1);
+                f(pants, x + 1, 21, 3, l);
+            }
+        }
+        // the rest is a little higher in the middle of a step
+        let f = |c: u32, dx: i32, dy: i32, w: i32, h: i32| f(c, dx, dy - i32::from(leg > 0), w, h);
+        // body and hands, which go against the legs
+        if side {
+            f(pal::DARK, 9, 10, 14, 12);
+            f(shirt, 10, 11, 12, 10);
+            f(dim(shirt), 14 - swing / 2, 12, 4, 5);
+            f(skin, 14 - swing, 16, 4, 4);
+        } else {
+            f(pal::DARK, 8, 10, 16, 12);
+            f(shirt, 9, 11, 14, 10);
+            let (l, r) = match leg { 1 => (1, -2), 2 => (-2, 1), _ => (0, 0) };
+            f(skin, 7, 14 + l, 2, 5);
+            f(skin, 23, 14 + r, 2, 5);
+        }
         // head
         f(pal::DARK, 9, -2, 14, 13);
         f(skin, 10, -1, 12, 11);
@@ -481,7 +523,7 @@ impl App {
         let rh = ch + 10;
         let (x, y) = self.dialog(470, 9 * rh + 2 * ch + 60, "Wardrobe");
         ui.bevel(b, x + 14, y + 6, 76, 76, false, 0x3c9a44);
-        self.draw_avatar(x + 36, y + 34, self.look, self.sprite.as_deref(), &self.me, 0, false);
+        self.draw_avatar(x + 36, y + 34, self.look, self.sprite.as_deref(), &self.me, 0, 0);
         let l = self.look;
         let shirt = if l.shirt == 0 { "your key's colour" } else { DYE_NAMES[l.shirt as usize - 1] };
         let skin = format!("tone {}", l.skin + 1);
@@ -621,24 +663,25 @@ impl App {
         }
         // people, drawn back to front
         let mut people: Vec<&Player> = s.players.values().filter(|p| !p.away && seen(p.x, p.y)).collect();
-        people.sort_by_key(|p| (p.y, p.id));
+        people.sort_by_key(|p| (s.at(p).1, p.id));
         let mut standing: Vec<&proto::furniture::Furn> = s.furniture.iter().filter(|f| seen(f.x, f.y) && !self.flat(f)).collect();
         standing.sort_by_key(|f| (self.foot(f), f.x));
         let mut standing = standing.into_iter().peekable();
         for p in &people {
             // furniture further back, or that this person sits on, first
-            while let Some(f) = standing.next_if(|f| self.foot(f) <= p.y || (f.y <= p.y && self.seated(s, p.x, p.y))) {
+            // and on their way they are in the row they have come nearest to
+            let row = (s.at(p).1 + TS / 2).div_euclid(TS);
+            while let Some(f) = standing.next_if(|f| self.foot(f) <= row || (f.y <= p.y && self.seated(s, p.x, p.y))) {
                 self.draw_piece(f, cx, cy);
             }
-            let (x, y) = (p.x * TS - cx, p.y * TS - cy - if self.seated(s, p.x, p.y) { 7 } else { 0 });
+            let (x, y) = self.stands(s, p, cx, cy);
             // a pet that is further back is drawn first
-            let behind = s.trail.get(&p.id).is_none_or(|t| t.1 <= p.y);
+            let behind = s.pet_at(p).1 <= s.at(p).1;
             if behind {
                 self.draw_pet(s, p, cx, cy);
             }
-            let (dir, at) = s.motion.get(&p.id).copied().unwrap_or((0, u32::MAX));
-            let walking = self.frame.wrapping_sub(at) < 2;
-            self.draw_avatar(x, y, p.look, p.sprite.as_deref(), &p.key, dir, walking && self.frame.is_multiple_of(2));
+            let (dir, leg) = s.motion.get(&p.id).map_or((0, 0), |m| (m.dir, m.leg(s.moment)));
+            self.draw_avatar(x, y, p.look, p.sprite.as_deref(), &p.key, dir, leg);
             if !behind {
                 self.draw_pet(s, p, cx, cy);
             }
@@ -662,7 +705,7 @@ impl App {
         self.draw_lines(s, cx, cy);
         // names last, so no wardrobe hides them
         for p in people {
-            let (x, y) = (p.x * TS - cx, p.y * TS - cy - if self.seated(s, p.x, p.y) { 7 } else { 0 });
+            let (x, y) = self.stands(s, p, cx, cy);
             // a star marks a friend, matched on their whole key
             let star = if self.friends.iter().any(|f| f.key == p.key) { "* " } else { "" };
             let label = format!("{star}{}", p.name);

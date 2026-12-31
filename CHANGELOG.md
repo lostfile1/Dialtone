@@ -1,5 +1,15 @@
 # What's new
 
+## 0.17.1
+
+**Walking looks like walking.** People glide from tile to tile where they used to jump, and the view goes along
+smoothly. Both legs move now, arms swing against them, and from the side the legs swing too. Pets follow the same
+way. Pictures of your own move their feet.
+
+Holding an arrow key walks evenly, without the wait after the first step. A tap is still one step.
+
+Only the desktop is new; servers can stay on 0.17.0.
+
 ## 0.17.0
 
 **Several desktops.** The panel has numbered little screens: click one, or press Ctrl+Alt+Left or Right.

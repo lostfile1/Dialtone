@@ -242,7 +242,8 @@ impl App {
         for (id, (wx, wy)) in &self.out.lines {
             let Some(p) = s.players.get(id) else { continue };
             let bite = *id == s.you && self.out.bite.is_some();
-            let (x0, y0) = (p.x * TS - cx + 24, p.y * TS - cy + 2);
+            let (px, py) = self.stands(s, p, cx, cy);
+            let (x0, y0) = (px + 24, py + 2);
             let bob = if bite { [0, 5, 2, 6][(self.frame % 4) as usize] } else { (self.frame / 4 % 2) as i32 };
             let (x1, y1) = (wx * TS - cx + 16, wy * TS - cy + 14 + bob);
             let _ = ui.conn.change_gc(ui.gc, &ChangeGCAux::new().foreground(0x6a4424).line_width(2));
@@ -253,14 +254,15 @@ impl App {
             ui.fill(b, 0xf0f0f0, x1 - 2, y1 + 1, 4, 3);
             ui.fill(b, 0xd83828, x1 - 2, y1 - 3, 4, 4);
             if bite {
-                ui.fill(b, pal::HOT, p.x * TS - cx + 14, p.y * TS - cy - 46, 5, 10);
-                ui.fill(b, pal::HOT, p.x * TS - cx + 14, p.y * TS - cy - 34, 5, 4);
+                ui.fill(b, pal::HOT, px + 14, py - 46, 5, 10);
+                ui.fill(b, pal::HOT, px + 14, py - 34, 5, 4);
             }
         }
         if let (Some((what, t)), Some(p)) = (self.out.got, s.players.get(&s.you)) {
             if t.elapsed() < Duration::from_millis(1800) {
                 let up = (t.elapsed().as_millis() / 60).min(14) as i32;
-                self.draw_icon(field::item_kind(what).unwrap_or(KIND_CROP), p.x * TS - cx + 10, p.y * TS - cy - 34 - up);
+                let (px, py) = self.stands(s, p, cx, cy);
+                self.draw_icon(field::item_kind(what).unwrap_or(KIND_CROP), px + 10, py - 34 - up);
             }
         }
     }
@@ -272,14 +274,17 @@ impl App {
         if l.pet == 0 {
             return;
         }
-        let (tx, ty) = s.trail.get(&p.id).copied().unwrap_or((p.x + 1, p.y));
-        let (_, at) = s.motion.get(&p.id).copied().unwrap_or((0, 0));
-        let still = self.frame.wrapping_sub(at);
-        let step = if still < 2 { (self.frame % 2) as usize } else if still > 160 { 2 } else { 0 };
-        let px = dtui::pet(l.pet as usize - 1, l.coat as usize, step, p.x > tx);
+        let ((tx, ty), (ax, ay)) = (s.pet_at(p), s.at(p));
+        let now = s.moment;
+        let step = match s.motion.get(&p.id) {
+            Some(m) if m.going(now) => (self.frame % 2) as usize,
+            Some(m) if m.still(now) < Duration::from_secs(24) => 0,
+            _ => 2,
+        };
+        let px = dtui::pet(l.pet as usize - 1, l.coat as usize, step, ax > tx);
         // right behind someone, it looks round them
-        let aside = if (tx, ty) == (p.x, p.y - 1) { 14 } else { 0 };
-        let (x, y) = (tx * TS - cx + aside, ty * TS - cy + 8);
+        let aside = if tx == ax && ty < ay { (ay - ty).min(TS) * 14 / TS } else { 0 };
+        let (x, y) = (tx - cx + aside, ty - cy + 8);
         self.ui.fill(self.buf, 0x1a3a22, x + 6, y + 21, 20, 3);
         for (i, row) in px.chunks(16).enumerate() {
             let mut c = 0;

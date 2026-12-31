@@ -27,6 +27,7 @@ mod stored;
 mod sky;
 mod tour;
 mod voice;
+mod walk;
 
 use dtnet::{Friend, Me};
 use dtui::{pal, Key, Res, Ui};
@@ -80,11 +81,8 @@ struct Session {
     /// may keep files on the server
     storage: bool,
     items: Vec<WorldItem>,
-    /// per player: which way they face (0 down, 1 left, 2 right, 3 up) and
-    /// the animation frame they last stepped on
-    motion: HashMap<u32, (u8, u32)>,
-    /// where each was before the last step: their pet is there now
-    trail: HashMap<u32, (i32, i32)>,
+    /// per player: how they get from tile to tile
+    motion: HashMap<u32, walk::Motion>,
     name: String,
     world_key: String,
     room: String,
@@ -110,6 +108,8 @@ struct Session {
     land: Option<HashMap<(i32, i32), Vec<u8>>>,
     houses: Vec<proto::homes::House>,
     last_step: Instant,
+    /// the time that is drawn: one for all, or they would tremble
+    moment: Instant,
 }
 
 enum Screen {
@@ -267,8 +267,8 @@ fn connect(addr: &str, expect: Option<&str>, ident: &Identity, me: &Me) -> Resul
     });
     let name = clean_text(&name, 40);
     let s = Session {
-        link: Outbox { out: stream, sealer }, rx, you, ver, tool: tools::Tool::Brush, drag: None, can_build, staff: false, bans: false, ranks: false, storage: false, items, motion: HashMap::new(), trail: HashMap::new(), name, world_key, room, doors, tile_hash: tileset, w, h, tiles,
-        players: people(players), portals, furniture, blocked: Default::default(), build: false, brush: T_WALL, path: VecDeque::new(), land: None, houses: vec![], last_step: Instant::now(),
+        link: Outbox { out: stream, sealer }, rx, you, ver, tool: tools::Tool::Brush, drag: None, can_build, staff: false, bans: false, ranks: false, storage: false, items, motion: HashMap::new(), name, world_key, room, doors, tile_hash: tileset, w, h, tiles,
+        players: people(players), portals, furniture, blocked: Default::default(), build: false, brush: T_WALL, path: VecDeque::new(), land: None, houses: vec![], last_step: Instant::now(), moment: Instant::now(),
     };
     Ok((s, owner))
 }
@@ -352,7 +352,7 @@ fn main() -> Res<()> {
         return Ok(());
     }
     let (w, h) = (20 * TS, 13 * TS + ui.ch as i32 + 10);
-    let mask = EventMask::EXPOSURE | EventMask::KEY_PRESS | EventMask::BUTTON_PRESS | EventMask::BUTTON_RELEASE | EventMask::POINTER_MOTION | EventMask::STRUCTURE_NOTIFY;
+    let mask = EventMask::EXPOSURE | EventMask::KEY_PRESS | EventMask::KEY_RELEASE | EventMask::FOCUS_CHANGE | EventMask::BUTTON_PRESS | EventMask::BUTTON_RELEASE | EventMask::POINTER_MOTION | EventMask::STRUCTURE_NOTIFY;
     let win = ui.window(0, 0, w as u16, h as u16, pal::FACE, mask, false)?;
     let del = ui.setup_app(win, "Dialtone World Browser");
     if other == 0 {
@@ -402,6 +402,7 @@ fn main() -> Res<()> {
     let mut last_peek = Instant::now();
     let mut last_ping = Instant::now();
     let mut dirty = true;
+    let mut held = walk::Held::default();
     loop {
         while let Some(ev) = app.ui.conn.poll_for_event()? {
             dirty = true;
@@ -415,8 +416,14 @@ fn main() -> Res<()> {
                         app.game_key(k)
                     } else if e.event == app.desk.win {
                         app.desk_key(k, st & 1 != 0, st & 4 != 0, e.time)
+                    } else if e.event == app.win && app.on_foot() && matches!(k, Key::Left | Key::Right | Key::Up | Key::Down) {
+                        if held.down(e.detail, k.clone(), Instant::now()) {
+                            app.key(k, st & 4 != 0)
+                        }
                     } else { app.key(k, st & 4 != 0) }
                 }
+                Event::KeyRelease(e) if e.event == app.win => held.up(e.detail, Instant::now()),
+                Event::FocusOut(e) if e.event == app.win => held.clear(),
                 Event::ButtonPress(e) if e.event == app.games.win => {
                     if e.detail == 1 {
                         app.game_click(e.event_x as i32, e.event_y as i32)
@@ -508,6 +515,11 @@ fn main() -> Res<()> {
         dirty |= app.mind_chat();
         dirty |= app.pump();
         dirty |= app.hear();
+        if !app.on_foot() {
+            held.clear();
+        } else if let Some(k) = held.step(Instant::now()) {
+            app.key(k, false);
+        }
         app.walk();
         app.mind_outside();
         app.mind_page();
@@ -548,10 +560,14 @@ fn main() -> Res<()> {
                 app.frame = app.frame.wrapping_add(1);
                 dirty = true;
             }
+            dirty |= app.anyone_going() && last.elapsed() > Duration::from_millis(25);
             dirty |= app.falling() && last.elapsed() > Duration::from_millis(60);
         }
         if dirty {
             last = Instant::now();
+            if let Screen::World(s) = &mut app.screen {
+                s.moment = last;
+            }
             app.prepare_furniture();
             app.prepare_pictures();
             app.draw();
@@ -927,7 +943,6 @@ impl App {
 
     /// One message. Returns a portal if we just stepped on it.
     fn take_in(&mut self, m: S2C) -> Option<Portal> {
-        let frame = self.frame;
         let talk = self.talk_window();
         let Screen::World(s) = &mut self.screen else { return None };
         match m {
@@ -946,11 +961,8 @@ impl App {
             }
             S2C::Move { id, x, y } => {
                 if let Some(p) = s.players.get_mut(&id) {
-                    let dir = if x < p.x { 1 } else if x > p.x { 2 } else if y < p.y { 3 } else { 0 };
-                    s.motion.insert(id, (dir, frame));
-                    if (p.x, p.y) != (x, y) {
-                        s.trail.insert(id, (p.x, p.y));
-                    }
+                    let m = walk::Motion::step(s.motion.get(&id), (p.x, p.y), (x, y), Instant::now());
+                    s.motion.insert(id, m);
                     p.x = x;
                     p.y = y;
                 }
@@ -973,7 +985,6 @@ impl App {
                     s.path.clear();
                     s.drag = None;
                     s.motion.clear();
-                    s.trail.clear();
                     self.furnish.carry = None;
                     self.wired = Default::default();
                     self.furniture_changed();
@@ -1539,13 +1550,25 @@ impl App {
         self.h - self.ui.ch as i32 - 10
     }
 
+    /// Nothing is open that the arrow keys are for.
+    fn on_foot(&self) -> bool {
+        matches!(self.screen, Screen::World(_)) && self.overlay == Overlay::None
+    }
+    /// Is somebody we can see between two tiles?
+    fn anyone_going(&self) -> bool {
+        let Screen::World(s) = &self.screen else { return false };
+        let ((cx, cy), now) = (self.camera(s), Instant::now());
+        // one more look after they arrive, for them to stand still
+        s.motion.iter().filter(|m| m.1.still(now) < Duration::from_millis(60)).any(|m| s.players.get(m.0).is_some_and(|p| !p.away && self.in_view(p.x * TS - cx, p.y * TS - cy, 3 * TS, 3 * TS)))
+    }
+
     fn camera(&self, s: &Session) -> (i32, i32) {
-        let (px, py) = s.players.get(&s.you).map(|p| (p.x, p.y)).unwrap_or((s.w / 2, s.h / 2));
+        let (px, py) = s.players.get(&s.you).map(|p| s.at(p)).unwrap_or((s.w / 2 * TS, s.h / 2 * TS));
         // follow us, but don't show what lies beyond the edges; a room that
         // fits sits still in the middle
-        let along = |at: i32, size: i32, view: i32| if size <= view { (size - view) / 2 } else { (at * TS + TS / 2 - view / 2).clamp(0, size - view) };
+        let along = |at: i32, size: i32, view: i32| if size <= view { (size - view) / 2 } else { (at + TS / 2 - view / 2).clamp(0, size - view) };
         if s.land.is_some() {
-            return (px * TS + TS / 2 - self.w / 2, py * TS + TS / 2 - (self.map_h() - self.tour_room()) / 2);
+            return (px + TS / 2 - self.w / 2, py + TS / 2 - (self.map_h() - self.tour_room()) / 2);
         }
         (along(px, s.w * TS, self.w), along(py, s.h * TS, self.map_h() - self.tour_room()))
     }
