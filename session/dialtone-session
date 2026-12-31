@@ -15,22 +15,38 @@ fi
 if [ -z "${DIALTONE_WINDOW:-}" ] && command -v dbus-update-activation-environment >/dev/null 2>&1; then
     dbus-update-activation-environment --systemd DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP >/dev/null 2>&1
 fi
-dtwm &
+# What goes wrong in one of them must not take a part of the desktop away:
+# one that ends by a fault (101) is started again, a few times.
+keep() {
+    trap 'kill "$P" 2>/dev/null; exit' TERM INT HUP
+    for _ in 1 2 3 4 5 6; do
+        "$@" &
+        P=$!
+        wait "$P"
+        [ $? -eq 101 ] || exit
+        sleep 0.5
+    done
+}
+keep dtwm &
 WM=$!
 sleep 0.3
-dtdesk &
+keep dtdesk &
 DESK=$!
 dtworld &
 WORLD=$!
-dtsync &
+keep dtsync &
 SYNC=$!
-dtwidgets &
+keep dtwidgets &
 WIDGETS=$!
-dtclip --watch &
+keep dtclip --watch &
 CLIPS=$!
 dtsaver &
 SAVER=$!
 # what is to start at login, once there is a panel for its icons
 dtopen --at-login &
-dtpanel
+for _ in 1 2 3 4 5 6; do
+    dtpanel
+    [ $? -eq 101 ] || break
+    sleep 0.5
+done
 kill $CLIPS $SAVER $WIDGETS $SYNC $WORLD $DESK $WM 2>/dev/null

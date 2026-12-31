@@ -1,5 +1,12 @@
 # What's new
 
+## 0.17.3
+
+Taking one shortcut off the desktop could make all of them disappear. They weren't gone: the desktop had
+stopped, and showed them again after the next login. Only the one you choose goes now.
+
+If a part of the desktop does stop by a fault, it starts again by itself.
+
 ## 0.17.2
 
 In **Add a Shortcut**, the last icons were under the buttons. They have rows of their own now, as many as the

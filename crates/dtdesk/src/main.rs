@@ -230,7 +230,7 @@ impl Desk {
     fn draw(&self, k: usize) {
         let ui = &self.ui;
         let icon = &self.icons[k];
-        let s = &self.all[icon.i];
+        let Some(s) = self.all.get(icon.i) else { return };
         let bg = ui.theme.desk;
         let _ = ui.conn.clear_area(false, icon.win, 0, 0, 0, 0);
         let (dx, dy) = ((ICON_W - 32) / 2, 4);
@@ -340,11 +340,13 @@ impl Desk {
         }
     }
 
-    /// Save, and let the panel (and this program) read it again.
-    fn keep(&self) {
+    /// Save, and let the panel read it again. The icons here are made anew
+    /// at once: each knows its shortcut by where it is in the list.
+    fn keep(&mut self) {
         if let Err(e) = dtlaunch::save(&self.all) {
             self.ui.notify("Shortcuts", &format!("Could not save: {e}"), dtui::Go::Nowhere);
         }
+        self.reload();
         self.ui.announce_settings();
     }
 
