@@ -144,7 +144,9 @@ fn main() -> Res<()> {
     let mut lately = Instant::now();
     while !a.done {
         let mut dirty = a.hear(&said);
-        while let Some(ev) = a.ui.conn.poll_for_event()? {
+        // with the last tab gone there is nothing left to draw or to ask
+        while !a.done {
+            let Some(ev) = a.ui.conn.poll_for_event()? else { break };
             if a.ui.settings_changed(&ev) {
                 a.new_look();
                 dirty = true;
@@ -195,6 +197,9 @@ fn main() -> Res<()> {
                 }
                 _ => {}
             }
+        }
+        if a.done {
+            break;
         }
         if dirty {
             lately = Instant::now();

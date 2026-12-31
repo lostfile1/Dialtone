@@ -2,6 +2,11 @@
 
 ## 0.17.2
 
+In **Add a Shortcut**, the last icons were under the buttons. They have rows of their own now, as many as the
+window needs.
+
+The terminal no longer writes an error when its last tab is closed.
+
 The light you carry in the dark, and the clearing around you in fog, go along smoothly when you walk. In 0.17.1 they
 jumped from tile to tile, and the dark flickered over you.
 
