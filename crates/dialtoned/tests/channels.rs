@@ -32,6 +32,12 @@ impl World {
     }
     /// Stop it, change its file, and start it again.
     fn changed(&mut self, owner: &Identity, f: impl Fn(&mut serde_json::Value)) {
+        // stopped in its first moments it has not written anything yet
+        let t = Instant::now();
+        while !self.1.join("world.json").exists() {
+            assert!(t.elapsed() < Duration::from_secs(60));
+            std::thread::sleep(Duration::from_millis(50));
+        }
         let _ = Command::new("kill").arg(self.0.id().to_string()).status();
         let _ = self.0.wait();
         let p = self.1.join("world.json");
