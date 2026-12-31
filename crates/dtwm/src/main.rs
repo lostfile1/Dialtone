@@ -9,8 +9,13 @@
 //! Ctrl+Alt+T terminal, Ctrl+Alt+W world browser,
 //! Ctrl+Alt+F files, Ctrl+Alt+M mail,
 //! Ctrl+Alt+A add a shortcut, Ctrl+Alt+D show the desktop,
-//! Ctrl+Alt+L lock the screen.
+//! Ctrl+Alt+L lock the screen, Ctrl+Alt and an arrow or a number another
+//! desktop, with Shift to take the window along; Windows key and an arrow a
+//! part of the screen.
 
+mod desks;
+
+use desks::{Part, Way};
 use dtui::{Area, pal, Bars, Res, Theme, Ui, PANEL_H};
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::*;
@@ -29,7 +34,11 @@ struct Client {
     w: i32,
     h: i32,
     title: String,
+    /// it has a part of the screen: which, and where it was before
     saved: Option<(i32, i32, i32, i32)>,
+    part: Part,
+    /// none for one that is on every desktop
+    desk: Option<usize>,
     hidden: bool,
     /// all of a screen is its own, without a frame: where it was before
     full: Option<(i32, i32, i32, i32)>,
@@ -74,6 +83,21 @@ struct Wm {
     keys: Vec<(u8, u16, Action)>,
     /// how terminals look
     term: dtui::Term,
+    map: dtui::Keymap,
+    desks: usize,
+    desk: usize,
+    /// what was in use on each
+    last: Vec<Option<Window>>,
+    a_desks: Atom,
+    a_desk: Atom,
+    a_wm_desk: Atom,
+    /// may windows be dragged to an edge?
+    snaps: bool,
+    hinted: Option<(Part, Area)>,
+    lines: Vec<Window>,
+    /// where the window was when it was taken up
+    lifted_from: Option<(i32, i32)>,
+    menu: Option<desks::Menu>,
 }
 
 #[derive(Clone, Copy)]
@@ -85,6 +109,10 @@ enum Action {
     Maximize,
     Full,
     Run(&'static str),
+    Desk(usize),
+    Step(i32, bool),
+    Arrow(Way),
+    Menu,
     Terminal,
 }
 
@@ -107,7 +135,9 @@ fn main() -> Res<()> {
     let km = ui.keymap()?;
     let mut keys = vec![];
     let (alt, both) = (ModMask::M1, ModMask::M1 | ModMask::CONTROL);
-    for (sym, with, action) in [
+    let along = both | ModMask::SHIFT;
+    let numbers = (0..desks::DESKS_MAX).map(|n| (0x31 + n as u32, both, Action::Desk(n)));
+    for (sym, with, action) in numbers.chain([
         (0xff09, alt, Action::Next),
         (0xffc1, alt, Action::Close),
         (0xffc6, alt, Action::Minimize),
@@ -123,7 +153,18 @@ fn main() -> Res<()> {
         (0xff61, ModMask::from(0u16), Action::Run("dtshot")),
         (0xff61, alt, Action::Run("dtshot --window")),
         (0xff61, ModMask::SHIFT, Action::Run("dtshot --part")),
-    ] {
+        (0x20, alt, Action::Menu),
+        (0xff51, both, Action::Step(-1, false)),
+        (0xff53, both, Action::Step(1, false)),
+        (0xff51, along, Action::Step(-1, true)),
+        (0xff53, along, Action::Step(1, true)),
+        (0xff51, ModMask::M4, Action::Arrow(Way::Left)),
+        (0xff53, ModMask::M4, Action::Arrow(Way::Right)),
+        (0xff52, ModMask::M4, Action::Arrow(Way::Up)),
+        (0xff54, ModMask::M4, Action::Arrow(Way::Down)),
+        (0x76, ModMask::M4, Action::Run("dtclip")),
+        (0xff1b, ModMask::CONTROL | ModMask::SHIFT, Action::Run("dttop")),
+    ]) {
         let Some(code) = km.keycode_for(sym) else { continue };
         // also with Caps Lock / Num Lock on
         for extra in [ModMask::from(0u16), ModMask::LOCK, ModMask::M2, ModMask::LOCK | ModMask::M2] {
@@ -133,7 +174,23 @@ fn main() -> Res<()> {
     }
 
     let term = dtui::Term::load(&ui.theme);
+    let desks = desks::how_many();
+    let a_desk = ui.atom("_NET_CURRENT_DESKTOP");
+    // we may have begun again
+    let desk = ui.conn.get_property(false, ui.root, a_desk, AtomEnum::CARDINAL, 0, 1)?.reply()?.value32().and_then(|mut v| v.next()).map_or(0, |d| d as usize).min(desks - 1);
     let mut wm = Wm {
+        a_desks: ui.atom("_NET_NUMBER_OF_DESKTOPS"),
+        a_desk,
+        a_wm_desk: ui.atom("_NET_WM_DESKTOP"),
+        map: km,
+        desks,
+        desk,
+        last: vec![None; desks::DESKS_MAX],
+        snaps: dtui::setting("snap").as_deref() != Some("off"),
+        hinted: None,
+        lines: vec![],
+        lifted_from: None,
+        menu: None,
         a_minimize: ui.atom("_DT_MINIMIZE"),
         a_minimized: ui.atom("_DT_MINIMIZED"),
         a_reload: ui.atom("_DT_RELOAD"),
@@ -225,11 +282,9 @@ impl Wm {
             c.change_property32(PropMode::REPLACE, w, check, AtomEnum::WINDOW, &[me])?;
         }
         c.change_property8(PropMode::REPLACE, me, self.a_net_name, self.a_utf8, b"dtwm")?;
-        let can = [self.ui.atom("_NET_SUPPORTED"), check, self.a_net_name, self.a_client_list, self.a_active, self.a_close, self.a_state, self.a_full, self.a_maxv, self.a_maxh, self.a_away, self.a_extents, self.a_room];
+        let can = [self.ui.atom("_NET_SUPPORTED"), check, self.a_net_name, self.a_client_list, self.a_active, self.a_close, self.a_state, self.a_full, self.a_maxv, self.a_maxh, self.a_away, self.a_extents, self.a_room, self.a_desks, self.a_desk, self.a_wm_desk];
         c.change_property32(PropMode::REPLACE, root, can[0], AtomEnum::ATOM, &can[1..])?;
-        for (name, n) in [("_NET_NUMBER_OF_DESKTOPS", 1), ("_NET_CURRENT_DESKTOP", 0)] {
-            c.change_property32(PropMode::REPLACE, root, self.ui.atom(name), AtomEnum::CARDINAL, &[n])?;
-        }
+        self.say_desks();
         self.say_room();
         Ok(())
     }
@@ -245,7 +300,7 @@ impl Wm {
         if c.full.is_some() {
             v.push(self.a_full);
         }
-        if c.saved.is_some() {
+        if c.saved.is_some() && c.part == Part::All {
             v.extend([self.a_maxv, self.a_maxh]);
         }
         if c.hidden {
@@ -276,10 +331,10 @@ impl Wm {
                 (c.x, c.y, c.w, c.h) = (s.x, s.y, s.w, s.h);
             }
         }
-        self.drag = Drag::None;
+        self.drop_drag();
         self.say_state(i);
         // the panel hears of it before it is covered, or it would come up again
-        if !self.clients[i].hidden {
+        if self.seen(i) {
             self.focus(i);
         }
         self.apply(i);
@@ -302,6 +357,9 @@ impl Wm {
             }
             self.ui.fill_the_window();
             return self.screens_moved();
+        }
+        if self.menu_event(&ev) {
+            return;
         }
         match ev {
             Event::MapRequest(e) => self.manage(e.window),
@@ -331,6 +389,8 @@ impl Wm {
                     let old = self.ui.theme;
                     self.ui.theme = Theme::load();
                     self.terminals();
+                    self.snaps = dtui::setting("snap").as_deref() != Some("off");
+                    self.count_desks();
                     // the desktop itself is looked after by dtdesk
                     dtwall::cursor::put_on(&self.ui);
                     if old.top != self.ui.theme.top {
@@ -343,7 +403,7 @@ impl Wm {
                 }
             }
             Event::KeyPress(e) => {
-                let with = u16::from(e.state) & u16::from(ModMask::M1 | ModMask::CONTROL | ModMask::SHIFT);
+                let with = u16::from(e.state) & u16::from(ModMask::M1 | ModMask::CONTROL | ModMask::SHIFT | ModMask::M4);
                 if let Some(&(_, _, action)) = self.keys.iter().find(|k| k.0 == e.detail && k.1 == with) {
                     self.action(action);
                 }
@@ -364,7 +424,14 @@ impl Wm {
             }
             Event::ButtonPress(e) => self.press(e),
             Event::MotionNotify(e) => self.motion(e.root_x as i32, e.root_y as i32),
-            Event::ButtonRelease(_) => self.drag = Drag::None,
+            Event::ButtonRelease(_) => self.let_go(),
+            Event::ClientMessage(e) if e.type_ == self.a_desk => self.go_to(e.data.as_data32()[0] as usize),
+            Event::ClientMessage(e) if e.type_ == self.a_wm_desk => {
+                let d = e.data.as_data32()[0];
+                if let Some(i) = self.by_win(e.window).filter(|_| d == u32::MAX || (d as usize) < self.desks) {
+                    self.send_to(i, (d != u32::MAX).then_some(d as usize));
+                }
+            }
             Event::ClientMessage(e) if e.type_ == self.a_active => {
                 if let Some(i) = self.by_win(e.window) {
                     self.focus(i);
@@ -387,7 +454,7 @@ impl Wm {
                 if d[1..3].contains(&self.a_full) {
                     self.set_full(i, want(self.clients[i].full.is_some()));
                 }
-                if (d[1..3].contains(&self.a_maxv) || d[1..3].contains(&self.a_maxh)) && want(self.clients[i].saved.is_some()) != self.clients[i].saved.is_some() {
+                if (d[1..3].contains(&self.a_maxv) || d[1..3].contains(&self.a_maxh)) && want(self.filled(i)) != self.filled(i) {
                     self.toggle_max(i);
                 }
             }
@@ -458,13 +525,18 @@ impl Wm {
             let _ = c.grab_button(false, win, EventMask::BUTTON_PRESS, GrabMode::SYNC, GrabMode::ASYNC, x11rb::NONE, x11rb::NONE, b, ModMask::ANY);
         }
         let _ = c.map_window(win);
-        let _ = c.map_window(frame);
         let title = self.title_of(win);
-        self.clients.push(Client { win, frame, x, y, w, h, title, saved: None, hidden: false, full: None });
+        // those that were open before we began stay on their desktops
+        let desk = if self.quiet { self.wish_of(win) } else { Some(self.desk) };
+        self.clients.push(Client { win, frame, x, y, w, h, title, saved: None, part: Part::All, desk, hidden: false, full: None });
         let i = self.clients.len() - 1;
+        self.say_desk_of(i);
         self.say_state(i);
         self.notify(i);
-        self.focus(i);
+        if self.on_this(i) {
+            let _ = self.ui.conn.map_window(frame);
+            self.focus(i);
+        }
         if max {
             self.toggle_max(i);
         }
@@ -477,6 +549,9 @@ impl Wm {
     }
 
     fn unmanage(&mut self, i: usize, reparent: bool) {
+        if self.menu.is_some() {
+            self.close_menu();
+        }
         let c = self.clients.remove(i);
         dtchime::play(dtchime::On::Close);
         if reparent {
@@ -488,7 +563,7 @@ impl Wm {
         let _ = self.ui.conn.destroy_window(c.frame);
         if self.active == Some(c.win) {
             self.active = None;
-            if let Some(j) = self.clients.iter().rposition(|c| !c.hidden) {
+            if let Some(j) = self.topmost() {
                 self.focus(j);
                 return;
             }
@@ -498,6 +573,14 @@ impl Wm {
     }
 
     fn focus(&mut self, i: usize) {
+        // what is wanted may be on another desktop
+        if !self.on_this(i) {
+            let d = self.clients[i].desk.unwrap_or(self.desk);
+            self.clients[i].hidden &= false;
+            self.say_state(i);
+            self.last[d] = Some(self.clients[i].win);
+            return self.go_to(d);
+        }
         let old = self.active;
         let win = self.clients[i].win;
         if self.clients[i].hidden {
@@ -591,7 +674,13 @@ impl Wm {
             return;
         }
         let Some(i) = self.by_frame(e.event) else { return };
+        if matches!(e.detail, 4 | 5) {
+            return;
+        }
         self.focus(i);
+        if e.detail == 3 {
+            return self.open_menu(i, e.root_x as i32, e.root_y as i32);
+        }
         let c = &self.clients[i];
         let (fx, fy) = (e.event_x as i32, e.event_y as i32);
         let (fw, fh) = (c.w + 2 * B, c.h + T + 2 * B);
@@ -607,6 +696,7 @@ impl Wm {
         } else if fx >= fw - 18 && fy >= fh - 18 {
             self.drag = Drag::Resize { frame, sx: e.root_x as i32, sy: e.root_y as i32, w: c.w, h: c.h };
         } else {
+            self.lifted_from = c.saved.is_none().then_some((c.x, c.y));
             self.drag = Drag::Move { frame, dx: e.root_x as i32 - c.x, dy: e.root_y as i32 - c.y };
         }
     }
@@ -615,16 +705,27 @@ impl Wm {
         match self.drag {
             Drag::Move { frame, dx, dy } => {
                 if let Some(i) = self.by_frame(frame) {
+                    // one that has a part of the screen gets its size back,
+                    // once it is clear that it is being moved
+                    let c = &self.clients[i];
+                    if let Some((.., w, _)) = c.saved {
+                        if (rx - dx - c.x).abs().max((ry - dy - c.y).abs()) < 8 {
+                            return;
+                        }
+                        let dx = (rx - c.x) * (w + 2 * B) / (c.w + 2 * B);
+                        let at = (rx - dx, c.y);
+                        self.clients[i].saved = self.clients[i].saved.map(|s| (at.0, at.1, s.2, s.3));
+                        self.free_again(i);
+                        self.drag = Drag::Move { frame, dx, dy };
+                        return self.motion(rx, ry);
+                    }
                     let room = self.ui.free(self.ui.screen_at(rx, ry));
                     let c = &mut self.clients[i];
                     c.x = rx - dx;
                     c.y = (ry - dy).clamp(room.y, room.bottom() - T);
-                    let was = c.saved.take().is_some();
                     let _ = self.ui.conn.configure_window(frame, &ConfigureWindowAux::new().x(c.x).y(c.y));
                     self.notify(i);
-                    if was {
-                        self.say_state(i);
-                    }
+                    self.hint(rx, ry);
                 }
             }
             Drag::Resize { frame, sx, sy, w, h } => {
@@ -647,10 +748,12 @@ impl Wm {
     fn minimize(&mut self, i: usize) {
         self.clients[i].hidden = true;
         self.say_state(i);
-        let _ = self.ui.conn.unmap_window(self.clients[i].frame);
+        if self.on_this(i) {
+            let _ = self.ui.conn.unmap_window(self.clients[i].frame);
+        }
         if self.active == Some(self.clients[i].win) {
             self.active = None;
-            match self.clients.iter().rposition(|c| !c.hidden) {
+            match self.topmost() {
                 Some(j) => return self.focus(j),
                 None => {
                     let _ = self.ui.conn.set_input_focus(InputFocus::POINTER_ROOT, self.ui.root, x11rb::CURRENT_TIME);
@@ -667,8 +770,9 @@ impl Wm {
             (Action::Terminal, _) => dtui::spawn(&self.ui.theme.terminal()),
             (Action::ShowDesktop, _) => {
                 // tuck everything away, or if it all is already, bring back
-                let all_hidden = self.clients.iter().all(|c| c.hidden);
-                for i in 0..self.clients.len() {
+                let here: Vec<usize> = (0..self.clients.len()).filter(|i| self.on_this(*i)).collect();
+                let all_hidden = here.iter().all(|i| self.clients[*i].hidden);
+                for i in here {
                     if all_hidden {
                         self.focus(i);
                     } else if !self.clients[i].hidden {
@@ -680,9 +784,16 @@ impl Wm {
                 // cycle through windows in the order they were opened
                 let n = self.clients.len();
                 let start = cur.map(|i| i + 1).unwrap_or(0);
-                if let Some(j) = (0..n).map(|k| (start + k) % n).find(|j| Some(*j) != cur) {
+                if let Some(j) = (0..n).map(|k| (start + k) % n).find(|j| Some(*j) != cur && self.on_this(*j)) {
                     self.focus(j);
                 }
+            }
+            (Action::Desk(n), _) => self.go_to(n),
+            (Action::Step(by, along), _) => self.step(by, along),
+            (Action::Arrow(w), Some(i)) => self.arrow(i, w),
+            (Action::Menu, Some(i)) => {
+                let c = &self.clients[i];
+                self.open_menu(i, c.x + B, c.y + T);
             }
             (Action::Close, Some(i)) => self.close(self.clients[i].win),
             (Action::Minimize, Some(i)) => self.minimize(i),
@@ -708,6 +819,8 @@ impl Wm {
             c.y = (c.y + by).clamp(top, top + room - T);
             if let Some(s) = &mut c.saved {
                 s.1 = (s.1 + by).max(top);
+                let a = c.part.of(self.ui.free(main));
+                (c.y, c.h) = (a.y, a.h - T - 2 * B);
             }
             self.apply(i);
         }
@@ -730,7 +843,8 @@ impl Wm {
             let c = &mut self.clients[i];
             let was = (c.x, c.y, c.w, c.h);
             if c.saved.is_some() {
-                (c.x, c.y, c.w, c.h) = (room.x, room.y, room.w - 2 * B, room.h - T - 2 * B);
+                let a = c.part.of(room);
+                (c.x, c.y, c.w, c.h) = (a.x, a.y, a.w - 2 * B, a.h - T - 2 * B);
             } else {
                 (c.w, c.h) = (c.w.min(room.w - 2 * B).max(80), c.h.min(room.h - T - 2 * B).max(60));
                 (c.x, c.y) = room.hold(c.x, c.y, c.w + 2 * B, c.h + T + 2 * B);
@@ -777,22 +891,15 @@ impl Wm {
         }
     }
 
+    fn filled(&self, i: usize) -> bool {
+        self.clients[i].saved.is_some() && self.clients[i].part == Part::All
+    }
     fn toggle_max(&mut self, i: usize) {
-        let c = &self.clients[i];
-        if c.full.is_some() {
-            return;
-        }
-        let room = self.ui.free(self.ui.screen_at(c.x + c.w / 2, c.y + c.h / 2));
-        let c = &mut self.clients[i];
-        if let Some((x, y, w, h)) = c.saved.take() {
-            (c.x, c.y, c.w, c.h) = (x, y, w, h);
+        if self.filled(i) {
+            self.free_again(i);
         } else {
-            c.saved = Some((c.x, c.y, c.w, c.h));
-            (c.x, c.y, c.w, c.h) = (room.x, room.y, room.w - 2 * B, room.h - T - 2 * B);
+            self.put_in(i, Part::All);
         }
-        self.say_state(i);
-        self.apply(i);
-        self.draw(i);
     }
 
     fn close(&self, win: Window) {

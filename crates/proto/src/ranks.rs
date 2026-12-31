@@ -28,13 +28,14 @@ pub fn prefix(s: &str) -> String {
 }
 
 /// A word for each thing one can be allowed, and what it means.
-pub const MAY: [(&str, &str); 13] = [
+pub const MAY: [(&str, &str); 14] = [
     ("outside", "change the world outside"),
     ("rooms", "build in the world's own rooms"),
     ("places", "make rooms, places and portals"),
     ("home", "make a home"),
     ("files", "drop files anywhere"),
     ("storage", "keep files on the server"),
+    ("clubs", "start clubs"),
     ("items", "make items to take"),
     ("sky", "set the time and weather"),
     ("warp", "go anywhere at once"),

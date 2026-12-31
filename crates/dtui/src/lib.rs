@@ -316,6 +316,13 @@ impl Ui {
         }
     }
 
+    /// Is a character in the desktop's font?
+    pub fn has_letter(&self, c: char) -> bool {
+        match &self.glyphs {
+            Some(g) => g.get(c as usize).copied().unwrap_or(false),
+            None => (' '..='~').contains(&c) || ('\u{a0}'..='\u{ff}').contains(&c),
+        }
+    }
     pub fn text_w(&self, s: &str) -> i32 {
         s.chars().count() as i32 * self.cw as i32
     }
@@ -445,6 +452,7 @@ pub enum Key {
     End,
     Delete,
     PageDown,
+    Insert,
     F(u8),
     Other,
 }
@@ -521,6 +529,7 @@ impl Keymap {
             0xffff | 0xff9f => Key::Delete,
             0xff55 | 0xff9a => Key::PageUp,
             0xff56 | 0xff9b => Key::PageDown,
+            0xff63 | 0xff9e => Key::Insert,
             0xffbe..=0xffc9 => Key::F((sym - 0xffbd) as u8),
             _ => Key::Other,
         }

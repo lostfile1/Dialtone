@@ -18,11 +18,22 @@ pub struct Channel {
     read: Vec<String>,
     #[serde(default)]
     lines: VecDeque<Word>,
+    /// of the club with the same name: only its members see it
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub club: bool,
+}
+impl Channel {
+    pub fn of_club(name: &str, topic: &str) -> Channel {
+        Channel { name: name.into(), topic: topic.into(), write: vec![], read: vec![], lines: VecDeque::new(), club: true }
+    }
+    pub fn set_topic(&mut self, t: String) {
+        self.topic = t;
+    }
 }
 
 /// What a new world begins with, and one from before there were any.
 pub fn first() -> Vec<Channel> {
-    [("general", "Anything at all"), ("help", "Ask, and answer"), ("trading", "What you have, and what you look for")].map(|(n, t)| Channel { name: n.into(), topic: t.into(), write: vec![], read: vec![], lines: VecDeque::new() }).to_vec()
+    [("general", "Anything at all"), ("help", "Ask, and answer"), ("trading", "What you have, and what you look for")].map(|(n, t)| Channel { name: n.into(), topic: t.into(), write: vec![], read: vec![], lines: VecDeque::new(), club: false }).to_vec()
 }
 
 fn those(ranks: &[String]) -> String {
@@ -33,8 +44,11 @@ impl State {
     fn one_of(&self, key: &str, ranks: &[String]) -> bool {
         ranks.is_empty() || self.is_owner(key) || self.ranks_of(key).iter().any(|r| ranks.contains(r))
     }
+    fn sees(&self, key: &str, c: &Channel) -> bool {
+        if c.club { self.world.clubs.rank(&c.name, key) > 0 } else { self.one_of(key, &c.read) }
+    }
     pub fn channel_list(&self, key: &str) -> Vec<Chan> {
-        self.world.channels.iter().filter(|c| self.one_of(key, &c.read)).map(|c| Chan { name: c.name.clone(), topic: c.topic.clone(), write: self.one_of(key, &c.write), last: c.lines.back().map_or(0, |l| l.n) }).collect()
+        self.world.channels.iter().filter(|c| self.sees(key, c)).map(|c| Chan { name: c.name.clone(), topic: c.topic.clone(), write: self.one_of(key, &c.write), last: c.lines.back().map_or(0, |l| l.n) }).collect()
     }
     pub fn show_channels(&self, id: u32) {
         let c = &self.clients[&id];
@@ -50,7 +64,7 @@ impl State {
     }
     /// The channel, if this person can see it.
     fn channel(&self, key: &str, name: &str) -> Option<usize> {
-        self.world.channels.iter().position(|c| c.name.eq_ignore_ascii_case(name) && self.one_of(key, &c.read))
+        self.world.channels.iter().position(|c| c.name.eq_ignore_ascii_case(name) && self.sees(key, c))
     }
     pub fn channel_lines(&self, key: &str, name: &str) -> Option<Vec<Word>> {
         self.channel(key, name).map(|i| self.world.channels[i].lines.iter().cloned().collect())
@@ -64,7 +78,7 @@ impl State {
     /// Those who hear a channel, whether in the world or on a phone.
     fn to_channel(&mut self, i: usize, m: &S2C) {
         let ch = self.world.channels[i].clone_head();
-        for c in self.clients.values().filter(|c| c.real >= 11 && self.one_of(&c.player.key, &ch.read)) {
+        for c in self.clients.values().filter(|c| c.real >= 11 && self.sees(&c.player.key, &ch)) {
             self.tell(c.player.id, m);
         }
     }
@@ -123,7 +137,7 @@ impl State {
     pub fn named_since(&self, key: &str, name: &str, since: u64) -> Vec<(String, Word)> {
         let nick = name.split('#').next().unwrap_or("").to_lowercase();
         let calls = |t: &str| t.to_lowercase().split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '-')).any(|w| w == nick);
-        let mut v: Vec<(String, Word)> = self.world.channels.iter().filter(|c| self.one_of(key, &c.read)).flat_map(|c| c.lines.iter().filter(|l| l.time > since && l.key != key && calls(&l.text)).map(|l| (c.name.clone(), l.clone()))).collect();
+        let mut v: Vec<(String, Word)> = self.world.channels.iter().filter(|c| self.sees(key, c)).flat_map(|c| c.lines.iter().filter(|l| l.time > since && l.key != key && calls(&l.text)).map(|l| (c.name.clone(), l.clone()))).collect();
         v.sort_by_key(|l| l.1.n);
         v.split_off(v.len().saturating_sub(5))
     }
@@ -134,7 +148,7 @@ impl State {
         let (verb, name, more) = (p.next().unwrap_or("").to_lowercase(), p.next().unwrap_or("").trim_start_matches('#').to_lowercase(), clean_text(p.next().unwrap_or("").trim(), 200));
         if verb.is_empty() {
             let runs = self.may(&key, "ranks");
-            let l: Vec<String> = self.world.channels.iter().filter(|c| self.one_of(&key, &c.read)).map(|c| format!("#{}{}{}{}", c.name, if c.topic.is_empty() { String::new() } else { format!(": {}", c.topic) }, if c.write.is_empty() { String::new() } else { format!(" (only {} can write)", those(&c.write)) }, if c.read.is_empty() { String::new() } else { format!(" (only {} see it)", those(&c.read)) })).collect();
+            let l: Vec<String> = self.world.channels.iter().filter(|c| self.sees(&key, c)).map(|c| format!("#{}{}{}{}", c.name, if c.topic.is_empty() { String::new() } else { format!(": {}", c.topic) }, if c.write.is_empty() { String::new() } else { format!(" (only {} can write)", those(&c.write)) }, if c.read.is_empty() { String::new() } else { format!(" (only {} see it)", those(&c.read)) })).collect();
             for t in &l {
                 self.info(id, t);
             }
@@ -146,18 +160,21 @@ impl State {
         let at = self.world.channels.iter().position(|c| c.name == name);
         if verb == "new" {
             let ok = (1..=16).contains(&name.chars().count()) && name.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_');
-            if !ok || at.is_some() {
+            if !ok || at.is_some() || self.world.clubs.there(&name) {
                 return self.info(id, "Give it a name of one word, up to 16 letters, that no other channel has.");
             }
-            if self.world.channels.len() >= CHANNELS_MAX {
+            if self.world.channels.iter().filter(|c| !c.club).count() >= CHANNELS_MAX {
                 return self.info(id, "There are as many channels as there can be.");
             }
-            self.world.channels.push(Channel { name: name.clone(), topic: more, write: vec![], read: vec![], lines: VecDeque::new() });
+            self.world.channels.push(Channel { name: name.clone(), topic: more, write: vec![], read: vec![], lines: VecDeque::new(), club: false });
             self.info(id, &format!("#{name} is there. /channel write {name} RANK lets only that rank write."));
             self.note_by(id, format!("made the channel #{name}"));
             return self.channels_changed();
         }
         let Some(i) = at else { return self.info(id, &format!("There is no channel called {name}. /channel lists them.")) };
+        if self.world.channels[i].club {
+            return self.info(id, &format!("#{name} belongs to the club {name}, and only its members see it. /club close {name} ends it."));
+        }
         let c = &mut self.world.channels[i];
         let said = match verb.as_str() {
             "remove" => {
@@ -207,7 +224,7 @@ impl State {
 
     /// What someone would find if they came in now. Nothing is used up.
     pub fn news_for(&self, key: &str, name: &str, since: u64) -> S2C {
-        let missed = self.world.places.values().filter(|h| h.owner == key).flat_map(|h| &h.news).filter(|n| n.0 > since).take(20).cloned().collect();
+        let missed = self.world.places.values().filter(|h| h.owner == key).flat_map(|h| &h.news).filter(|n| n.0 > since).take(20).chain(self.world.clubs.missed(key).iter().filter(|n| n.0 > since)).cloned().collect();
         S2C::News {
             inside: self.clients.values().any(|c| c.player.key == key && c.sock.is_some() && c.phone.is_none()),
             given: self.world.store.given_to(key),
@@ -221,6 +238,6 @@ impl State {
 impl Channel {
     /// Without its lines, which are many.
     fn clone_head(&self) -> Channel {
-        Channel { name: self.name.clone(), topic: String::new(), write: self.write.clone(), read: self.read.clone(), lines: VecDeque::new() }
+        Channel { name: self.name.clone(), topic: String::new(), write: self.write.clone(), read: self.read.clone(), lines: VecDeque::new(), club: self.club }
     }
 }

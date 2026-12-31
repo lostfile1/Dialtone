@@ -38,13 +38,16 @@ fn someone() -> (Identity, Identity) {
     let _ = std::fs::remove_file(p);
     two
 }
+#[track_caller]
 fn command(addr: &str, id: Identity, text: &str) {
     let mut w = dtnet::dial(addr, None, Duration::from_secs(5)).unwrap();
     dtnet::login(&mut w, addr, &id, &dtnet::Me { nick: "boss".into(), ..Default::default() }, false).unwrap();
     w.send(&C2S::Chat { text: text.into() }).unwrap();
+    let mut said = vec![];
     for _ in 0..200 {
-        if let S2C::Info { text } = w.recv().unwrap() {
-            if text.contains("now") {
+        if let S2C::Info { text } = w.recv().map_err(|e| format!("{e} {said:?}")).unwrap() {
+            said.push(text.clone());
+            if text.contains("now") || text.contains("no longer") {
                 return;
             }
         }
@@ -205,7 +208,9 @@ fn keeping_and_sharing() {
     let on = e.on_shelf(&shelf).ok().unwrap();
     assert!(!on.1 && fetch(&mut e, &on.0[0]).ok().unwrap() == data);
     // who doesn't build there can't add, and what they tried isn't kept
-    look(me_too);
+    let mut me_in = enter(&w.addr, me_too);
+    me_in.send(&C2S::Files { piece }).unwrap();
+    hear(&mut me_in, |m| matches!(m, S2C::Files { .. }).then_some(()));
     let n = m2(&mut m).len();
     assert!(not(m.put(&[], &base.join("b.txt"), &format!("{}/x.txt", shelf_dir(&shelf)), None, say)).contains("build"));
     assert_eq!(m2(&mut m).len(), n);
@@ -213,6 +218,29 @@ fn keeping_and_sharing() {
     boss_in.send(&C2S::Unplace { id: piece }).unwrap();
     hear(&mut boss_in, |m| matches!(m, S2C::Unplaced { .. }).then_some(()));
     assert!(not(e.on_shelf(&shelf)).contains("first"));
+
+    // a club has one of its own, for whoever is in it and as long as they are
+    boss_in.send(&C2S::Chat { text: "/club new owls".into() }).unwrap();
+    boss_in.send(&C2S::Clubs).unwrap();
+    let shelf = hear(&mut boss_in, |m| match m { S2C::Clubs { list, .. } => list.first().and_then(|c| c.shelf.clone()), _ => None });
+    o.put(&[], &base.join("a.bin"), &format!("{}/plan.bin", shelf_dir(&shelf)), None, say).ok().unwrap();
+    assert!(not(m.on_shelf(&shelf)).contains("first") && not(m.put(&[], &base.join("b.txt"), &format!("{}/x.txt", shelf_dir(&shelf)), None, say)).contains("build"));
+    command(&w.addr, Identity::load_or_create(&boss).unwrap(), "/club open owls");
+    me_in.send(&C2S::Chat { text: "/club join owls".into() }).unwrap();
+    hear(&mut me_in, |m| matches!(m, S2C::Info { text } if text.contains("You are in owls")).then_some(()));
+    let on = m.on_shelf(&shelf).ok().unwrap();
+    assert!(on.1 && on.0.len() == 1 && fetch(&mut m, &on.0[0]).ok().unwrap() == data);
+    assert!(m.shelf().ok().unwrap().room.shelves.contains(&(shelf.clone(), "club owls".into())));
+    m.put(&[], &base.join("b.txt"), &format!("{}/x.txt", shelf_dir(&shelf)), None, say).ok().unwrap();
+    assert_eq!(o.on_shelf(&shelf).ok().unwrap().0.len(), 2);
+    let theirs = on.0[0].clone();
+    assert!(not(m.take_down(&theirs.by, &theirs.meta.id, Some(shelf.clone()))).contains("officers"));
+    command(&w.addr, Identity::load_or_create(&boss).unwrap(), &format!("/club remove owls guest#{}", tag(&me_key)));
+    assert!(not(m.on_shelf(&shelf)).contains("first") && not(fetch(&mut m, &theirs)).contains("gone"));
+    assert_eq!(o.on_shelf(&shelf).ok().unwrap().0.len(), 1);
+    // it stays with whoever put it there
+    let ids = m2(&mut m).iter().filter(|k| k.meta.name.ends_with("x.txt")).map(|k| k.meta.id.clone()).collect();
+    m.remove(ids).ok().unwrap();
 
     // stopped half way: the rest goes later, also after the server started anew
     let mut n = 0;

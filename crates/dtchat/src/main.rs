@@ -1,6 +1,7 @@
 //! dtchat - the chat. It joins worlds by itself, only to talk, or shows what
 //! is said where the world browser is. Each world is a tab.
 
+mod clubs;
 mod own;
 
 use dtnet::talk::{self, FromChat, ToChat};
@@ -53,6 +54,10 @@ struct Tab {
     read: BTreeMap<String, u64>,
     /// we may take back what others said
     tidy: bool,
+    /// the clubs there, once we have asked, and whether we may start one
+    clubs: Option<(Vec<proto::clubs::Card>, bool)>,
+    /// what the world last answered
+    answer: String,
 }
 /// A channel here.
 struct Room {
@@ -68,7 +73,7 @@ enum Row {
 }
 impl Tab {
     fn new(name: String, key: String, addr: String, from: From) -> Tab {
-        Tab { name, key, addr, from, log: vec![], people: vec![], news: false, typed: String::new(), back: 0, heard: false, chans: vec![], chan: None, read: BTreeMap::new(), tidy: false }
+        Tab { name, key, addr, from, log: vec![], people: vec![], news: false, typed: String::new(), back: 0, heard: false, chans: vec![], chan: None, read: BTreeMap::new(), tidy: false, clubs: None, answer: String::new() }
     }
     fn say(&mut self, col: u32, text: String) {
         let text = match text.strip_prefix(talk::EARLIER) {
@@ -78,6 +83,7 @@ impl Tab {
         };
         // answers are wanted where the question was
         if col != pal::BLACK && col != pal::SHADE {
+            self.answer = text.clone();
             if let Some(r) = self.room() {
                 r.rows.push(Row::Note(col, text.clone()));
             }
@@ -155,6 +161,8 @@ struct App {
     taker: dtui::drag::Taker,
     /// where people's names are: x, y, width, key and name
     faces: Vec<(i32, i32, i32, String, String)>,
+    /// the clubs are shown instead of what is said
+    club: Option<clubs::View>,
 }
 
 /// Wait for world browsers to call.
@@ -212,7 +220,7 @@ fn main() -> Res<()> {
     ui.watch_settings();
     let ident = Arc::new(dtnet::identity()?);
     let taker = dtui::drag::Taker::new(&ui, win);
-    let mut a = App { ui, win, buf, w, h, ident, tabs: vec![], at: 0, browsers: HashMap::new(), ignored: talk::ignored(), pick: None, clip: Clip::default(), tx, title: String::new(), fresh: Some(Instant::now()), taker, faces: vec![] };
+    let mut a = App { ui, win, buf, w, h, ident, tabs: vec![], at: 0, browsers: HashMap::new(), ignored: talk::ignored(), pick: None, clip: Clip::default(), tx, title: String::new(), fresh: Some(Instant::now()), taker, faces: vec![], club: None };
     let asked = start.is_some();
     if let Some(s) = start {
         a.join(&s);
@@ -351,6 +359,9 @@ impl App {
         if let Some(t) = self.tabs.get_mut(i) {
             t.look(&mut self.browsers);
         }
+        if self.club.is_some() {
+            self.open_clubs();
+        }
     }
 
     /// Next to the world if there is room, and as tall.
@@ -400,6 +411,7 @@ impl App {
                             t.say(pal::TITLE, format!("You are in the chat of {}. You hear what is said outside there.", t.name));
                             t.from = From::Own(Box::new(o));
                             t.chans.clear();
+                    t.clubs = None;
                             t.read = talk::read_marks(&t.key);
                             self.keep_world(i);
                         }
@@ -471,6 +483,7 @@ impl App {
                 if let Some(i) = self.tab_of(n) {
                     let t = &mut self.tabs[i];
                     t.chans.clear();
+                    t.clubs = None;
                     t.read = talk::read_marks(&t.key);
                     dtui::set_setting("chatworld", &t.addr);
                     t.send(&mut self.browsers, C2S::Channels);
@@ -563,6 +576,10 @@ impl App {
                     }
                 }).collect();
             }
+            S2C::Clubs { list, start } => {
+                t.clubs = Some((clubs::honest(list), start));
+                return;
+            }
             S2C::Heard { channel, lines } => {
                 if let Some(r) = t.chans.iter_mut().find(|r| r.is.name == channel) {
                     r.rows = lines.into_iter().map(Row::Word).collect();
@@ -612,6 +629,7 @@ impl App {
     fn step_channel(&mut self, by: i32) {
         let Some(t) = self.tabs.get_mut(self.at) else { return };
         let n = t.chans.len() as i32 + 1;
+        self.club = None;
         let now = t.chan.as_ref().and_then(|c| t.chans.iter().position(|r| r.is.name == *c)).map_or(0, |i| i as i32 + 1);
         let i = (now + by).rem_euclid(n);
         t.chan = (i > 0).then(|| t.chans[i as usize - 1].is.name.clone());
@@ -634,7 +652,7 @@ impl App {
     }
 
     fn take_in(&mut self, i: usize, m: S2C) {
-        if matches!(m, S2C::Channels { .. } | S2C::Heard { .. } | S2C::Word { .. } | S2C::Unsaid { .. } | S2C::PhoneCode { .. }) {
+        if matches!(m, S2C::Channels { .. } | S2C::Clubs { .. } | S2C::Heard { .. } | S2C::Word { .. } | S2C::Unsaid { .. } | S2C::PhoneCode { .. }) {
             return self.channel_msg(i, m);
         }
         let mut tell = None;
@@ -882,6 +900,9 @@ impl App {
         }
     }
     fn key(&mut self, k: Key, ctrl: bool, shift: bool, time: u32) {
+        if self.pick.is_none() && self.club.is_some() && self.club_key(&k, ctrl) {
+            return;
+        }
         match k {
             Key::Char('v' | 'V') if ctrl => return Clip::ask(&self.ui, self.win, time),
             Key::Char('w' | 'W') if ctrl => return self.close(self.at),
@@ -935,10 +956,12 @@ impl App {
         }
     }
 
-    /// Where each tab is: x and width. The last is the button for more.
+    /// Where each tab is: x and width. After them the buttons for more
+    /// worlds and for the clubs of the one in front.
     fn bar(&self) -> Vec<(i32, i32)> {
         let more = self.ui.text_w("Worlds...") + 18;
-        let room = self.w - 12 - more - 4;
+        let clubs = self.ui.text_w("Clubs") + 18;
+        let room = self.w - 12 - more - 4 - clubs - 4;
         let most = if self.tabs.is_empty() { 0 } else { room / self.tabs.len() as i32 - 4 };
         let mut x = 6;
         let mut v: Vec<(i32, i32)> = self.tabs.iter().map(|t| {
@@ -947,6 +970,7 @@ impl App {
             (x - w - 4, w)
         }).collect();
         v.push((self.w - 6 - more, more));
+        v.push((self.w - 6 - more - 4 - clubs, clubs));
         v
     }
     /// Where each channel is: x, y and width, what is said nearby first. In
@@ -969,6 +993,7 @@ impl App {
     }
     fn press(&mut self, x: i32, y: i32, button: u8) {
         match button {
+            4 | 5 if self.club.is_some() => return self.club_wheel(button == 5),
             4 => return self.scroll(3),
             5 => return self.scroll(-3),
             1 | 2 => {}
@@ -980,6 +1005,9 @@ impl App {
                 if i == self.tabs.len() {
                     return self.choose_world();
                 }
+                if i > self.tabs.len() {
+                    return self.show_clubs();
+                }
                 // its cross, at the right
                 if button == 2 || x >= bar[i].0 + bar[i].1 - 20 {
                     return self.close(i);
@@ -989,7 +1017,11 @@ impl App {
             return;
         }
         let ch = self.ui.ch as i32;
+        if self.pick.is_none() && self.club.is_some() && y >= self.below() {
+            return self.club_press(x, y);
+        }
         if let Some(i) = self.chips().iter().position(|c| (c.0..c.0 + c.2).contains(&x) && (c.1..c.1 + ch + 6).contains(&y)) {
+            self.club = None;
             let t = &mut self.tabs[self.at];
             t.chan = (i > 0).then(|| t.chans[i - 1].is.name.clone());
             return t.look(&mut self.browsers);
@@ -1028,8 +1060,12 @@ impl App {
         }
         let more = bar[self.tabs.len()];
         ui.button(b, more.0, 4, more.1, 25, "Worlds...", self.pick.is_some());
+        let c = bar[self.tabs.len() + 1];
+        ui.button(b, c.0, 4, c.1, 25, "Clubs", self.club.is_some() && self.pick.is_none());
         if self.pick.is_some() {
             self.draw_pick();
+        } else if self.club.is_some() {
+            self.draw_clubs();
         } else {
             self.draw_talk();
         }

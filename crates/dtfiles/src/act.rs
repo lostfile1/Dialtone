@@ -370,6 +370,7 @@ pub enum Do {
     NewFolder,
     NewText,
     NewWindow,
+    Terminal,
     Download,
     /// one of the places in storage
     To(usize),
@@ -474,6 +475,7 @@ impl Files {
         }
         put("New folder", "Ctrl+Shift+N", Do::NewFolder);
         put("New text file", "", Do::NewText);
+        put("Open a terminal here", "", Do::Terminal);
         put("Paste", "Ctrl+V", Do::Paste);
         put("Choose all", "Ctrl+A", Do::All);
         put("", "", Do::Line);
@@ -588,6 +590,9 @@ impl Files {
                 dtui::spawn(&c);
                 self.note = "Opening it.".into();
             }
+            Do::Terminal => if let Where::Folder(d) = &self.at {
+                dtui::spawn(&format!("dtterm --in '{0}' || (cd '{0}' && {1})", d.to_string_lossy().replace('\'', "'\\''"), self.ui.theme.terminal()));
+            },
             Do::Cut => self.copy(true, now),
             Do::Copy => self.copy(false, now),
             Do::Paste => self.paste(now),

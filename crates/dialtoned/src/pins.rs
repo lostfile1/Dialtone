@@ -247,7 +247,7 @@ impl State {
     /// Those who can open: whose home it is, and who lives there too.
     fn at_the_door(&self, home: &str) -> Vec<u32> {
         let h = &self.world.places[home];
-        self.clients.values().filter(|c| c.sock.is_some() && (c.player.key == h.owner || h.mates.iter().any(|m| m.0 == c.player.key))).map(|c| c.player.id).collect()
+        self.clients.values().filter(|c| c.sock.is_some() && (c.player.key == h.owner || self.lives_with(h, &c.player.key) || h.mates.iter().any(|m| m.0 == c.player.key))).map(|c| c.player.id).collect()
     }
     pub fn show_porch(&self, id: u32, home: &str) {
         let Some(h) = self.world.places.get(home) else { return };
@@ -292,6 +292,7 @@ impl State {
         let c = &self.clients[&id];
         let (key, ver) = (c.player.key.clone(), c.ver);
         let mut news: Vec<(u64, String)> = self.world.places.values_mut().filter(|h| h.owner == key).flat_map(|h| std::mem::take(&mut h.news)).collect();
+        news.extend(self.world.clubs.take_missed(&key));
         news.sort_by_key(|n| n.0);
         if news.is_empty() {
             return;

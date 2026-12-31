@@ -70,7 +70,7 @@ impl App {
     }
     pub fn click_general(&mut self, x: i32, y: i32) {
         let i = (y - TOP - 22).div_euclid(32);
-        if (M..M + 140).contains(&x) && (0..5).contains(&i) {
+        if (M..M + 140).contains(&x) && (0..SWITCHES.len() as i32).contains(&i) {
             let k = SWITCHES[i as usize].0;
             dtui::set_setting(k, match (k, on(k)) { ("music", true) => "0", ("music", false) => "6", (_, true) => "off", _ => "on" });
             return self.done();

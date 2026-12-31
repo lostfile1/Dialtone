@@ -12,7 +12,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 pub const CONSOLE: &str = "console";
 
 /// What makes sense without standing anywhere.
-pub const WORKS: [&str; 38] = ["storage", "phones", "channel", "rollback", "recent", "update", "rank", "ranks", "admin", "admins", "homelist", "unhome", "who", "say", "rooms", "name", "homes", "drops", "builder", "builders", "helper", "helpers", "voices", "backup", "backups", "mute", "unmute", "mutes", "kick", "ban", "unban", "bans", "newcomers", "log", "time", "weather", "bots", "help"];
+pub const WORKS: [&str; 39] = ["club", "storage", "phones", "channel", "rollback", "recent", "update", "rank", "ranks", "admin", "admins", "homelist", "unhome", "who", "say", "rooms", "name", "homes", "drops", "builder", "builders", "helper", "helpers", "voices", "backup", "backups", "mute", "unmute", "mutes", "kick", "ban", "unban", "bans", "newcomers", "log", "time", "weather", "bots", "help"];
 
 impl State {
     /// Do what a line says and give back what a person would have read.
@@ -39,6 +39,7 @@ impl State {
                     "homelist, unhome NAME    everyone's homes, the longest unvisited first; remove one",
                     "homes, drops, voices     turn on or off: homes for visitors, dropping files, talking out loud",
                     "channel                  chat channels: new, write, read, topic, remove",
+                    "club                     clubs: list them, close one, or say who may start one",
                     "phones on, linked, off   the chat as a web page, for phones",
                     "storage                  who may keep files here, and how much",
                     "recent                   show people who come in what was said lately, or not",

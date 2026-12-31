@@ -126,6 +126,25 @@ read. If someone says your name there, you get a notice.
 - `/channel write news admin` lets only admins (and the owner) write in #news; `everyone` opens it again.
 - `/channel read staff admin, helper` hides #staff from all others.
 
+#### Clubs
+
+A club is a group in a world with things of its own: a channel, a shelf for files and a home. **Clubs**, at the
+top of the chat, lists them. Click one to join it, or to ask; an officer of the club then lets you in. If
+you are invited, it says so there.
+
+- **Channel** is like the others, but only members see it. Not even the owner of the world does in the
+  chat, though whoever runs the server could read it on its disk.
+- **Files** opens the club's shelf in Storage. Members can add to it and take what is there. Files count for
+  whoever put them there, are not locked from the server, and leave with that person.
+- **Home** takes you to its home. An officer who may make homes in that world makes it. All members can go in and build.
+
+**Start a club...** makes one; `/club new owls We watch the stars` does too. You can lead three and be in ten.
+Its leader makes officers, hands it over, opens it to everyone or closes it for good. Click a member
+to see what you can do. All of it also works by typing: `/club help`.
+
+`/club start ranks` lets only ranks with "start clubs" make one, `/club start everyone` lets all. The owner,
+and who may give ranks, can close any club.
+
 #### From a phone
 
 If a world's owner has typed `/phones on`, its chat is also a web page: `http://` and the world's address
@@ -889,14 +908,48 @@ What the panel does already, such as other programs' network icons, is off to be
 **Shift+Print Screen** lets you draw round a part (Esc for nothing). They go to
 `Pictures/Screenshots`, and can be pasted right away. Click the notice to open the folder.
 
+### Terminal
+
+| Keys | Do |
+|------|----|
+| Ctrl+Shift+T / W | a new tab / close it |
+| Ctrl+Shift+Left / Right, or Alt+1 to 9 | go to another |
+| Ctrl+Shift+C / V | copy / paste; the middle button pastes what was last marked |
+| Ctrl+Shift+F | search what was written; Enter goes up, Shift+Enter down |
+| Shift+Page Up / Down, or the wheel | scroll back |
+| Ctrl and + / - | larger, smaller |
+
+Two clicks mark a word, three a line. Ctrl+click opens a link. Files dropped on it are typed as their names.
+Right-click for all of this. `dtterm -e PROGRAM` runs something in one, `dtterm --in FOLDER` begins there.
+
+### Calculator and system monitor
+
+The calculator takes whole sums: `3 * (4 + 1)`, `200 + 10%`, `sqrt 2`, `2^10`, `sin 30` (in degrees), `0xff`. It shows
+what comes out while you type. Up brings back the one before; `ans` is the last answer.
+
+The system monitor (Ctrl+Shift+Esc) lists what runs. Click a heading to sort, type to search. **End it** asks a program to
+close, and **Force** stops one that doesn't answer; what it hadn't saved is lost.
+
+### Copied lately
+
+**Windows+V** shows the last 40 things you copied, texts and pictures. Enter or a click copies one again, so
+you can paste it. Tab pins one: it stays when others make room. Type to search, Delete forgets one. Nothing of it
+goes on the disk, and it is gone when you log out. What password programs mark as secret isn't kept, but not all of
+them do that; **Remembering** turns it off.
+
+### Several desktops
+
+The numbers in the panel are desktops. Click one, or turn the wheel over them. A window can be on one or, from the menu
+you get by right-clicking its title bar, on all. Settings > Windows says how many there are, and whether windows
+fill a part of the screen when you drag them to an edge.
+
 ### Screens and sizes
 
 Dialtone needs 800 by 600 points at least.
 
 **Terminals**, in Look & Settings > Terminal, can look like the desktop, in one of ten looks, or in colours you
-choose for the ground, the words and the cursor. Only the first follows the desktop's theme. Terminals
-opened from Dialtone change at once; a new size counts for the next one. This is for xterm; colours you
-have set for it yourself in `~/.Xresources` are left alone.
+choose for the ground, the words and the cursor. Only the first follows the desktop's theme. What is open
+changes at once. An xterm gets these colours too, unless you have set your own in `~/.Xresources`.
 
 **Size of everything**, in Look & Settings > Windows, makes it all two or three times as large, for
 screens with very small points. Automatic goes by how close together they are. The
@@ -983,6 +1036,13 @@ that you are logged in. **Worlds** in Settings, General turns it off.
 | Alt+Tab | next window |
 | Alt+F4 / F9 / F10 / F11 | close / minimise / maximise / full screen |
 | Ctrl+Alt+T / W / F / M | terminal / world browser / files / mail |
+| Ctrl+Alt+Left / Right | the desktop before / after; with Shift, take the window along |
+| Ctrl+Alt+1 to 9 | that desktop |
+| Windows+Left / Right | the window fills half; then Up or Down for a quarter |
+| Windows+Up / Down | fills the screen / as it was, then out of the way |
+| Alt+Space | what can be done with the window |
+| Windows+V | copied lately |
+| Ctrl+Shift+Esc | system monitor |
 | Ctrl+Alt+A / D | add a shortcut / show the desktop |
 | Ctrl+Alt+L | lock the screen |
 | Print Screen | a picture of the screen; with Alt the window, with Shift a part |

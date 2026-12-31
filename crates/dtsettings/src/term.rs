@@ -97,7 +97,7 @@ impl App {
         let y = LOW + 4 * (ui.ch as i32 + 3) + 24;
         self.words(M, y, "Size of the words");
         self.row(M, y + 20, 73, &SIZES.map(|s| s.1), t.size);
-        self.faint_in(M, y + 54, 312, "Terminals that are open change their colours at once, and their size when you open the next. Needs xterm.", 4);
+        self.faint_in(M, y + 54, 312, "Dialtone's own terminal changes at once. An xterm that is open changes its colours, and its size when you open the next.", 4);
         self.row(X2, LOW, 82, &PARTS, self.terms.part);
         let c = self.terms.now.unwrap_or_else(|| hsl(t.part(self.terms.part)));
         ui.fill(b, pal::DARK, X2, LOW + 34, 82, 22);

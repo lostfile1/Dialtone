@@ -204,21 +204,46 @@ impl State {
     }
     /// May they look at this shelf, and add to it? It has to be there still.
     fn pass(&self, key: &str, shelf: &str) -> Option<bool> {
+        if let Some(c) = self.world.clubs.by_shelf(shelf) {
+            return (self.world.clubs.rank(c, key) > 0).then_some(true);
+        }
         self.storage.passes.get(&(key.to_string(), shelf.to_string())).filter(|p| p.0.elapsed() < PASS).map(|p| p.1)
     }
     fn shelf_there(&self, shelf: &str) -> Option<&(String, u32)> {
         self.world.store.shelves.get(shelf).filter(|(room, piece)| self.world.rooms.get(room).is_none_or(|r| r.furniture.iter().any(|f| f.id == *piece && f.kind == "fileshelf")))
     }
+    fn shelf_is(&self, shelf: &str) -> bool {
+        self.shelf_there(shelf).is_some() || self.world.clubs.by_shelf(shelf).is_some()
+    }
+    /// What was put on it stays with whoever put it there, but is off it:
+    /// what one person has there, or all.
+    pub fn off_shelf(&mut self, shelf: &str, key: Option<&str>) {
+        let mut touched = vec![];
+        for (by, m) in self.storage.all.iter_mut().filter(|(by, _)| key.is_none_or(|k| k == *by)) {
+            for i in m.values_mut().filter(|i| i.shelves.contains_key(shelf)) {
+                i.shelves.remove(shelf);
+                i.since.remove(shelf);
+                touched.push(by.clone());
+            }
+        }
+        touched.dedup();
+        for by in touched {
+            self.save_store(&by);
+        }
+    }
     fn shelf_place(&self, shelf: &str) -> String {
         match self.shelf_there(shelf) {
             Some((room, _)) if self.is_outside(room) => "outside".into(),
             Some((room, _)) => room.clone(),
-            None => "gone".into(),
+            None => self.world.clubs.by_shelf(shelf).map_or("gone".into(), |c| format!("club {c}")),
         }
     }
     fn shelves_of(&self, key: &str) -> Vec<(String, String)> {
         let all: BTreeSet<&String> = self.storage.all.get(key).into_iter().flat_map(|m| m.values()).flat_map(|i| i.shelves.keys()).collect();
-        all.into_iter().map(|s| (s.clone(), self.shelf_place(s))).collect()
+        let clubs = self.world.clubs.shelves(key);
+        let mut v: Vec<(String, String)> = all.into_iter().filter(|s| !clubs.iter().any(|c| c.0 == **s)).map(|s| (s.clone(), self.shelf_place(s))).collect();
+        v.extend(clubs);
+        v
     }
     /// Someone stands before a shelf with files. Who can go in can look.
     pub fn open_files(&mut self, id: u32, piece: u32) {
@@ -322,7 +347,7 @@ impl State {
                         return no("that doesn't fit");
                     }
                     let had = |s: &String| self.storage.all.get(key).and_then(|m| m.get(&id)).is_some_and(|i| i.shelves.contains_key(s));
-                    if !v.iter().all(|(s, _)| had(s) || self.pass(key, s) == Some(true) && self.shelf_there(s).is_some()) {
+                    if !v.iter().all(|(s, _)| had(s) || self.pass(key, s) == Some(true) && self.shelf_is(s)) {
                         return no("only those who build where the shelf stands can add to it. Open it there first");
                     }
                 }
@@ -362,6 +387,9 @@ impl State {
             Ask::Hide { by, id, shelf: Some(s) } => {
                 if self.pass(key, &s) != Some(true) {
                     return no("only those who build where the shelf stands can do that");
+                }
+                if by != key && self.world.clubs.by_shelf(&s).is_some_and(|c| self.world.clubs.rank(c, key) < proto::clubs::OFFICER) {
+                    return no("only officers of the club can take down what others put there");
                 }
                 let Some(i) = self.storage.all.get_mut(&by).and_then(|m| m.get_mut(&id)) else { return no("it is gone") };
                 i.shelves.remove(&s);
@@ -472,7 +500,7 @@ pub fn answer(state: &Mutex<State>, key: &str, name: &str, ask: Ask, sealer: &mu
             send_list(items, room, sealer, out)
         }
         Ask::Shelf { shelf } => {
-            let r = { let st = state.lock().unwrap(); st.pass(key, &shelf).filter(|_| st.shelf_there(&shelf).is_some()).map(|adds| (st.store_list(key, Which::Everyone, Some(&shelf)), Room { adds: adds && st.may_keep(key), ..st.room_of(key) })) };
+            let r = { let st = state.lock().unwrap(); st.pass(key, &shelf).filter(|_| st.shelf_is(&shelf)).map(|adds| (st.store_list(key, Which::Everyone, Some(&shelf)), Room { adds: adds && st.may_keep(key), ..st.room_of(key) })) };
             match r {
                 Some((items, room)) => send_list(items, room, sealer, out),
                 None => say(sealer, out, no("open the shelf where it stands first")),

@@ -202,7 +202,7 @@ fn big_screens() {
     b.send(C2S::Paint { spots: (500..505).map(|x| (x, 500)).collect(), tile: T_FLOOR });
     b.send(C2S::Place { kind: "bigscreen".into(), x: 500, y: 500, flip: false });
     let piece = b.hear(|m| match m { S2C::Placed { piece } => Some(piece.id), _ => None });
-    let mut pass = |m: &mut Me| {
+    let pass = |m: &mut Me| {
         m.send(C2S::Screen { piece });
         m.hear(|m| match m { S2C::Screen { pass, .. } => Some(pass.clone()), _ => None })
     };
@@ -247,4 +247,103 @@ fn big_screens() {
     assert!(watch(&mut qa, id, upto).0.is_none());
     assert!(matches!(ask(&mut qa, show(&pa, true, vec![(0, "dd".into())])), Reply::Shown { .. }));
     a.say("/home");
+}
+
+#[test]
+fn clubs() {
+    let (boss, ann, tom, eve) = (someone(), someone(), someone(), someone());
+    let w = World::new(&boss);
+    let (mut b, mut a) = (Me::new(&w, &boss, "boss", false), Me::new(&w, &ann, "ann", false));
+    let (mut t, mut e) = (Me::new(&w, &tom, "tom", true), Me::new(&w, &eve, "eve", false));
+    let cards = |m: &mut Me| {
+        m.send(C2S::Clubs);
+        m.hear(|m| match m { S2C::Clubs { list, .. } => Some(list.clone()), _ => None })
+    };
+    let has = |m: &mut Me| {
+        m.send(C2S::Channels);
+        m.hear(|m| match m { S2C::Channels { list, .. } => Some(list.iter().any(|c| c.name == "owls")), _ => None })
+    };
+    // starting one, and the names it can't have
+    a.say("/club new general");
+    a.told("already something called");
+    a.say("/club new Owls Out at night");
+    a.told("you lead it");
+    e.say("/club new owls");
+    e.told("already something called");
+    assert!(cards(&mut e)[0].people.is_empty() && cards(&mut e)[0].shelf.is_none());
+    // by asking, and by being asked; the owner sees no more than others
+    assert!(has(&mut a) && !has(&mut b) && !has(&mut t));
+    t.say("/club join owls");
+    t.told("You asked");
+    a.told("tom#");
+    t.say("/club accept owls tom");
+    t.told("Only officers");
+    a.say("/club accept tom");
+    a.told("is in owls now");
+    t.told("You are in owls now");
+    assert!(has(&mut t));
+    e.send(C2S::Say { channel: "owls".into(), text: "let me in".into() });
+    e.told("no channel called");
+    t.send(C2S::Say { channel: "owls".into(), text: "hoo".into() });
+    let (c, l) = a.word();
+    assert_eq!((c.as_str(), l.text.as_str()), ("owls", "hoo"));
+    b.send(C2S::Read { channel: "owls".into() });
+    b.say("/channel remove owls");
+    b.told("belongs to the club");
+    // its home: only made by builders, open to its people and to no others
+    a.say("/club home");
+    a.told("Builders can make a home here");
+    b.say("/builder ann");
+    b.told("ann");
+    a.say("/club home");
+    a.told("This is the home of owls");
+    e.say("/go owls");
+    e.told("only open to people");
+    a.say("/club invite eve");
+    e.told("invites you");
+    e.say("/club join owls");
+    e.told("You are in owls now");
+    e.say("/go owls");
+    // every member builds there
+    assert!(e.hear(|m| match m { S2C::Room { room, can_build, .. } if room == "owls" => Some(*can_build), _ => None }));
+    let card = cards(&mut e).remove(0);
+    assert!(card.home.as_deref() == Some("owls") && card.people.len() == 3 && card.mine == 1, "{card:?}");
+    e.send(C2S::SetTile { x: 2, y: 2, tile: 2 });
+    a.hear(|m| matches!(m, S2C::Tile { x: 2, y: 2, .. }).then_some(()));
+    assert!(card.shelf.is_some());
+    // the leader can have a home of her own beside it
+    a.say("/home new");
+    a.hear(|m| matches!(m, S2C::HomePlan { new: true, .. }).then_some(()));
+    // out again: no channel, no home, no building
+    e.say("/club remove owls tom");
+    e.told("Only officers");
+    a.say("/club officer eve");
+    a.told("is an officer");
+    e.say("/club remove owls ann");
+    e.told("isn't below you");
+    a.say("/club member eve");
+    a.told("is a member");
+    a.say("/club remove eve");
+    a.told("no longer in owls");
+    e.told("no longer in owls");
+    assert!(!has(&mut e));
+    e.say("/go owls");
+    e.told("only open to people");
+    // handing it over, and the end
+    a.say("/club leave owls");
+    a.told("You lead owls");
+    a.say("/club leader tom");
+    a.told("leads owls now");
+    a.say("/home remove");
+    a.told("no home here yet");
+    t.say("/club close owls");
+    t.told("for good");
+    t.say("/club close owls yes");
+    t.told("owls is closed");
+    a.told("has been closed");
+    assert!(cards(&mut a).is_empty() && !has(&mut a));
+    b.say("/club start ranks");
+    b.told("Only ranks");
+    e.say("/club new more");
+    e.told("doesn't allow");
 }

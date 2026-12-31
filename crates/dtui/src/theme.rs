@@ -226,12 +226,12 @@ impl Theme {
     }
     /// A terminal as it was chosen in Settings, or whichever there is.
     pub fn terminal(&self) -> String {
-        format!("{} || x-terminal-emulator", crate::Term::load(self).command())
+        format!("dtterm || {} || x-terminal-emulator", crate::Term::load(self).command())
     }
     /// The same, with a program in it.
     pub fn terminal_with(&self, command: &str) -> String {
         let t = crate::Term::load(self).command();
-        format!("if command -v xterm >/dev/null; then {t} -title 'Dialtone update' -e {command}; else x-terminal-emulator -e {command}; fi")
+        format!("if command -v dtterm >/dev/null; then dtterm --title 'Dialtone update' -e {command}; elif command -v xterm >/dev/null; then {t} -title 'Dialtone update' -e {command}; else x-terminal-emulator -e {command}; fi")
     }
     /// Where windows can be: the first row below the panel, and how many.
     pub fn room(&self, sh: i32) -> (i32, i32) {

@@ -123,6 +123,13 @@ whole world, so a client only has to remember the last number it has shown.
 
 After a quiet login, `News` tells what waits for someone, without using it up.
 
+## Clubs
+
+`Clubs` asks for the clubs of a world, and from then on the server sends the list anew when it changes. Each
+card says what the one who asks is in it; who is in a club is only told to its members. What is done to one goes
+as `Chat` with `/club`. A club's channel has the club's name and is only listed for members. Its shelf is one that the server
+opens for members without `Files`, and its home lets them in and build.
+
 ## Phones
 
 A connection that begins with `GET`, `HEAD` or `POST` is answered as HTTP, if the owner has turned that on.

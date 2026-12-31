@@ -130,7 +130,7 @@ impl App {
                     any = true;
                 }
                 Ok(FromChat::Passed { m }) => {
-                    if matches!(m, C2S::Say { .. } | C2S::Read { .. } | C2S::Unsay { .. } | C2S::Channels) {
+                    if matches!(m, C2S::Say { .. } | C2S::Read { .. } | C2S::Unsay { .. } | C2S::Channels | C2S::Clubs) {
                         ask.push(m);
                     }
                 }

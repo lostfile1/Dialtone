@@ -147,6 +147,11 @@ first is the list of homes. Past about 2,000 full homes it leaves out the rooms 
 those least visited, and past about 3,000 the homes themselves. They can still be
 reached by address.
 
+### Clubs
+
+Everyone can start a club; `/club start ranks` leaves it to ranks that have "start clubs". What is said in a
+club's channel is in `world.json` like all else, so tell people that you could read it. `/club close NAME` ends one.
+
 ### Helping friends behind a router
 
 Some home routers won't let visitors in, even with `--open-router`. With `--pass-on anyone`, your server

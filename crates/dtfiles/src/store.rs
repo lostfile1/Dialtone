@@ -152,7 +152,7 @@ fn entries(h: &Shelf, at: &Spot, by: Sort, find: &str) -> Vec<Entry> {
     out
 }
 fn shelf_name(at: &str) -> String {
-    match at { "gone" => "A shelf that is gone".into(), "outside" => "Shelf outside".into(), "" => "Shelf".into(), at => format!("Shelf in {}", at.replace('/', " > ")) }
+    match at { "gone" => "A shelf that is gone".into(), "outside" => "Shelf outside".into(), "" => "Shelf".into(), at if at.starts_with("club ") => format!("Club: {}", &at[5..]), at => format!("Shelf in {}", at.replace('/', " > ")) }
 }
 
 /// Something to be done there, one after the other with other work.

@@ -1101,7 +1101,7 @@ impl App {
             m @ (S2C::Pin { .. } | S2C::Porch { .. } | S2C::Ring { .. } | S2C::Missed { .. } | S2C::Soon { .. }) => self.boards_msg(m),
             m @ (S2C::Land | S2C::Chunk { .. } | S2C::Far { .. } | S2C::Houses { .. } | S2C::HouseLit { .. } | S2C::Homes { .. } | S2C::HomePlan { .. }) => self.homes_msg(m),
             m @ (S2C::Lit { .. } | S2C::Rang { .. } | S2C::Wires { .. } | S2C::Areas { .. } | S2C::Showing { .. } | S2C::Screen { .. }) => self.wires_msg(m),
-            m @ (S2C::Channels { .. } | S2C::Heard { .. } | S2C::Word { .. } | S2C::Unsaid { .. } | S2C::PhoneCode { .. }) => {
+            m @ (S2C::Channels { .. } | S2C::Clubs { .. } | S2C::Heard { .. } | S2C::Word { .. } | S2C::Unsaid { .. } | S2C::PhoneCode { .. }) => {
                 if let S2C::Word { channel, line } = &m {
                     if line.key != self.ident.public_hex() && !self.voice.ignores(&line.key) && dtnet::talk::names(&line.text, &self.nick) {
                         self.alerts.push((format!("{} mentioned you in #{}", dtnet::talk::said_by(&line.from, &line.key), clean_text(channel, 20)), clean_text(&line.text, 200), talk));

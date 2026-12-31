@@ -86,8 +86,9 @@ impl State {
             return true;
         }
         let keeps = self.world.rooms.get(room).is_some_and(|r| r.keepers.iter().any(|k| k == key));
-        if self.home_of(room).is_some() {
-            return keeps;
+        if let Some((_, h)) = self.home_of(room) {
+            // of a club: those who are in it now, whoever made the room
+            return if h.club.is_some() { self.lives_with(h, key) } else { keeps };
         }
         if self.is_outside(room) { self.may(key, "outside") } else { keeps || self.may(key, "rooms") }
     }

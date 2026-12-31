@@ -76,6 +76,9 @@ shelf in your home. Private ones are locked before they leave your computer.
 **Levers, plates and hidden doors** you connect yourself, for puzzles and haunted houses. **Big screens** to show
 your desktop to a room. **Chat channels**, also from a phone's browser.
 
+**Clubs** with a channel, files and a home of their own. **A terminal** with tabs and themes, **several desktops**,
+windows that snap, a **system monitor**, a **calculator** and a **clipboard that remembers**.
+
 Also: your real files as your inventory, sealed letters and private messages,
 talking out loud to those near you, daily backups, and tools to keep order.
 
@@ -109,6 +112,9 @@ talking out loud to those near you, daily backups, and tools to keep order.
 | `dtwm`       | Window manager |
 | `dtpanel`    | Panel: Dial menu, window buttons, tray, network, sound, battery, notices, clock |
 | `dtdesk`     | Desktop icons |
+| `dtterm`     | Terminal |
+| `dttop`, `dtcalc` | System monitor and calculator |
+| `dtclip`     | What was copied lately |
 | `dtnote`, `dtpaint` | Notepad and Paint |
 | `dtwidgets`  | Sticky notes, weather, music, friends, and the pet |
 | `dtsaver`    | Screensavers and the lock |

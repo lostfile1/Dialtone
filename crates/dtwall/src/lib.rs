@@ -682,7 +682,7 @@ fn webp(data: &[u8]) -> Result<Image, String> {
     if px.len() != w * h { return Err("it ends too soon".into()) }
     Ok(Image { w, h, px })
 }
-fn png(data: &[u8]) -> Result<Image, String> {
+pub fn png(data: &[u8]) -> Result<Image, String> {
     let mut d = png::Decoder::new(data);
     d.set_transformations(png::Transformations::normalize_to_color8());
     let mut r = d.read_info().map_err(|e| e.to_string())?;

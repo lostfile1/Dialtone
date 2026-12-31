@@ -1,5 +1,34 @@
 # What's new
 
+## 0.17.0
+
+**Several desktops.** The panel has numbered little screens: click one, or press Ctrl+Alt+Left or Right.
+With Shift the window you are in comes along. Settings, Windows says how many there are, up to nine.
+
+**Windows snap.** Drag one to the left or right edge to fill that half, to a corner for a quarter, or to
+the top for all of it. The Windows key with the arrows does the same. Drag it away and it has its old size
+again. Right-click a title bar for all that a window can do.
+
+**A terminal of our own.** It has tabs, copy and paste, 10,000 lines to scroll back through, search
+(Ctrl+Shift+F) and links you can open with Ctrl+click, in the terminal themes from 0.16.1. Ctrl and + makes
+the words larger at once. xterm isn't needed any more. In Files, right-click for "Open a terminal here".
+
+**System monitor and calculator.** The monitor shows processor, memory, network and disk, and which
+programs use them, and ends one that is stuck (Ctrl+Shift+Esc). The calculator takes whole sums as you
+would write them.
+
+**Copied lately.** Windows key and V shows the last 40 texts and pictures you copied. Choose one to paste it
+again, or pin it so that it stays. It is only kept in memory until you log out, leaves out what password
+programs mark as secret, and can be turned off there. What you copied can still be pasted after its program
+has closed.
+
+**Clubs.** The new button in the chat lists the groups in a world. Start one, ask people in, and you have a
+channel only members see, a shelf for files in Storage, and a home where all of them can build. A leader and
+officers look after it. The world's owner can say who may start one.
+
+Clubs need this version on the server too. Someone with an older one still sees a club's channel, but not
+the list.
+
 ## 0.16.1
 
 **More homes for the owner.** Whoever owns a world can have as many homes as they like: `/home new`, or F6

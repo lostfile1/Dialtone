@@ -16,6 +16,9 @@ pub struct Home {
     id: String,
     pub owner: String,
     pub by: String,
+    /// it belongs to a club, and `owner` is who leads it
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub club: Option<String>,
     #[serde(default)]
     pub about: String,
     #[serde(default)]
@@ -83,8 +86,9 @@ impl State {
     pub fn homes_by(&self, key: &str) -> Vec<String> {
         self.world.places.iter().filter(|(_, h)| h.owner == key).map(|h| h.0.clone()).collect()
     }
+    /// Their own one, not that of a club they lead.
     pub fn home_by(&self, key: &str) -> Option<String> {
-        self.world.places.iter().find(|(_, h)| h.owner == key).map(|h| h.0.clone())
+        self.world.places.iter().find(|(_, h)| h.owner == key && h.club.is_none()).map(|h| h.0.clone())
     }
     /// The home of theirs that someone means: the one they are in, or the
     /// first they have.
@@ -98,7 +102,8 @@ impl State {
         let inside = self.home_of(&c.room).is_some_and(|(_, h)| h.owner == c.player.key);
         match &self.homes_by(&c.player.key)[..] {
             [] => Err("You have no home here yet. /home makes one.".into()),
-            v if v.len() > 1 && !inside => Err(format!("You have {} homes here: {}. Go into the one you mean first.", v.len(), v.join(", "))),
+            [one] => Ok(one.clone()),
+            v if !inside => Err(format!("You have {} homes here: {}. Go into the one you mean first.", v.len(), v.join(", "))),
             _ => Ok(self.home_meant(id).unwrap()),
         }
     }
@@ -116,7 +121,11 @@ impl State {
 
     /// May someone go into this room?
     pub fn may_enter(&self, key: &str, room: &str) -> bool {
-        self.home_of(room).is_none_or(|(_, h)| h.who != Who::Friends || h.owner == key || self.rank(key) > 0 || h.guests.iter().chain(&h.mates).any(|g| g.0 == key) || self.let_in(key, first(room)))
+        self.home_of(room).is_none_or(|(_, h)| h.who != Who::Friends || h.owner == key || self.lives_with(h, key) || self.rank(key) > 0 || h.guests.iter().chain(&h.mates).any(|g| g.0 == key) || self.let_in(key, first(room)))
+    }
+    /// Is it the home of a club they are in?
+    pub fn lives_with(&self, h: &Home, key: &str) -> bool {
+        h.club.as_ref().is_some_and(|c| self.world.clubs.rank(c, key) > 0)
     }
     /// Say that a door stays shut, and show the bell.
     pub fn shut_out(&self, id: u32, room: &str) {
@@ -252,10 +261,16 @@ impl State {
         (2..).map(|n| format!("{short}-{n}")).find(|n| !self.taken_name(n)).unwrap()
     }
 
+    /// A home for a club, named like it if that is free.
+    pub fn make_shared(&mut self, club: &str, owner: &str, plan: &Plan) -> String {
+        let name = self.free_name(&slug(club));
+        self.new_home(&name, owner, &format!("the club {club}"), first_room(&name, owner, plan.like));
+        name
+    }
     fn new_home(&mut self, name: &str, owner: &str, by: &str, mut r: Room) {
         r.at_home = true;
         let kept = Kept { file: fresh_id(), ..Kept::default() };
-        self.world.places.insert(name.into(), Home { id: fresh_id(), owner: owner.into(), by: by.into(), about: String::new(), who: Who::Public, guests: vec![], mates: vec![], made: now(), seen: now(), book: vec![], news: vec![], page: Default::default(), rooms: BTreeMap::from([(name.to_string(), kept)]) });
+        self.world.places.insert(name.into(), Home { id: fresh_id(), owner: owner.into(), by: by.into(), club: None, about: String::new(), who: Who::Public, guests: vec![], mates: vec![], made: now(), seen: now(), book: vec![], news: vec![], page: Default::default(), rooms: BTreeMap::from([(name.to_string(), kept)]) });
         self.world.rooms.insert(name.into(), r);
         self.homes.written.insert(name.into(), String::new());
         self.homes.changed = true;
@@ -354,7 +369,7 @@ impl State {
         for c in self.clients.values().filter(|c| c.sock.is_some()) {
             *here.entry(first(&c.room)).or_default() += 1;
         }
-        let mut homes: Vec<Card> = self.world.places.iter().filter(|(_, h)| h.owner == *key || staff || h.who == Who::Public || h.guests.iter().chain(&h.mates).any(|g| g.0 == *key)).map(|(n, h)| Card {
+        let mut homes: Vec<Card> = self.world.places.iter().filter(|(_, h)| h.owner == *key || staff || h.who == Who::Public || self.lives_with(h, key) || h.guests.iter().chain(&h.mates).any(|g| g.0 == *key)).map(|(n, h)| Card {
             name: n.clone(), by: h.by.clone(), key: h.owner.clone(), about: h.about.clone(), who: h.who, here: here.get(n.as_str()).copied().unwrap_or(0),
             rooms: Self::titles(h), seen: h.seen, made: h.made, mine: h.owner == *key, page: h.page.there(),
         }).collect();
@@ -438,7 +453,10 @@ impl State {
         }
         let h = self.world.places.get_mut(&name).unwrap();
         let shut = plan.who == Who::Friends && h.who != Who::Friends;
-        (h.about, h.who, h.by) = (plan.about, plan.who, by);
+        (h.about, h.who) = (plan.about, plan.who);
+        if h.club.is_none() {
+            h.by = by;
+        }
         self.homes.changed = true;
         if plan.house && main {
             if !standing || at.is_some() {
@@ -471,7 +489,7 @@ impl State {
         }
     }
     /// Send out whoever may no longer be in a home.
-    fn turn_out(&mut self, name: &str) {
+    pub fn turn_out(&mut self, name: &str) {
         for (id, key) in self.clients.values().filter(|c| first(&c.room) == name && c.sock.is_some()).map(|c| (c.player.id, c.player.key.clone())).collect::<Vec<_>>() {
             if self.world.places.contains_key(name) && self.may_enter(&key, name) {
                 continue;
@@ -504,7 +522,7 @@ impl State {
                 }
             }
             "home" if rest == "new" => {
-                if mine.is_some() && !self.is_owner(key) {
+                if self.home_by(key).is_some() && !self.is_owner(key) {
                     return self.info(id, "Everyone can have one home here. /home changes yours, and /room NAME adds rooms to it.");
                 }
                 if self.clients[&id].ver < 4 {
@@ -579,7 +597,7 @@ impl State {
                 let stairs = verb == "stairs";
                 let c = &self.clients[&id];
                 let (here, x, y) = (c.room.clone(), c.player.x, c.player.y);
-                let Some((n, h)) = self.home_of(&here).map(|(n, h)| (n.to_string(), h)).filter(|(_, h)| h.owner == key || self.is_owner(key) || h.mates.iter().any(|m| m.0 == key)) else {
+                let Some((n, h)) = self.home_of(&here).map(|(n, h)| (n.to_string(), h)).filter(|(_, h)| h.owner == key || self.is_owner(key) || self.lives_with(h, key) || h.mates.iter().any(|m| m.0 == key)) else {
                     return self.info(id, "Go into your own home first, and stand where the door should go. In somebody else's, they have to allow it with /roommate.");
                 };
                 let mut name = clean_text(rest, 24).replace('/', "-");
@@ -620,7 +638,7 @@ impl State {
                 let by = (h.owner != key && !self.is_owner(key)).then(|| (key.to_string(), self.clients[&id].player.name.clone()));
                 // a guest only has a share of the rooms
                 let share = (self.rooms_each / 4).max(1);
-                if by.is_some() && h.rooms.values().filter(|k| k.by.as_ref().is_some_and(|b| b.0 == key)).count() >= share {
+                if by.is_some() && !h.club.as_ref().is_some_and(|c| self.world.clubs.rank(c, key) >= proto::clubs::OFFICER) && h.rooms.values().filter(|k| k.by.as_ref().is_some_and(|b| b.0 == key)).count() >= share {
                     return self.info(id, &format!("A guest can make {share} rooms in one home."));
                 }
                 let full = format!("{n}/{name}");

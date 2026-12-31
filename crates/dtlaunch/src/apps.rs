@@ -90,7 +90,7 @@ impl Entry {
             words.extend(with.iter().map(|w| quote(w)));
         }
         let cmd = words.join(" ");
-        Some(if self.terminal { format!("xterm -e {cmd} || x-terminal-emulator -e {cmd}") } else { cmd })
+        Some(if self.terminal { format!("dtterm -e {cmd} || xterm -e {cmd} || x-terminal-emulator -e {cmd}") } else { cmd })
     }
     /// Is it a program that a list of programs should have?
     pub fn lists(&self) -> bool {

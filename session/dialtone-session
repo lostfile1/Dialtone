@@ -26,9 +26,11 @@ dtsync &
 SYNC=$!
 dtwidgets &
 WIDGETS=$!
+dtclip --watch &
+CLIPS=$!
 dtsaver &
 SAVER=$!
 # what is to start at login, once there is a panel for its icons
 dtopen --at-login &
 dtpanel
-kill $SAVER $WIDGETS $SYNC $WORLD $DESK $WM 2>/dev/null
+kill $CLIPS $SAVER $WIDGETS $SYNC $WORLD $DESK $WM 2>/dev/null

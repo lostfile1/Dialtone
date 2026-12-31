@@ -17,6 +17,12 @@ const CH: i32 = 70;
 const OWN_Y: i32 = TOP + 20 + 3 * STEP_Y + 34;
 const WALL_Y: i32 = TOP + 20 + 3 * STEP_Y + 12;
 
+/// a title bar to choose, and the rows of buttons below
+const BAR_H: i32 = 33;
+const OPTS: i32 = TOP + 20 + 5 * BAR_H + 8;
+const OPT_H: i32 = 58;
+const X_OPT: i32 = M + 320;
+
 fn at(i: usize, y0: i32) -> (i32, i32) {
     (M + i as i32 % 6 * STEP_X, y0 + i as i32 / 6 * STEP_Y)
 }
@@ -426,39 +432,45 @@ impl App {
         let t = &ui.theme;
         self.words(M, TOP, "Title bars");
         for (i, (_, n, style)) in BARS.iter().enumerate() {
-            let y = TOP + 22 + i as i32 * 38;
+            let y = TOP + 20 + i as i32 * BAR_H;
             let on = *style == t.bars;
             let face = if on { pal::PAPER } else { pal::FACE };
-            ui.bevel(b, M, y, W - 2 * M, 34, !on, face);
-            ui.text(b, M + 14, y + (34 - ui.ch as i32) / 2, pal::BLACK, face, n);
+            ui.bevel(b, M, y, W - 2 * M, BAR_H - 3, !on, face);
+            ui.text(b, M + 14, y + (BAR_H - 3 - ui.ch as i32) / 2, pal::BLACK, face, n);
             let (x, w) = (M + 110, W - 2 * M - 124);
-            ui.fill(b, t.title, x, y + 6, w, 22);
+            ui.fill(b, t.title, x, y + 4, w, 22);
             let (from, end) = (x + 130, x + w);
             match style {
                 dtui::Bars::Plain => {}
-                dtui::Bars::Stripes => (0..26).for_each(|k| ui.fill(b, t.title2, end - 156 + k * 6, y + 6, 1 + k / 4, 22)),
-                dtui::Bars::Fade => (0..24).for_each(|k| ui.fill(b, dtui::mix(t.title, t.title2, (k + 1) as f32 / 24.0), from + (end - from) * k / 24, y + 6, (end - from) / 24 + 1, 22)),
-                dtui::Bars::Lines => (0..5).for_each(|k| ui.fill(b, t.title2, from, y + 10 + k * 3, end - from - 4, 1)),
-                dtui::Bars::Dots => (0..40).for_each(|k| (0..5).filter(|q| (k * 7 + q * 5) % 9 < 1 + k * 9 / 40).for_each(|q| ui.fill(b, t.title2, end - 162 + k * 4, y + 8 + q * 4, 2, 2))),
+                dtui::Bars::Stripes => (0..26).for_each(|k| ui.fill(b, t.title2, end - 156 + k * 6, y + 4, 1 + k / 4, 22)),
+                dtui::Bars::Fade => (0..24).for_each(|k| ui.fill(b, dtui::mix(t.title, t.title2, (k + 1) as f32 / 24.0), from + (end - from) * k / 24, y + 4, (end - from) / 24 + 1, 22)),
+                dtui::Bars::Lines => (0..5).for_each(|k| ui.fill(b, t.title2, from, y + 8 + k * 3, end - from - 4, 1)),
+                dtui::Bars::Dots => (0..40).for_each(|k| (0..5).filter(|q| (k * 7 + q * 5) % 9 < 1 + k * 9 / 40).for_each(|q| ui.fill(b, t.title2, end - 162 + k * 4, y + 6 + q * 4, 2, 2))),
             }
-            ui.text(b, x + 8, y + 6 + (22 - ui.ch as i32) / 2, pal::WHITE, t.title, "A window");
+            ui.text(b, x + 8, y + 4 + (22 - ui.ch as i32) / 2, pal::WHITE, t.title, "A window");
         }
-        let y = TOP + 22 + 5 * 38 + 14;
+        let y = OPTS;
         self.words(M, y, "Close, maximise and minimise");
-        self.row(M, y + 20, 130, &["On the right", "On the left"], t.left as usize);
-        self.words(M + 320, y, "The panel");
-        self.row(M + 320, y + 20, 130, &["At the bottom", "At the top"], t.top as usize);
-        let y = y + 70;
+        self.row(M, y + 18, 130, &["On the right", "On the left"], t.left as usize);
+        self.words(X_OPT, y, "The panel");
+        self.row(X_OPT, y + 18, 130, &["At the bottom", "At the top"], t.top as usize);
+        let y = y + OPT_H;
         self.words(M, y, "Clock");
-        self.row(M, y + 20, 130, &["24 hour", "12 hour"], !t.clock24 as usize);
-        self.words(M + 320, y, "The day beside it");
-        self.row(M + 320, y + 20, 130, &["Not shown", "Shown"], t.date as usize);
-        self.words(M, y + 70, "Size of everything");
-        self.row(M, y + 90, 130, &["Automatic", "Normal", "Double", "Triple"], size());
-        self.faint(M, y + 128, "Size is for screens with very small points. Programs that are open change when they are opened again. The rest needs the Dialtone desktop.", 2);
+        self.row(M, y + 18, 130, &["24 hour", "12 hour"], !t.clock24 as usize);
+        self.words(X_OPT, y, "The day beside it");
+        self.row(X_OPT, y + 18, 130, &["Not shown", "Shown"], t.date as usize);
+        let y = y + OPT_H;
+        self.words(M, y, "Desktops");
+        self.row(M, y + 18, 38, &["1", "2", "3", "4", "6", "9"], desks());
+        self.words(X_OPT, y, "Dragged to an edge, a window");
+        self.row(X_OPT, y + 18, 130, &["Fills a part", "Only moves"], (dtui::setting("snap").as_deref() == Some("off")) as usize);
+        let y = y + OPT_H;
+        self.words(M, y, "Size of everything");
+        self.row(M, y + 18, 130, &["Automatic", "Normal", "Double", "Triple"], size());
+        self.faint(M, y + 50, "Size is for screens with very small points. Programs that are open change when they are opened again. The rest needs the Dialtone desktop.", 2);
     }
     pub fn click_windows(&mut self, x: i32, y: i32) {
-        if let Some(i) = self.hit(x, y, M, TOP + 22 + 5 * 38 + 14 + 160, 130, 4) {
+        if let Some(i) = self.hit(x, y, M, OPTS + 3 * OPT_H + 18, 130, 4) {
             dtui::set_setting("size", ["auto", "1", "2", "3"][i]);
             self.ui.announce_settings();
             if self.ui.other_size() {
@@ -466,13 +478,17 @@ impl App {
             }
             return;
         }
-        let i = (y - TOP - 22).div_euclid(38);
+        if let Some(i) = self.hit(x, y, M, OPTS + 2 * OPT_H + 18, 38, DESKS.len()) {
+            dtui::set_setting("desks", &DESKS[i].to_string());
+            return self.done();
+        }
+        let i = (y - TOP - 20).div_euclid(BAR_H);
         if (0..5).contains(&i) {
             dtui::set_setting("bars", BARS[i as usize].0);
             return self.done();
         }
-        let y1 = TOP + 22 + 5 * 38 + 14;
-        for (key, px, py, vals) in [("buttons", M, y1 + 20, ["right", "left"]), ("panel", M + 320, y1 + 20, ["bottom", "top"]), ("clock", M, y1 + 90, ["24", "12"]), ("date", M + 320, y1 + 90, ["off", "on"])] {
+        let y1 = OPTS;
+        for (key, px, py, vals) in [("buttons", M, y1 + 18, ["right", "left"]), ("panel", X_OPT, y1 + 18, ["bottom", "top"]), ("clock", M, y1 + OPT_H + 18, ["24", "12"]), ("date", X_OPT, y1 + OPT_H + 18, ["off", "on"]), ("snap", X_OPT, y1 + 2 * OPT_H + 18, ["on", "off"])] {
             if let Some(i) = self.hit(x, y, px, py, 130, 2) {
                 dtui::set_setting(key, vals[i]);
                 return self.done();
@@ -481,6 +497,12 @@ impl App {
     }
 }
 
+const DESKS: [usize; 6] = [1, 2, 3, 4, 6, 9];
+/// Which of these is in.
+fn desks() -> usize {
+    let n = dtui::setting("desks").and_then(|s| s.parse().ok()).unwrap_or(4);
+    DESKS.iter().position(|d| *d == n).unwrap_or(9)
+}
 /// Which of the buttons for the size is in.
 fn size() -> usize {
     dtui::setting("size").and_then(|s| s.parse().ok()).filter(|k| (1..=3).contains(k)).unwrap_or(0)

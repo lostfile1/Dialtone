@@ -7,7 +7,7 @@ use x11rb::wrapper::ConnectionExt as _;
 
 /// '#' edge, 'w' white, 'g' grey, 's' shade, 't' title, 'T' stripes,
 /// 'a' accent, 'h' alert, 'b' blue, 'r' red, 'n' brown, 'e' green, 'k' skin
-pub const ICONS: [(&str, [&str; 16]); 28] = [
+pub const ICONS: [(&str, [&str; 16]); 31] = [
     ("globe", ["     ######     ", "   ##bbeebb##   ", "  #bbeeeebbbb#  ", " #bbeeeeebbbbe# ", " #beeeeebbbbee# ", "#bbeeeebbbbbeee#", "#bbbeeebbbbeeee#", "#bbbbeebbbbeeee#", "#bbbbbbbbbbbeee#", "#bbbbbeebbbbbee#", "#bbbbeeeebbbbbb#", " #bbbeeeeebbbb# ", " #bbbbeeeebbbb# ", "  #bbbeeebbbb#  ", "   ##bbebbb##   ", "     ######     "]),
     ("mail", ["                ", "                ", "################", "#ww##########ww#", "#wwww######wwww#", "#w#wwww##wwww#w#", "#ww#wwwwwwww#ww#", "#www##wwww##www#", "#wwwww####wwwww#", "#wwwwwwwwwwwwww#", "#wwwwwwwwwwhhww#", "#wwwwwwwwwwhhww#", "#wwwwwwwwwwwwww#", "################", "                ", "                "]),
     ("calendar", ["                ", "  ##   ##   ##  ", " ############## ", " #hhhhhhhhhhhh# ", " #hhhhhhhhhhhh# ", " ############## ", " #wwwwwwwwwwww# ", " #wsswsswsswww# ", " #wwwwwwwwwwww# ", " #wsswaawsswsw# ", " #wwwwaawwwwww# ", " #wsswsswsswww# ", " #wwwwwwwwwwww# ", " ############## ", "                ", "                "]),
@@ -32,6 +32,9 @@ pub const ICONS: [(&str, [&str; 16]); 28] = [
     ("heart", ["                ", "  ####    ####  ", " #hhhh#  #hhhh# ", "#hhwwhh##hhhhhh#", "#hhwhhhhhhhhhhh#", "#hhhhhhhhhhhhhh#", "#hhhhhhhhhhhhhh#", " #hhhhhhhhhhhh# ", "  #hhhhhhhhhh#  ", "   #hhhhhhhh#   ", "    #hhhhhh#    ", "     #hhhh#     ", "      #hh#      ", "       ##       ", "                ", "                "]),
     ("key", ["                ", "   #####        ", "  #aaaaa#       ", " #aa###aa#      ", " #a#   #a#      ", " #a#   #a#######", " #a#   #aaaaaaa#", " #aa###aa##a#a##", "  #aaaaa# #a#a# ", "   #####  ### # ", "                ", "                ", "                ", "                ", "                ", "                "]),
     ("cart", ["                ", "###             ", "#ss#            ", " ##s############", "  #s#eeeeeeeeee#", "  #s#e#e#e#e#ee#", "   #s#eeeeeeee# ", "   #s#e#e#e#ee# ", "    #s#eeeeee#  ", "    #s#######   ", "    #ssssssss#  ", "     ########   ", "    ##    ##    ", "   #ss#  #ss#   ", "    ##    ##    ", "                "]),
+    ("chart", ["################", "#gggggggggggggg#", "#g############g#", "#g############g#", "#g#######e####g#", "#g######ee####g#", "#g#e####e#e###g#", "#g#ee##ee#e###g#", "#ge##e#e##e##eg#", "#g###ee###e#e#g#", "#g####e###ee##g#", "#g############g#", "#gggggggggggggg#", "################", "     #ssss#     ", "   ##########   "]),
+    ("sum", ["  ############  ", " #gggggggggggg# ", " #g##########g# ", " #g#eeeeeeee#g# ", " #g#eeeeeeee#g# ", " #g##########g# ", " #gggggggggggg# ", " #gwwgwwgwwgaa# ", " #gwwgwwgwwgaa# ", " #gggggggggggg# ", " #gwwgwwgwwgaa# ", " #gwwgwwgwwgaa# ", " #gggggggggggg# ", " #gwwwwwgwwghh# ", " #gggggggggggg# ", "  ############  "]),
+    ("clip", ["      ####      ", "  ####gg####    ", " #nn#gggggg#nn# ", " #nn########nn# ", " #n#wwwwwwww#n# ", " #n#wssssssw#n# ", " #n#wwwwwwww#n# ", " #n#wssssssw#n# ", " #n#wwwwwwww#n# ", " #n#wsssswww#n# ", " #n#wwwwwwww#n# ", " #n#wwwwwwww#n# ", " #n##########n# ", " #nnnnnnnnnnnn# ", " ############## ", "                "]),
     ("trash", ["      ####      ", "  ############  ", " #gggggggggggg# ", "  ############  ", "  #gggggggggg#  ", "  #gg#gg#gg#g#  ", "  #gg#gg#gg#g#  ", "  #gg#gg#gg#g#  ", "  #gg#gg#gg#g#  ", "  #gg#gg#gg#g#  ", "  #gg#gg#gg#g#  ", "  #gg#gg#gg#g#  ", "  #gggggggggg#  ", "   ##########   ", "                ", "                "]),
     ("power", ["                ", "       ##       ", "       ##       ", "   ##  ##  ##   ", "  #h#  ##  #h#  ", " #h#   ##   #h# ", " #h#   ##   #h# ", "#h#    ##    #h#", "#h#          #h#", "#h#          #h#", " #h#        #h# ", " #h##      ##h# ", "  #hh######hh#  ", "   ##hhhhhh##   ", "     ######     ", "                "]),
     ("bluetooth", ["    ########    ", "   #bbbbbbbb#   ", "  #bbbbwbbbbb#  ", "  #bbbbwwbbbb#  ", "  #bbbbwbwbbb#  ", "  #bwbbwbbwbb#  ", "  #bbwbwbwbbb#  ", "  #bbbwwwbbbb#  ", "  #bbbwwwbbbb#  ", "  #bbwbwbwbbb#  ", "  #bwbbwbbwbb#  ", "  #bbbbwbwbbb#  ", "  #bbbbwwbbbb#  ", "  #bbbbwbbbbb#  ", "   #bbbbbbbb#   ", "    ########    "]),
@@ -39,7 +42,7 @@ pub const ICONS: [(&str, [&str; 16]); 28] = [
 ];
 
 /// Our own programs and their icons.
-pub const OURS: [(&str, &str); 15] = [("dtfiles --storage", "safe"), ("dtupdate", "disk"), ("dtchat", "chat"), ("dtlink", "waves"), ("dtblue", "bluetooth"), ("dtworld", "globe"), ("dtmail", "mail"), ("dtcal", "calendar"), ("dtfiles", "folder"), ("dtfurn", "sofa"), ("dtsettings", "gear"), ("dtapps", "star"), ("dtnote", "file"), ("dtpaint", "paint"), ("xterm", "terminal")];
+pub const OURS: [(&str, &str); 19] = [("dtfiles --storage", "safe"), ("dtupdate", "disk"), ("dtchat", "chat"), ("dtlink", "waves"), ("dtblue", "bluetooth"), ("dtworld", "globe"), ("dtmail", "mail"), ("dtcal", "calendar"), ("dtfiles", "folder"), ("dtfurn", "sofa"), ("dtsettings", "gear"), ("dtapps", "star"), ("dtnote", "file"), ("dtpaint", "paint"), ("xterm", "terminal"), ("dtterm", "terminal"), ("dttop", "chart"), ("dtcalc", "sum"), ("dtclip", "clip")];
 
 /// Its points, with how solid each is in the top byte.
 pub fn icon(name: &str, t: &Theme) -> Option<[u32; 256]> {

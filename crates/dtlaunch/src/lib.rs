@@ -233,7 +233,7 @@ mod tests {
         assert!(parse_entry("[Desktop Entry]\nType=Application\nName=X\nExec=x\nNoDisplay=true").is_none());
         assert!(parse_entry("[Desktop Entry]\nType=Link\nName=X\nExec=x").is_none());
         let t = parse_entry("[Desktop Entry]\nType=Application\nName=T\nExec=htop\nTerminal=true").unwrap();
-        assert!(t.command.starts_with("xterm -e htop"));
+        assert!(t.command.starts_with("dtterm -e htop ||"));
         // nothing in an entry may reach the shell as shell
         let e = parse_entry("[Desktop Entry]\nType=Application\nName=X\nExec=a;rm $HOME `id` 100%%").unwrap();
         assert_eq!(e.command, "'a;rm' '$HOME' '`id`' '100%'");

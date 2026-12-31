@@ -19,7 +19,7 @@ use x11rb::connection::Connection;
 use x11rb::protocol::xproto::*;
 use x11rb::protocol::Event;
 
-const BEFORE: [(&str, &str); 11] = [
+const BEFORE: [(&str, &str); 14] = [
     ("World Browser", "dtworld"),
     ("Chat", "dtchat"),
     ("Mail", "dtmail"),
@@ -30,6 +30,9 @@ const BEFORE: [(&str, &str); 11] = [
     ("Paint", "dtpaint"),
     ("Furniture Maker", "dtfurn"),
     ("Terminal", "!terminal"),
+    ("Calculator", "dtcalc"),
+    ("System Monitor", "dttop"),
+    ("Clipboard", "dtclip"),
     ("", ""),
 ];
 const AFTER: [(&str, &str); 8] = [("Add a Shortcut...", "dtapps"), ("", ""), ("Look & Settings", "dtsettings"), ("Welcome Tour", "dtworld --tour"), ("Update...", "dtupdate"), ("", ""), ("Log Out", "!quit"), ("Shut Down...", "!leave")];
@@ -70,6 +73,8 @@ fn panel_y(ui: &Ui) -> i32 {
 }
 const DIAL_W: i32 = 78;
 const CLOCK_W: i32 = 70;
+/// one of the little screens that stand for desktops
+const DESK_W: i32 = 22;
 /// with the day beside it
 const DATE_W: i32 = 150;
 const ITEM_H: i32 = 26;
@@ -101,6 +106,13 @@ struct Panel {
     tasks: Vec<Task>,
     active: Window,
     hidden: Vec<Window>,
+    /// how many desktops, which one is up, and those that have windows
+    desks: usize,
+    desk: usize,
+    busy: Vec<usize>,
+    a_desks: Atom,
+    a_desk: Atom,
+    a_wm_desk: Atom,
     clock: String,
     a_minimize: Atom,
     a_minimized: Atom,
@@ -153,6 +165,12 @@ fn main() -> Res<()> {
         a_active: ui.atom("_NET_ACTIVE_WINDOW"),
         a_net_name: ui.atom("_NET_WM_NAME"),
         a_utf8: ui.atom("UTF8_STRING"),
+        a_desks: ui.atom("_NET_NUMBER_OF_DESKTOPS"),
+        a_desk: ui.atom("_NET_CURRENT_DESKTOP"),
+        a_wm_desk: ui.atom("_NET_WM_DESKTOP"),
+        desks: 1,
+        desk: 0,
+        busy: vec![],
         a_minimize: ui.atom("_DT_MINIMIZE"),
         a_minimized: ui.atom("_DT_MINIMIZED"),
         a_reload: ui.atom("_DT_RELOAD"),
@@ -227,7 +245,7 @@ fn main() -> Res<()> {
                     p.collect_notices();
                     dirty = true;
                 }
-                Event::PropertyNotify(e) if e.atom == p.a_list || e.atom == p.a_active || e.atom == p.a_minimized => {
+                Event::PropertyNotify(e) if e.atom == p.a_list || e.atom == p.a_active || e.atom == p.a_minimized || e.atom == p.a_desk || e.atom == p.a_desks => {
                     p.refresh();
                     dirty = true;
                 }
@@ -313,17 +331,27 @@ impl Panel {
     }
 
     fn prop32(&self, win: Window, atom: Atom) -> Vec<u32> {
-        self.ui.conn.get_property(false, win, atom, AtomEnum::WINDOW, 0, 1024).ok().and_then(|c| c.reply().ok()).and_then(|r| r.value32().map(|v| v.collect())).unwrap_or_default()
+        self.ui.conn.get_property(false, win, atom, AtomEnum::ANY, 0, 1024).ok().and_then(|c| c.reply().ok()).and_then(|r| r.value32().map(|v| v.collect())).unwrap_or_default()
     }
 
     fn refresh(&mut self) {
         let get = |win: Window, prop: Atom, ty: Atom| {
             self.ui.conn.get_property(false, win, prop, ty, 0, 256).ok().and_then(|c| c.reply().ok()).map(|r| r.value).filter(|v| !v.is_empty())
         };
+        let one = |a: Atom| self.prop32(self.ui.root, a).first().copied().unwrap_or(0) as usize;
+        (self.desks, self.desk) = (one(self.a_desks).clamp(1, 9), one(self.a_desk));
+        let mut busy = vec![];
         let mut old = std::mem::take(&mut self.tasks);
         self.tasks = self
             .prop32(self.ui.root, self.a_list)
             .into_iter()
+            .filter(|win| match self.prop32(*win, self.a_wm_desk).first() {
+                Some(&d) if d != u32::MAX => {
+                    busy.push(d as usize);
+                    d as usize == self.desk
+                }
+                _ => true,
+            })
             .map(|win| {
                 let raw = get(win, self.a_net_name, self.a_utf8).or_else(|| get(win, AtomEnum::WM_NAME.into(), AtomEnum::ANY.into())).unwrap_or_default();
                 let title = String::from_utf8_lossy(&raw).into_owned();
@@ -332,6 +360,7 @@ impl Panel {
                 Task { win, title, icon: had.or_else(|| Picture::of_window(&self.ui, win)) }
             })
             .collect();
+        self.busy = busy;
         self.active = self.prop32(self.ui.root, self.a_active).first().copied().unwrap_or(0);
         self.hidden = self.prop32(self.ui.root, self.a_minimized);
     }
@@ -339,8 +368,30 @@ impl Panel {
     fn clock_w(&self) -> i32 {
         if self.ui.theme.date { DATE_W } else { CLOCK_W }
     }
+    /// Where the window buttons begin: after the little screens, if there
+    /// is room for those.
+    fn tasks_x(&self) -> i32 {
+        DIAL_W + 12 + if self.shows_desks() { self.desks as i32 * DESK_W + 8 } else { 0 }
+    }
+    fn shows_desks(&self) -> bool {
+        self.desks > 1 && self.ui.main().w >= 760
+    }
+    fn draw_desks(&self) {
+        let (ui, h) = (&self.ui, PANEL_H as i32);
+        for d in 0..self.desks {
+            let x = DIAL_W + 10 + d as i32 * DESK_W;
+            let on = d == self.desk;
+            let face = if on { ui.theme.title } else { pal::FACE };
+            ui.bevel(self.win, x, 5, DESK_W - 2, h - 10, !on, face);
+            let n = (d + 1).to_string();
+            ui.text(self.win, x + (DESK_W - 2 - ui.text_w(&n)) / 2, (h - ui.ch as i32) / 2, if on { pal::WHITE } else if self.busy.contains(&d) { pal::BLACK } else { pal::SHADE }, face, &n);
+            if self.busy.contains(&d) {
+                ui.fill(self.win, if on { ui.theme.accent } else { ui.theme.title2 }, x + 4, h - 9, DESK_W - 10, 2);
+            }
+        }
+    }
     fn task_w(&self) -> i32 {
-        let room = self.parts().last().map_or(0, |p| p.1) - DIAL_W - 18;
+        let room = self.parts().last().map_or(0, |p| p.1) - self.tasks_x() - 6;
         (room / self.tasks.len().max(1) as i32).min(190)
     }
 
@@ -357,10 +408,13 @@ impl Panel {
             }
         }
         ui.text(self.win, 32, (h - ui.ch as i32) / 2, pal::BLACK, pal::FACE, "Dial");
+        if self.shows_desks() {
+            self.draw_desks();
+        }
         // window buttons
         let tw = self.task_w();
         for (i, t) in self.tasks.iter().enumerate() {
-            let x = DIAL_W + 12 + i as i32 * tw;
+            let x = self.tasks_x() + i as i32 * tw;
             let on = t.win == self.active;
             let face = if on { pal::PAPER } else { pal::FACE };
             ui.bevel(self.win, x, 3, tw - 4, h - 6, !on, face);
@@ -482,6 +536,10 @@ impl Panel {
         self.ask_wm(win, self.a_active, x11rb::CURRENT_TIME);
     }
 
+    fn ask_desk(&self, to: usize) {
+        let ev = ClientMessageEvent::new(32, self.ui.root, self.a_desk, [to as u32, x11rb::CURRENT_TIME, 0, 0, 0]);
+        let _ = self.ui.conn.send_event(false, self.ui.root, EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY, ev);
+    }
     fn ask_wm(&self, win: Window, kind: Atom, time: u32) {
         let ev = ClientMessageEvent::new(32, win, kind, [2, time, 0, 0, 0]);
         let _ = self.ui.conn.send_event(false, self.ui.root, EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY, ev);
@@ -525,7 +583,20 @@ impl Panel {
             }
             return true;
         }
-        if self.press_part(&e) || matches!(e.detail, 4 | 5) {
+        if self.press_part(&e) {
+            return true;
+        }
+        if self.shows_desks() && (DIAL_W + 8..self.tasks_x() - 4).contains(&x) {
+            let to = match e.detail {
+                4 => (self.desk + self.desks - 1) % self.desks,
+                5 => (self.desk + 1) % self.desks,
+                _ => ((x - DIAL_W - 10).max(0) / DESK_W) as usize,
+            };
+            self.set_menu(false);
+            self.ask_desk(to.min(self.desks - 1));
+            return true;
+        }
+        if matches!(e.detail, 4 | 5) {
             return true;
         }
         if x < DIAL_W + 8 {
@@ -546,8 +617,8 @@ impl Panel {
             self.show_list(false);
         }
         let tw = self.task_w();
-        let i = (x - DIAL_W - 12) / tw;
-        if x >= DIAL_W + 12 && (i as usize) < self.tasks.len() {
+        let i = (x - self.tasks_x()) / tw;
+        if x >= self.tasks_x() && (i as usize) < self.tasks.len() {
             // clicking the window you're already in tucks it away
             let win = self.tasks[i as usize].win;
             let kind = if win == self.active && !self.hidden.contains(&win) { self.a_minimize } else { self.a_active };

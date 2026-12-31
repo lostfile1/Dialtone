@@ -20,6 +20,7 @@ pub mod cards;
 pub mod checkers;
 pub mod chess;
 pub mod club;
+pub mod clubs;
 pub mod doc;
 pub mod field;
 pub mod furniture;
@@ -333,7 +334,7 @@ pub struct Portal {
 /// 9: building many tiles at once, and what was said before we came.
 /// 10: storage.
 /// 11: pieces that react, channels, screens and building areas.
-pub const PROTO: u32 = 11;
+pub const PROTO: u32 = 12;
 fn first() -> u32 {
     1
 }
@@ -385,6 +386,8 @@ pub enum C2S {
     Read { channel: String },
     Say { channel: String, text: String },
     Unsay { channel: String, n: u64 },
+    /// Which clubs there are. After it, changes come by themselves.
+    Clubs,
     /// After a quiet login: what there is for us, since a time.
     News { since: u64 },
     /// Go up to a big screen; and, after a login for folders, show or watch.
@@ -698,6 +701,8 @@ pub enum S2C {
     Heard { channel: String, lines: Vec<Word> },
     Word { channel: String, line: Word },
     Unsaid { channel: String, ns: Vec<u64> },
+    /// `start`: we may start one
+    Clubs { list: Vec<clubs::Card>, start: bool },
     News { inside: bool, given: Vec<String>, missed: Vec<(u64, String)>, soon: Vec<(u64, String)>, named: Vec<(String, Word)> },
     /// Parts of this room where we may build, or that we look after.
     Areas { areas: Vec<Zone>, runs: bool },
