@@ -101,9 +101,7 @@ impl App {
         let p = &mut self.pages;
         if (w, h) != (p.w, p.h) {
             (p.w, p.h) = (w, h);
-            let _ = self.ui.conn.free_pixmap(p.buf);
-            p.buf = self.ui.conn.generate_id()?;
-            self.ui.conn.create_pixmap(self.ui.depth, p.buf, p.win, w.max(1) as u16, h.max(1) as u16)?;
+            self.ui.fit_buffer(&mut p.buf, p.win, w, h)?;
         }
         p.dirty = true;
         Ok(())

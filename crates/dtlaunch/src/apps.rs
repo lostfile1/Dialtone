@@ -305,15 +305,9 @@ pub fn opens(kind: &str, all: &[(String, Entry)]) -> Option<(String, Entry)> {
 pub fn choose(sort: &Sort, id: &str) -> std::io::Result<()> {
     let p = chosen_file();
     std::fs::create_dir_all(config())?;
+    let _turn = dtkeep::lock();
     let had = std::fs::read_to_string(&p).unwrap_or_default();
-    write(&p, &give(&had, sort.kinds, id))
-}
-fn write(p: &Path, text: &str) -> std::io::Result<()> {
-    // where it leads, if it is a link to somewhere one keeps such files
-    let p = p.canonicalize().unwrap_or(p.to_path_buf());
-    let tmp = p.with_extension(format!("new{}", std::process::id()));
-    std::fs::write(&tmp, text)?;
-    std::fs::rename(tmp, p)
+    dtkeep::write(&p, &give(&had, sort.kinds, id))
 }
 
 /// The path in a `file://` address: some letters are written as numbers.

@@ -376,7 +376,7 @@ impl App {
         }
         let _ = std::fs::create_dir_all(dtui::config_dir());
         if let Ok(s) = serde_json::to_string_pretty(&self.spots) {
-            let _ = std::fs::write(places_file(), s);
+            let _ = dtnet::write_file(&places_file(), &s);
         }
     }
 
@@ -412,7 +412,7 @@ impl App {
             return;
         }
         let p = notes_dir().join(w.name.trim_start_matches("note:"));
-        if let Err(e) = std::fs::write(&p, w.note.all()) {
+        if let Err(e) = dtnet::write_file(&p, &w.note.all()) {
             self.ui.notify("Sticky notes", &format!("Could not save one: {e}"), dtui::Go::Nowhere);
         }
     }

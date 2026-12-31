@@ -234,9 +234,7 @@ impl App {
     pub fn resize_desk(&mut self, w: i32, h: i32) -> Res<()> {
         if (w, h) != (self.desk.w, self.desk.h) {
             (self.desk.w, self.desk.h) = (w, h);
-            let _ = self.ui.conn.free_pixmap(self.desk.buf);
-            self.desk.buf = self.ui.conn.generate_id()?;
-            self.ui.conn.create_pixmap(self.ui.depth, self.desk.buf, self.desk.win, w.max(1) as u16, h.max(1) as u16)?;
+            self.ui.fit_buffer(&mut self.desk.buf, self.desk.win, w, h)?;
             self.desk.dirty = true;
         }
         Ok(())

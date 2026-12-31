@@ -9,7 +9,7 @@
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::io::{BufRead, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 pub mod arcade;
 pub mod cabinet;
@@ -945,12 +945,7 @@ impl Identity {
 
     /// Write this key to `path`, replacing what is there (mode 0600).
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        use std::os::unix::fs::OpenOptionsExt;
-        if let Some(d) = path.parent() {
-            std::fs::create_dir_all(d)?;
-        }
-        let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(path)?;
-        f.write_all(hex(&self.key.to_bytes()).as_bytes())
+        dtkeep::write_private(path, &hex(&self.key.to_bytes()))
     }
 }
 
@@ -1086,12 +1081,7 @@ pub fn is_news_to_us(e: &std::io::Error) -> bool {
     e.kind() == std::io::ErrorKind::Unsupported
 }
 
-pub fn config_dir() -> PathBuf {
-    if let Ok(x) = std::env::var("XDG_CONFIG_HOME") {
-        return PathBuf::from(x).join("dialtone");
-    }
-    PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".into())).join(".config/dialtone")
-}
+pub use dtkeep::config_dir;
 
 pub fn clean_text(s: &str, max: usize) -> String {
     s.chars().filter(|c| !c.is_control()).take(max).collect()

@@ -167,9 +167,7 @@ fn main() -> Res<()> {
                 Event::MotionNotify(e) => dirty |= a.motion(e.event_x as i32, e.event_y as i32, With::of(e.state.into())),
                 Event::ConfigureNotify(e) if (e.width as i32, e.height as i32) != (a.w, a.h) => {
                     (a.w, a.h) = (e.width as i32, e.height as i32);
-                    let _ = a.ui.conn.free_pixmap(a.buf);
-                    a.buf = a.ui.conn.generate_id()?;
-                    a.ui.conn.create_pixmap(a.ui.depth, a.buf, a.win, e.width.max(1), e.height.max(1))?;
+                    a.ui.fit_buffer(&mut a.buf, a.win, e.width as i32, e.height as i32)?;
                     a.fit();
                     dirty = true;
                 }

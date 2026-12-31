@@ -186,7 +186,7 @@ pub fn answer(state: &Mutex<State>, key: &str, name: &str, ask: Ask, sealer: &mu
     let began = Instant::now();
     loop {
         let late = began.elapsed() > PATIENCE;
-        let r = state.lock().unwrap().cast_ask(key, name, &ask, late);
+        let r = state.held().cast_ask(key, name, &ask, late);
         if let Some(reply) = r {
             return sealer.send(out, &S2C::Cast { reply });
         }

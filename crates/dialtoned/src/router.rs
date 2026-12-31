@@ -2,6 +2,7 @@
 //! them understand: NAT-PMP, and UPnP. The opening is lent for an hour at a
 //! time, renewed while the world runs, and given back when it stops.
 
+use crate::Turn;
 use crate::pass::Reach;
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4, TcpStream, UdpSocket};
@@ -33,7 +34,7 @@ pub fn keep_open(port: u16, reach: Reach) {
         let r = gateway().and_then(|g| pmp(SocketAddrV4::new(g, 5351), port)).or_else(|| upnp(SSDP, port));
         match r {
             Some((out, way)) => {
-                *OPEN.lock().unwrap() = Some(way);
+                *OPEN.held() = Some(way);
                 if shared(*out.ip()) {
                     reach.set(false, "", "Your router let us in, but it has no address of its own on the internet: your provider shares one among several homes. People can still come through another world.");
                 } else {

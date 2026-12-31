@@ -1,5 +1,21 @@
 # What's new
 
+## 0.17.4
+
+A check of everything, with programs that clicked, typed and sent nonsense at random for a long time.
+
+**Settings can't be lost.** Two programs that saved a setting at the same moment could undo each other's, or
+all of them. They take turns now, and no file is ever seen half written. The same goes for shortcuts, friends,
+worlds, letters and whom you ignore.
+
+**Friends and ignoring.** The World Browser could put back an older list over what was changed in the chat. It
+only changes what you change now, and sees within seconds what the chat did.
+
+**The desktop's icons** are no longer made anew each time some setting changes, which also closed an open menu.
+
+**Servers go on.** Something that goes wrong for one visitor can't stop a whole world any more, only send that one
+out. Update the server for this.
+
 ## 0.17.3
 
 Taking one shortcut off the desktop could make all of them disappear. They weren't gone: the desktop had

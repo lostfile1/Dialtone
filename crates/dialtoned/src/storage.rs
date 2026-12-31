@@ -496,11 +496,11 @@ pub fn answer(state: &Mutex<State>, key: &str, name: &str, ask: Ask, sealer: &mu
     let say = |sealer: &mut Sealer, out: &mut TcpStream, reply: Reply| sealer.send(out, &S2C::Store { reply });
     match ask {
         Ask::List { which } => {
-            let (items, room) = { let st = state.lock().unwrap(); (st.store_list(key, which, None), st.room_of(key)) };
+            let (items, room) = { let st = state.held(); (st.store_list(key, which, None), st.room_of(key)) };
             send_list(items, room, sealer, out)
         }
         Ask::Shelf { shelf } => {
-            let r = { let st = state.lock().unwrap(); st.pass(key, &shelf).filter(|_| st.shelf_is(&shelf)).map(|adds| (st.store_list(key, Which::Everyone, Some(&shelf)), Room { adds: adds && st.may_keep(key), ..st.room_of(key) })) };
+            let r = { let st = state.held(); st.pass(key, &shelf).filter(|_| st.shelf_is(&shelf)).map(|adds| (st.store_list(key, Which::Everyone, Some(&shelf)), Room { adds: adds && st.may_keep(key), ..st.room_of(key) })) };
             match r {
                 Some((items, room)) => send_list(items, room, sealer, out),
                 None => say(sealer, out, no("open the shelf where it stands first")),
@@ -508,7 +508,7 @@ pub fn answer(state: &Mutex<State>, key: &str, name: &str, ask: Ask, sealer: &mu
         }
         Ask::New { id, size, meta } => {
             {
-                let mut st = state.lock().unwrap();
+                let mut st = state.held();
                 let bad = !id_ok(&id) || (size != 0 && !locked_ok(size)) || meta.len() > META_MAX || unhex(&meta).is_none();
                 let why = if bad { Some("a file can have up to 2 GB".into()) } else if st.storage.all.get(key).is_some_and(|m| m.contains_key(&id)) { Some("that is there already".into()) } else { st.no_room(key, size) };
                 if let Some(why) = why {
@@ -527,7 +527,7 @@ pub fn answer(state: &Mutex<State>, key: &str, name: &str, ask: Ask, sealer: &mu
         Ask::More { id } => take_in(state, key, &id, sealer, opener, rd, out),
         Ask::Get { by, id, at, parts } => {
             let file = {
-                let st = state.lock().unwrap();
+                let st = state.held();
                 st.may_get(key, &by, &id).map(|i| (st.store_file(&by, &id), i.size))
             };
             let Some((path, size)) = file else { return say(sealer, out, no("it is gone, or no longer shared with you")) };
@@ -549,7 +549,7 @@ pub fn answer(state: &Mutex<State>, key: &str, name: &str, ask: Ask, sealer: &mu
             out.flush()
         }
         ask => {
-            let r = state.lock().unwrap().store_ask(key, name, ask);
+            let r = state.held().store_ask(key, name, ask);
             say(sealer, out, r)
         }
     }
@@ -568,7 +568,7 @@ fn send_list(items: Vec<Item>, room: Room, sealer: &mut Sealer, out: &mut TcpStr
 fn take_in(state: &Mutex<State>, key: &str, id: &str, sealer: &mut Sealer, opener: &mut Opener, rd: &mut BufReader<TcpStream>, out: &mut TcpStream) -> std::io::Result<()> {
     let me = (key.to_string(), id.to_string());
     let (path, size) = {
-        let mut st = state.lock().unwrap();
+        let mut st = state.held();
         let why = match st.storage.all.get(key).and_then(|m| m.get(id)) {
             None => Some("it is gone"),
             Some(i) if i.whole => Some("all of it is here already"),
@@ -584,7 +584,7 @@ fn take_in(state: &Mutex<State>, key: &str, id: &str, sealer: &mut Sealer, opene
         (st.store_file(key, id), st.storage.all[key][id].size)
     };
     let r = take_parts(&path, size, sealer, opener, rd, out);
-    let mut st = state.lock().unwrap();
+    let mut st = state.held();
     st.storage.busy.remove(&me);
     r?;
     let there = st.storage.all.get_mut(key).and_then(|m| m.get_mut(id));

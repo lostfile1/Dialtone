@@ -95,6 +95,7 @@ pub fn read_marks(world: &str) -> BTreeMap<String, u64> {
     }).collect()
 }
 pub fn mark_read(world: &str, channel: &str, n: u64) {
+    let _turn = dtkeep::lock();
     let old = std::fs::read_to_string(read_path()).unwrap_or_default();
     let mine = format!("{world}\t{channel}\t");
     let text: String = old.lines().filter(|l| !l.starts_with(&mine)).map(|l| format!("{l}\n")).collect();
@@ -135,9 +136,16 @@ fn ignored_path() -> PathBuf {
 pub fn ignored() -> BTreeMap<String, String> {
     std::fs::read_to_string(ignored_path()).unwrap_or_default().lines().filter_map(|l| l.split_once('\t')).map(|(k, n)| (k.to_string(), n.to_string())).collect()
 }
-pub fn save_ignored(i: &BTreeMap<String, String>) {
+/// Ignore them, or no more. True if they are ignored now, and all who are.
+pub fn ignore(key: &str, name: &str) -> (bool, BTreeMap<String, String>) {
+    let all = crate::change(ignored, save_ignored, |i| if i.remove(key).is_none() {
+        i.insert(key.into(), name.into());
+    }).unwrap_or_else(|_| ignored());
+    (all.contains_key(key), all)
+}
+fn save_ignored(i: &BTreeMap<String, String>) -> std::io::Result<()> {
     let text: String = i.iter().map(|(k, n)| format!("{k}\t{n}\n")).collect();
-    let _ = crate::write_file(&ignored_path(), &text);
+    crate::write_file(&ignored_path(), &text)
 }
 
 /// A player as the world describes them, but named by their key.

@@ -569,7 +569,7 @@ pub fn attend(state: &Mutex<State>, key: &str, name: &str, sealer: &mut Sealer, 
                 while !asks.take() {
                     std::thread::sleep(Duration::from_millis(10));
                 }
-                if state.lock().unwrap().world.bans.iter().any(|b| b == key) {
+                if state.held().world.bans.iter().any(|b| b == key) {
                     return Ok(());
                 }
                 casts::answer(state, key, name, ask, sealer, out)?;
@@ -579,7 +579,7 @@ pub fn attend(state: &Mutex<State>, key: &str, name: &str, sealer: &mut Sealer, 
                 while !asks.take() {
                     std::thread::sleep(Duration::from_millis(10));
                 }
-                if state.lock().unwrap().world.bans.iter().any(|b| b == key) {
+                if state.held().world.bans.iter().any(|b| b == key) {
                     return Ok(());
                 }
                 storage::answer(state, key, name, ask, sealer, opener, rd, out)?;
@@ -595,7 +595,7 @@ pub fn attend(state: &Mutex<State>, key: &str, name: &str, sealer: &mut Sealer, 
         }
         let what = if let Ask::Store { path, base, hash, size, meta, epoch } = &ask { Some((path.clone(), base.clone(), hash.clone(), *size, meta.clone(), *epoch)) } else { None };
         let mut replies = {
-            let mut st = state.lock().unwrap();
+            let mut st = state.held();
             if st.world.bans.iter().any(|b| b == key) {
                 return Ok(());
             }
@@ -607,7 +607,7 @@ pub fn attend(state: &Mutex<State>, key: &str, name: &str, sealer: &mut Sealer, 
         }
         if let (Reply::Ready, Some((path, base, hash, size, meta, epoch))) = (&reply, what) {
             sealer.send(out, &S2C::Cab { id: id.clone(), reply })?;
-            let tmp = state.lock().unwrap().blob(&id, &format!("new-{}", &nonce()[..24]));
+            let tmp = state.held().blob(&id, &format!("new-{}", &nonce()[..24]));
             let got = take_in(&tmp, &hash, size, opener, rd);
             reply = match got {
                 Err(e) => {
@@ -617,7 +617,7 @@ pub fn attend(state: &Mutex<State>, key: &str, name: &str, sealer: &mut Sealer, 
                 Ok(false) => Reply::No { why: "it did not arrive whole".into() },
                 Ok(true) => {
                     // things may have changed while it was on its way
-                    let mut st = state.lock().unwrap();
+                    let mut st = state.held();
                     if !st.cabs.get(&id).is_some_and(|c| c.has(key)) {
                         Reply::Shut
                     } else if let Some(r) = st.may_store(&id, &path, &base, &hash, size, &meta, epoch) {

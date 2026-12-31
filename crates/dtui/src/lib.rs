@@ -47,12 +47,7 @@ pub enum Go {
     Window(Window),
 }
 
-pub fn config_dir() -> std::path::PathBuf {
-    if let Ok(x) = std::env::var("XDG_CONFIG_HOME") {
-        return std::path::PathBuf::from(x).join("dialtone");
-    }
-    std::path::PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".into())).join(".config/dialtone")
-}
+pub use dtkeep::config_dir;
 
 /// Read one `key=value` setting from the desktop config file.
 pub fn setting(key: &str) -> Option<String> {
@@ -62,11 +57,16 @@ pub fn setting(key: &str) -> Option<String> {
 
 pub fn set_setting(key: &str, value: &str) {
     let path = config_dir().join("desktop");
-    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    let _turn = dtkeep::lock();
+    let text = match std::fs::read_to_string(&path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        // better not changed than all the others lost
+        Err(_) => return,
+    };
     let mut lines: Vec<String> = text.lines().filter(|l| l.split_once('=').map(|(k, _)| k) != Some(key)).map(String::from).collect();
     lines.push(format!("{key}={value}"));
-    let _ = std::fs::create_dir_all(config_dir());
-    let _ = std::fs::write(path, lines.join("\n") + "\n");
+    let _ = dtkeep::write(&path, &(lines.join("\n") + "\n"));
 }
 
 /// Break text into lines of at most `cols` characters, at spaces if it can.
@@ -190,6 +190,13 @@ impl Ui {
         self.conn.intern_atom(false, name.as_bytes()).ok().and_then(|c| c.reply().ok()).map(|r| r.atom).unwrap_or(0)
     }
 
+    /// A picture to draw a window in, as large as that has become.
+    pub fn fit_buffer(&self, buf: &mut Pixmap, win: Window, w: i32, h: i32) -> Res<()> {
+        let _ = self.conn.free_pixmap(*buf);
+        *buf = self.conn.generate_id()?;
+        self.conn.create_pixmap(self.depth, *buf, win, w.max(1) as u16, h.max(1) as u16)?;
+        Ok(())
+    }
     pub fn window(&self, x: i16, y: i16, w: u16, h: u16, bg: u32, mask: EventMask, override_redirect: bool) -> Res<Window> {
         let win = self.conn.generate_id()?;
         let aux = CreateWindowAux::new().background_pixel(self.theme.show(bg)).event_mask(mask).override_redirect(override_redirect as u32);

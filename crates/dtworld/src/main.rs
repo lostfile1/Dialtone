@@ -175,6 +175,8 @@ struct App {
     /// things to tell the user about even if they are in another window
     alerts: Vec<(String, String, dtui::Go)>,
     /// how much of the log we had seen, and when it last grew
+    /// when the lists of friends and of the ignored were last changed
+    lists: (Instant, [Option<std::time::SystemTime>; 2]),
     heard: (usize, Instant),
     /// where the world window is on the screen
     pos: (i32, i32),
@@ -374,7 +376,7 @@ fn main() -> Res<()> {
         view: None,
         wired: Default::default(),
         voice: voice::Voice::new(&keys), sky: sky::Sky::new(&ui, win)?, homes: Default::default(), boards: Default::default(), out: Default::default(), shelves: Default::default(), pages, newer: None, bye: None, leaving: None, tour: tour::Tour::default(), cab: cabinet::Cab::default(), addr: String::new(),
-        games: games::Games::new(&ui, &keys)?, sound: music::Sound::new(), a_reload: ui.atom("_DT_RELOAD"), talk: Default::default(), taker, for_shelf: None, clip: None, shift: false, desk, furnish, ranks: Default::default(), log: vec![], alerts: vec![], heard: (0, Instant::now()), pos: (44, 58),
+        games: games::Games::new(&ui, &keys)?, sound: music::Sound::new(), a_reload: ui.atom("_DT_RELOAD"), talk: Default::default(), taker, for_shelf: None, clip: None, shift: false, desk, furnish, ranks: Default::default(), log: vec![], alerts: vec![], lists: (Instant::now(), dtnet::lists_changed()), heard: (0, Instant::now()), pos: (44, 58),
         ui, win, buf, w, h, ident, me, nick: dtnet::nick(), screen: Screen::Menu, bookmarks: dtnet::bookmarks(), friends: dtnet::friends(), whereabouts: vec![],
         share: dtui::setting("share").as_deref() == Some("on"), sel: 0, input: String::new(), msg: String::new(), frame: 0, look: Look::default(), sprite: None,
         picture_error: String::new(), tileset: None, holding: Holding::Nothing, overlay: Overlay::None, bag: Bag::default(), found: vec![], exploring: false, peeking: false,
@@ -488,9 +490,7 @@ fn main() -> Res<()> {
                     let (nw, nh) = (e.width as i32, e.height as i32);
                     if (nw, nh) != (app.w, app.h) {
                         (app.w, app.h) = (nw, nh);
-                        let _ = app.ui.conn.free_pixmap(app.buf);
-                        app.buf = app.ui.conn.generate_id()?;
-                        app.ui.conn.create_pixmap(app.ui.depth, app.buf, app.win, nw.max(1) as u16, nh.max(1) as u16)?;
+                        app.ui.fit_buffer(&mut app.buf, app.win, nw, nh)?;
                     }
                 }
                 Event::ClientMessage(e) if e.data.as_data32()[0] == del => {
@@ -526,6 +526,7 @@ fn main() -> Res<()> {
         app.draw_page();
         app.raise_alerts();
         app.mind_volume();
+        app.mind_lists();
         app.mind_tour();
         dirty |= app.pump_voice();
         app.pump_desk();
@@ -605,12 +606,10 @@ impl App {
                     self.log.push((pal::TITLE, "You own this world. /help lists what you can do in it.".into()));
                 }
                 // re-read: another window may have added some
-                self.bookmarks = dtnet::bookmarks();
-                match self.bookmarks.iter_mut().find(|b| b.0 == addr) {
+                self.bookmarks = dtnet::change_bookmarks(|v| match v.iter_mut().find(|b| b.0 == addr) {
                     Some(b) => b.1 = s.name.clone(),
-                    None => self.bookmarks.push((addr.to_string(), s.name.clone())),
-                }
-                dtnet::save_bookmarks(&self.bookmarks);
+                    None => v.push((addr.to_string(), s.name.clone())),
+                });
                 self.msg.clear();
                 self.input.clear();
                 self.overlay = Overlay::None;
@@ -770,13 +769,14 @@ impl App {
         }
         for s in &new {
             dtnet::expect_key(&s.addr, &s.key);
-            if !self.bookmarks.iter().any(|b| b.0 == s.addr) {
-                self.bookmarks.push((s.addr.clone(), s.name.clone()));
-            }
         }
         let all: Vec<String> = told.split(',').filter(|k| !k.is_empty()).map(String::from).chain(new.iter().map(|s| s.key[..16].to_string())).collect();
         dtui::set_setting("offered", &all.join(","));
-        dtnet::save_bookmarks(&self.bookmarks);
+        self.bookmarks = dtnet::change_bookmarks(|v| for s in &new {
+            if !v.iter().any(|b| b.0 == s.addr) {
+                v.push((s.addr.clone(), s.name.clone()));
+            }
+        });
     }
     /// Has a newer Dialtone come out?
     fn ask_news(&mut self) {
@@ -797,8 +797,7 @@ impl App {
         let at = dtnet::home().join(".local/share/dialtone/world");
         if at.join("world.json").exists() && dtui::setting("oldworld").is_none() {
             dtui::set_setting("oldworld", "told");
-            self.bookmarks.retain(|b| b.0 != format!("localhost:{DEFAULT_PORT}"));
-            dtnet::save_bookmarks(&self.bookmarks);
+            self.bookmarks = dtnet::change_bookmarks(|v| v.retain(|b| b.0 != format!("localhost:{DEFAULT_PORT}")));
             self.msg = "Worlds are on servers now. Yours is safe in ~/.local/share/dialtone/world: \"dialtone-world adopt\" puts it on a server.".into();
         }
     }
@@ -1190,9 +1189,7 @@ impl App {
                     let Some(data) = pm_seal(&self.ident, &key, &b) else { return fail(self, "That person's key is not usable.".into()) };
                     self.send(C2S::MailSend { to_key: key.clone(), data });
                     let world = if let Screen::World(s) = &self.screen { s.name.clone() } else { String::new() };
-                    let mut all = dtnet::letters();
-                    all.push(dtnet::Letter { key, name, text: b, time: now(), world, sent: true, read: true });
-                    let _ = dtnet::save_letters(&all);
+                    let _ = dtnet::change_letters(|all| all.push(dtnet::Letter { key, name, text: b, time: now(), world, sent: true, read: true }));
                 }
                 Err(e) => fail(self, e),
             },
@@ -1268,13 +1265,27 @@ impl App {
         }
     }
 
+    /// The chat, or another window of ours, may have changed them.
+    fn mind_lists(&mut self) {
+        if self.lists.0.elapsed() < Duration::from_secs(2) {
+            return;
+        }
+        let now = dtnet::lists_changed();
+        if self.lists.1 != now {
+            self.friends = dtnet::friends();
+            self.voice.reload();
+        }
+        self.lists = (Instant::now(), now);
+    }
     fn befriend(&mut self, key: String, name: String) {
-        self.friends = dtnet::friends();
-        if self.friends.iter().any(|f| f.key == key) {
+        let mut new = false;
+        self.friends = dtnet::change_friends(|v| if v.iter().all(|f| f.key != key) {
+            v.push(Friend { key, name: name.clone() });
+            new = true;
+        });
+        if !new {
             return self.say(pal::TITLE, format!("{name} is already a friend."));
         }
-        self.friends.push(Friend { key, name: name.clone() });
-        dtnet::save_friends(&self.friends);
         dtnet::store::friends_changed();
         self.say(pal::TITLE, format!("{name} is now a friend. They are not told."));
     }
@@ -1351,9 +1362,9 @@ impl App {
             Screen::Menu => match k {
                 Key::Char('d') | Key::Char('D') if ctrl => {
                     if self.sel < self.bookmarks.len() {
-                        self.bookmarks.remove(self.sel);
+                        let gone = self.bookmarks[self.sel].0.clone();
+                        self.bookmarks = dtnet::change_bookmarks(|v| v.retain(|b| b.0 != gone));
                         self.sel = self.sel.min(self.bookmarks.len().saturating_sub(1));
-                        dtnet::save_bookmarks(&self.bookmarks);
                     }
                 }
                 Key::Char('v' | 'V') if ctrl => self.ask_paste(self.win),

@@ -171,10 +171,10 @@ fn keeping_and_sharing() {
     // Friends: for those who are friends now
     let friend = |k: &str, n: &str| dtnet::Friend { key: k.into(), name: n.into() };
     let eve_key = e.me.public_hex();
-    dtnet::save_friends(&[friend(&ann_key, "Ann")]);
+    dtnet::change_friends(|v| *v = vec![friend(&ann_key, "Ann")]);
     m.rename("Holiday", "@friends/Holiday").ok().unwrap();
     assert!(a.shelf().ok().unwrap().given.iter().any(|k| k.meta.name == "Holiday/a.bin") && e.shelf().ok().unwrap().given.is_empty());
-    dtnet::save_friends(&[friend(&eve_key, "Eve")]);
+    dtnet::change_friends(|v| *v = vec![friend(&eve_key, "Eve")]);
     for first in [true, false] {
         let all = m2(&mut m);
         assert_eq!(m.mind_friends(&all).ok().unwrap(), first);

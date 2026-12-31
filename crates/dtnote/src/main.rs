@@ -116,9 +116,7 @@ fn main() -> Res<()> {
                 }
                 Event::ConfigureNotify(e) if (e.width as i32, e.height as i32) != (n.w, n.h) => {
                     (n.w, n.h) = (e.width as i32, e.height as i32);
-                    let _ = n.ui.conn.free_pixmap(n.buf);
-                    n.buf = n.ui.conn.generate_id()?;
-                    n.ui.conn.create_pixmap(n.ui.depth, n.buf, n.win, e.width.max(1), e.height.max(1))?;
+                    n.ui.fit_buffer(&mut n.buf, n.win, e.width as i32, e.height as i32)?;
                     n.choose = None;
                 }
                 Event::ClientMessage(e) if e.data.as_data32()[0] == del => {

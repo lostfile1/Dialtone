@@ -97,8 +97,7 @@ impl App {
                 _ => {}
             }
             if g.nick != before && !g.nick.is_empty() {
-                let _ = std::fs::create_dir_all(dtui::config_dir());
-                let _ = std::fs::write(dtui::config_dir().join("nick"), &g.nick);
+                let _ = dtnet::write_file(&dtui::config_dir().join("nick"), &g.nick);
             }
             return;
         }

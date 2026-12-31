@@ -1452,7 +1452,7 @@ fn main() {
 
     let state = Arc::new(Mutex::new(State { world, backup, kicked: HashMap::new(), made: BTreeMap::new(), clients: HashMap::new(), next_id: 1, path: data, ident: ident.clone(), xfers: HashMap::new(), next_xfer: 1, uploads: HashMap::new(), jukes: HashMap::new(), tables: HashMap::new(), club: HashMap::new(), memory: Default::default(), homes: Default::default(), doors: Default::default(), field: Default::default(), homes_max, rooms_each, lights: HashSet::new(), sky_shown: None, max_players, cabs: BTreeMap::new(), shared_max, dirty: false, past: HashMap::new(), changes: Default::default(), storage: Default::default(), codes: Default::default(), casts: Default::default() }));
     {
-        let mut st = state.lock().unwrap();
+        let mut st = state.held();
         st.load_made();
         st.load_cabinets();
         st.load_changes();
@@ -1482,9 +1482,9 @@ fn main() {
         let state = state.clone();
         std::thread::spawn(move || loop {
             std::thread::sleep(Duration::from_secs(3));
-            let mut st = state.lock().unwrap();
+            let mut st = state.held();
             if st.dirty {
-                st.save();
+                safely(|| st.save());
             }
         });
     }
@@ -1504,13 +1504,14 @@ fn main() {
         std::thread::spawn(move || {
             for n in 0u32.. {
                 std::thread::sleep(Duration::from_millis(40));
-                let mut st = state.lock().unwrap();
+                let mut st = state.held();
                 if STOP.load(Ordering::Relaxed) {
                     st.save();
                     router::close();
                     println!("dialtoned: saved, stopping");
                     std::process::exit(0);
                 }
+                safely(|| {
                 st.feed();
                 if n % 6 == 0 {
                     st.mind_jukeboxes();
@@ -1532,6 +1533,7 @@ fn main() {
                 if n % 3000 == 2999 {
                     st.field_again();
                 }
+                });
             }
         });
     }
@@ -1558,15 +1560,31 @@ fn main() {
     let exchange = Arc::new(pass::Exchange::new(whom));
     for s in listener.incoming().flatten() {
         let Ok(ip) = s.peer_addr().map(|a| a.ip()) else { continue };
-        if !gate.lock().unwrap().admit(ip) {
+        if !gate.held().admit(ip) {
             continue;
         }
         let (state, ident, gate, exchange) = (state.clone(), ident.clone(), gate.clone(), exchange.clone());
         std::thread::spawn(move || {
-            let _ = serve(s, state, ident, exchange, ip);
-            gate.lock().unwrap().release(ip);
+            safely(|| drop(serve(s, state, ident, exchange, ip)));
+            gate.held().release(ip);
         });
     }
+}
+
+/// One thing that goes wrong must not stop a world: a thread that failed while
+/// it had the state leaves it to the others as it is.
+pub trait Turn<T> {
+    fn held(&self) -> std::sync::MutexGuard<'_, T>;
+}
+impl<T> Turn<T> for Mutex<T> {
+    fn held(&self) -> std::sync::MutexGuard<'_, T> {
+        self.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+/// Do it, and go on if it fails; what went wrong is on the screen already.
+/// True if it went well.
+pub fn safely(f: impl FnOnce()) -> bool {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).is_ok()
 }
 
 fn serve(stream: TcpStream, state: Arc<Mutex<State>>, ident: Arc<Identity>, exchange: Arc<pass::Exchange>, ip: IpAddr) -> std::io::Result<()> {
@@ -1617,7 +1635,7 @@ fn serve(stream: TcpStream, state: Arc<Mutex<State>>, ident: Arc<Identity>, exch
         C2S::Login { key, nick, sig, look, sprite, visible_to, quiet, sync, bot, ver, chat } => (key, nick, sig, look, sprite, visible_to, quiet, sync, bot, if chat { 1 } else { ver }, chat, ver >= 9, ver),
         C2S::Describe => {
             let about = {
-                let st = state.lock().unwrap();
+                let st = state.held();
                 let links = st.world.rooms.values().flat_map(|r| &r.portals).take(100).map(|p| Link { addr: p.addr.clone(), label: p.label.clone(), key: p.key.clone() }).collect();
                 S2C::About { name: st.world.name.clone(), here: st.clients.len() as u32, links }
             };
@@ -1631,21 +1649,21 @@ fn serve(stream: TcpStream, state: Arc<Mutex<State>>, ident: Arc<Identity>, exch
     // the same key can be written in upper or lower case; keep one form
     let key = key.to_lowercase();
     // looking in for mail and folders is only refused to the banned
-    let refused = { let st = state.lock().unwrap(); if quiet && !st.world.bans.contains(&key) { None } else { st.refused(&key, ip) } };
+    let refused = { let st = state.held(); if quiet && !st.world.bans.contains(&key) { None } else { st.refused(&key, ip) } };
     if let Some(text) = refused {
         return sealer.send(&mut out, &S2C::Error { text });
     }
     let name = format!("{}#{}{}", clean_nick(&nick), tag(&key), if bot { " (bot)" } else { "" });
 
     if quiet && sync {
-        let world = state.lock().unwrap().world.name.clone();
+        let world = state.held().world.name.clone();
         sealer.send(&mut out, &S2C::Lobby { name: world, here: 0, friends: vec![], mails: vec![] })?;
         stream.set_read_timeout(Some(Duration::from_secs(60)))?;
         return cabinets::attend(&state, &key, &name, &mut sealer, &mut opener, &mut rd, &mut out);
     }
     if quiet {
         let lobby = {
-            let mut st = state.lock().unwrap();
+            let mut st = state.held();
             let friends = st.clients.values().filter(|c| c.visible_to.contains(&key)).map(|c| c.player.key.clone()).collect();
             S2C::Lobby { name: st.world.name.clone(), here: st.clients.len() as u32, friends, mails: st.take_mail(&key) }
         };
@@ -1653,11 +1671,11 @@ fn serve(stream: TcpStream, state: Arc<Mutex<State>>, ident: Arc<Identity>, exch
         for _ in 0..20 {
             let reply = match opener.recv(&mut rd)? {
                 C2S::MailAck => {
-                    state.lock().unwrap().ack_mail(&key);
+                    state.held().ack_mail(&key);
                     continue;
                 }
-                C2S::News { since } => state.lock().unwrap().news_for(&key, &name, since),
-                C2S::MailSend { to_key, data } => match state.lock().unwrap().put_mail(&key, &name, &to_key, data) {
+                C2S::News { since } => state.held().news_for(&key, &name, since),
+                C2S::MailSend { to_key, data } => match state.held().put_mail(&key, &name, &to_key, data) {
                     Ok(()) => S2C::Info { text: "Mail left.".into() },
                     Err(e) => S2C::Error { text: e.into() },
                 },
@@ -1674,7 +1692,7 @@ fn serve(stream: TcpStream, state: Arc<Mutex<State>>, ident: Arc<Identity>, exch
     let tx = Queue { tx: raw_tx, waiting: waiting.clone() };
     let id;
     {
-        let mut st = state.lock().unwrap();
+        let mut st = state.held();
         if st.clients.len() >= st.max_players && !st.is_owner(&key) {
             drop(st);
             return sealer.send(&mut out, &S2C::Error { text: "This world is full right now.".into() });
@@ -1774,7 +1792,7 @@ fn serve(stream: TcpStream, state: Arc<Mutex<State>>, ident: Arc<Identity>, exch
                 }
                 if warned.elapsed() > Duration::from_secs(5) {
                     warned = Instant::now();
-                    state.lock().unwrap().info(id, "This world runs an older Dialtone, which can't do that.");
+                    state.held().info(id, "This world runs an older Dialtone, which can't do that.");
                 }
                 continue;
             }
@@ -1801,7 +1819,7 @@ fn serve(stream: TcpStream, state: Arc<Mutex<State>>, ident: Arc<Identity>, exch
         if matches!(msg, C2S::Edit { .. }) && !edits.take() {
             break;
         }
-        let mut st = state.lock().unwrap();
+        let mut st = state.held();
         if !st.clients.contains_key(&id) {
             break;
         }
@@ -1812,10 +1830,13 @@ fn serve(stream: TcpStream, state: Arc<Mutex<State>>, ident: Arc<Identity>, exch
             }
             continue;
         }
-        handle(&mut st, id, &key, msg, &mut last_move);
+        if !safely(|| handle(&mut st, id, &key, msg, &mut last_move)) {
+            st.tell(id, &S2C::Error { text: "Something went wrong in this world. Come in again.".into() });
+            break;
+        }
     }
 
-    let mut st = state.lock().unwrap();
+    let mut st = state.held();
     st.stand_up(id);
     st.leave_table(id);
     st.line_in(id);
@@ -2851,6 +2872,19 @@ fn command(st: &mut State, id: u32, is_owner: bool, cmd: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn one_failure_is_not_the_end() {
+        let m = Arc::new(Mutex::new(1));
+        let n = m.clone();
+        let _ = std::thread::spawn(move || {
+            let mut g = n.held();
+            *g = 2;
+            panic!("on purpose, for the test");
+        }).join();
+        assert!(m.is_poisoned() && *m.held() == 2);
+        assert!(!safely(|| panic!("on purpose, for the test")) && safely(|| *m.held() = 3));
+        assert_eq!(*m.held(), 3);
+    }
     #[test]
     fn thinning_keeps_old_and_new() {
         let mut v = vec![];

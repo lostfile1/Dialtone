@@ -17,24 +17,18 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 use std::time::Duration;
 
-pub fn home() -> PathBuf {
-    PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".into()))
-}
+pub use dtkeep::{home, write_private as write_file};
 
-/// Replace a file in one step, so a crash can't leave half of it.
-/// Only the user can read it: these are keys, letters and friends.
-pub fn write_file(path: &Path, text: &str) -> std::io::Result<()> {
-    if let Some(d) = path.parent() {
-        std::fs::create_dir_all(d)?;
+/// Change a list that other programs may change too, and give it back.
+fn change<T: Clone + PartialEq>(load: fn() -> T, save: fn(&T) -> std::io::Result<()>, f: impl FnOnce(&mut T)) -> std::io::Result<T> {
+    let _turn = dtkeep::lock();
+    let had = load();
+    let mut new = had.clone();
+    f(&mut new);
+    if new != had {
+        save(&new)?;
     }
-    let tmp = path.with_extension(format!("tmp{}", std::process::id()));
-    {
-        use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
-        f.write_all(text.as_bytes())?;
-    }
-    std::fs::rename(&tmp, path)
+    Ok(new)
 }
 
 pub fn identity() -> std::io::Result<Identity> {
@@ -121,6 +115,7 @@ pub fn expect_key(addr: &str, key: &str) {
 fn remember_key(addr: &str, key: &str) {
     if known_key(addr).is_none() {
         let p = config_dir().join("known_worlds");
+        let _turn = dtkeep::lock();
         let text = std::fs::read_to_string(&p).unwrap_or_default();
         let _ = write_file(&p, &format!("{text}{addr} {key}\n"));
     }
@@ -134,9 +129,17 @@ pub fn bookmarks() -> Vec<(String, String)> {
     }
 }
 
-pub fn save_bookmarks(b: &[(String, String)]) {
+pub fn change_bookmarks(f: impl FnOnce(&mut Vec<(String, String)>)) -> Vec<(String, String)> {
+    change(bookmarks, |b| save_bookmarks(b), f).unwrap_or_else(|_| bookmarks())
+}
+fn save_bookmarks(b: &[(String, String)]) -> std::io::Result<()> {
     let text: String = b.iter().map(|(a, n)| format!("{a}\t{n}\n")).collect();
-    let _ = write_file(&config_dir().join("worlds"), &text);
+    write_file(&config_dir().join("worlds"), &text)
+}
+
+/// When the friends and the ignored were last changed, to see that they were.
+pub fn lists_changed() -> [Option<std::time::SystemTime>; 2] {
+    ["friends", "ignored"].map(|n| std::fs::metadata(config_dir().join(n)).and_then(|m| m.modified()).ok())
 }
 
 // ---- friends ----
@@ -151,9 +154,12 @@ pub fn friends() -> Vec<Friend> {
     s.lines().filter_map(|l| l.split_once('\t')).map(|(k, n)| Friend { key: k.into(), name: true_name(n, k) }).collect()
 }
 
-pub fn save_friends(f: &[Friend]) {
+pub fn change_friends(f: impl FnOnce(&mut Vec<Friend>)) -> Vec<Friend> {
+    change(friends, |f| save_friends(f), f).unwrap_or_else(|_| friends())
+}
+fn save_friends(f: &[Friend]) -> std::io::Result<()> {
     let text: String = f.iter().map(|f| format!("{}\t{}\n", f.key, f.name)).collect();
-    let _ = write_file(&config_dir().join("friends"), &text);
+    write_file(&config_dir().join("friends"), &text)
 }
 
 // ---- items: one real file each ----
@@ -228,26 +234,27 @@ pub fn letters() -> Vec<Letter> {
     std::fs::read_to_string(config_dir().join("mail.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
 }
 
-pub fn save_letters(l: &[Letter]) -> std::io::Result<()> {
+pub fn change_letters(f: impl FnOnce(&mut Vec<Letter>)) -> std::io::Result<Vec<Letter>> {
+    change(letters, |l| save_letters(l), f)
+}
+fn save_letters(l: &[Letter]) -> std::io::Result<()> {
     write_file(&config_dir().join("mail.json"), &serde_json::to_string(l).map_err(std::io::Error::other)?)
 }
 
 /// Open sealed mail and file it. Returns who each new letter is from, or an
 /// error if it couldn't be saved (then the world must keep its copy).
 pub fn keep_mail(me: &Identity, world: &str, mails: &[Mail]) -> std::io::Result<Vec<String>> {
-    let mut all = letters();
+    let opened: Vec<Letter> = mails.iter().filter_map(|m| {
+        let (time, text) = pm_open(me, &m.from_key, &m.data)?;
+        Some(Letter { key: m.from_key.clone(), name: true_name(&m.from_name, &m.from_key), text, time, world: world.into(), sent: false, read: false })
+    }).collect();
     let mut new = vec![];
-    for m in mails {
-        let Some((time, text)) = pm_open(me, &m.from_key, &m.data) else { continue };
-        let l = Letter { key: m.from_key.clone(), name: true_name(&m.from_name, &m.from_key), text, time, world: world.into(), sent: false, read: false };
+    change_letters(|all| for l in opened {
         if !all.iter().any(|o| !o.sent && o.key == l.key && o.time == l.time && o.text == l.text) {
             new.push(l.name.clone());
             all.push(l);
         }
-    }
-    if !new.is_empty() {
-        save_letters(&all)?;
-    }
+    })?;
     Ok(new)
 }
 

@@ -131,7 +131,7 @@ fn request(mut s: &TcpStream, rd: &mut BufReader<TcpStream>, state: &Mutex<State
     let mut b = vec![0; len];
     rd.read_exact(&mut b)?;
     let send = |code: &str, kind: &str, body: &str| answer(code, kind, body, !last);
-    if state.lock().unwrap().world.phones.open == Open::Off {
+    if state.held().world.phones.open == Open::Off {
         return send("404 Not Found", "text/plain", "This is a Dialtone world. Its chat page for phones is turned off; the owner can turn it on with /phones on.");
     }
     match (verb.as_str(), path.as_str()) {
@@ -144,7 +144,7 @@ fn request(mut s: &TcpStream, rd: &mut BufReader<TcpStream>, state: &Mutex<State
         return send("403 Forbidden", "text/plain", "That came from another page.");
     }
     let Some(ask) = serde_json::from_slice::<Ask>(&b).ok().filter(|a| (32..=128).contains(&a.s.len())) else { return send("400 Bad Request", "text/plain", "That made no sense.") };
-    let mut st = state.lock().unwrap();
+    let mut st = state.held();
     let mark = sha256_hex(format!("phone|{}|{}", st.ident.public_hex(), ask.s).as_bytes());
     match path.as_str() {
         "/link" => {
@@ -171,7 +171,7 @@ fn request(mut s: &TcpStream, rd: &mut BufReader<TcpStream>, state: &Mutex<State
                 Err(e) => return send("403 Forbidden", "text/plain", &e),
             };
             let r = stay(&mut s, rx, &waiting);
-            state.lock().unwrap().phone_goes(id);
+            state.held().phone_goes(id);
             r.map(|_| false)
         }
     }

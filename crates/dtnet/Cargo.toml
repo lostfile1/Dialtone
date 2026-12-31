@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+dtkeep = { path = "../dtkeep" }
 proto = { path = "../proto" }
 serde.workspace = true
 serde_json.workspace = true

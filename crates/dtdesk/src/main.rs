@@ -81,9 +81,13 @@ fn main() -> Res<()> {
                 if d.ui.other_size() {
                     dtui::begin_again(&[]);
                 }
-                d.ui.theme = Theme::load();
-                d.hang();
-                d.reload();
+                // most of what is announced is nothing to us: a menu that is
+                // open or an icon being dragged stays as it is
+                let t = Theme::load();
+                let other = std::mem::replace(&mut d.ui.theme, t) != t;
+                if d.hang() || other || dtlaunch::load() != d.all {
+                    d.reload();
+                }
             }
             // a window manager that comes after us may have painted over it
             Event::PropertyNotify(e) if e.atom == wm => {
@@ -129,7 +133,8 @@ fn main() -> Res<()> {
 
 impl Desk {
     /// Put the background up, if it isn't the one that is there.
-    fn hang(&mut self) {
+    /// True if it is another now.
+    fn hang(&mut self) -> bool {
         let t = self.ui.theme;
         let wall = Wall::load();
         let made = match &wall {
@@ -138,7 +143,7 @@ impl Desk {
         };
         let now = Some((wall.clone(), made, [t.desk, t.title, t.title2, t.accent, t.hot, 0, 0, 0]));
         if now == self.wall {
-            return;
+            return false;
         }
         self.wall = now;
         let (w, h) = (self.ui.sw as usize, self.ui.sh as usize);
@@ -168,7 +173,7 @@ impl Desk {
         self.points = vec![];
         match px {
             Ok(px) if wall != Wall::Plain && !px.is_empty() => {
-                let Ok(pix) = c.generate_id() else { return };
+                let Ok(pix) = c.generate_id() else { return true };
                 let _ = c.create_pixmap(self.ui.depth, pix, self.ui.root, w as u16, h as u16);
                 self.ui.picture(pix, 0, 0, w, &px);
                 if sharp {
@@ -197,6 +202,7 @@ impl Desk {
         if old != 0 {
             let _ = c.free_pixmap(old);
         }
+        true
     }
 
     fn reload(&mut self) {
@@ -316,24 +322,28 @@ impl Desk {
             (Some(i), 0) => dtui::spawn(&self.all[i].command),
             (Some(i), 1) => dtui::spawn(&format!("dtapps --edit {}", dtlaunch::quote(&self.all[i].command))),
             (Some(i), 2) => {
-                self.all[i].menu = !self.all[i].menu;
-                self.keep();
+                let s = self.all[i].clone();
+                self.change(|v| v.iter_mut().filter(|o| o.command == s.command).for_each(|o| o.menu = !s.menu));
             }
             (Some(i), _) => {
-                self.all[i].at = None;
-                self.all.retain(|s| s.at.is_some() || s.menu);
-                self.keep();
+                let c = self.all[i].command.clone();
+                self.change(|v| {
+                    v.iter_mut().filter(|s| s.command == c).for_each(|s| s.at = None);
+                    v.retain(|s| s.at.is_some() || s.menu);
+                });
             }
             (None, 0) => dtui::spawn("dtapps"),
             (None, 1) => dtui::spawn("dtwidgets --note"),
             (None, 2) => dtui::spawn("dtsettings --extras"),
             (None, 3) => {
-                let mut placed: Vec<Shortcut> = vec![];
-                for s in self.all.iter_mut().filter(|s| s.at.is_some()) {
-                    s.at = Some(dtlaunch::free_spot(&placed, self.ui.main().w, self.ui.main().h));
-                    placed.push(s.clone());
-                }
-                self.keep();
+                let m = self.ui.main();
+                self.change(|v| {
+                    let mut placed: Vec<Shortcut> = vec![];
+                    for s in v.iter_mut().filter(|s| s.at.is_some()) {
+                        s.at = Some(dtlaunch::free_spot(&placed, m.w, m.h));
+                        placed.push(s.clone());
+                    }
+                });
             }
             (None, 4) => dtui::spawn("dtsettings --background"),
             (None, _) => dtui::spawn("dtsettings"),
@@ -342,8 +352,8 @@ impl Desk {
 
     /// Save, and let the panel read it again. The icons here are made anew
     /// at once: each knows its shortcut by where it is in the list.
-    fn keep(&mut self) {
-        if let Err(e) = dtlaunch::save(&self.all) {
+    fn change(&mut self, f: impl FnOnce(&mut Vec<Shortcut>)) {
+        if let Err(e) = dtlaunch::edit(f) {
             self.ui.notify("Shortcuts", &format!("Could not save: {e}"), dtui::Go::Nowhere);
         }
         self.reload();
@@ -407,9 +417,10 @@ impl Desk {
     }
 
     fn release(&mut self) {
-        if let Some((_, _, _, true)) = self.drag.take() {
+        if let Some((k, _, _, true)) = self.drag.take() {
             self.last = (0, usize::MAX);
-            if let Err(e) = dtlaunch::save(&self.all) {
+            let Some(s) = self.icons.get(k).and_then(|i| self.all.get(i.i)).cloned() else { return };
+            if let Err(e) = dtlaunch::edit(|v| v.iter_mut().filter(|o| o.command == s.command && o.at.is_some()).for_each(|o| o.at = s.at)) {
                 self.ui.notify("Shortcuts", &format!("Could not save: {e}"), dtui::Go::Nowhere);
             }
         }

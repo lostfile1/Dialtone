@@ -38,12 +38,16 @@ pub fn load() -> Vec<Shortcut> {
     std::fs::read_to_string(store()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
 }
 
-pub fn save(v: &[Shortcut]) -> std::io::Result<()> {
-    let p = store();
-    std::fs::create_dir_all(dtui::config_dir())?;
-    let tmp = p.with_extension(format!("tmp{}", std::process::id()));
-    std::fs::write(&tmp, serde_json::to_string_pretty(v).map_err(std::io::Error::other)?)?;
-    std::fs::rename(tmp, p)
+/// Change them as they are now: other programs may have since they were read.
+pub fn edit(f: impl FnOnce(&mut Vec<Shortcut>)) -> std::io::Result<()> {
+    let _turn = dtkeep::lock();
+    let mut v = match std::fs::read_to_string(store()) {
+        Ok(s) => serde_json::from_str(&s).map_err(std::io::Error::other)?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => vec![],
+        Err(e) => return Err(e),
+    };
+    f(&mut v);
+    dtkeep::write(&store(), &serde_json::to_string_pretty(&v).map_err(std::io::Error::other)?)
 }
 
 /// The first free place for an icon: down the left edge, then the next
@@ -65,9 +69,7 @@ pub fn free_spot(v: &[Shortcut], sw: i32, sh: i32) -> (i32, i32) {
 /// Put a shortcut on the desktop or in the menu, joining it with one for
 /// the same command if there is one, whose name and icon stay as they are.
 pub fn add(new: Shortcut) -> std::io::Result<()> {
-    let mut v = load();
-    join(&mut v, new);
-    save(&v)
+    edit(|v| join(v, new))
 }
 fn join(v: &mut Vec<Shortcut>, new: Shortcut) {
     match v.iter_mut().find(|s| s.command == new.command) {
@@ -85,9 +87,7 @@ fn join(v: &mut Vec<Shortcut>, new: Shortcut) {
 /// Make the shortcut that ran `was` what `new` says, or add it. One that
 /// shows nowhere goes.
 pub fn change(was: &str, new: Shortcut) -> std::io::Result<()> {
-    let mut v = load();
-    alter(&mut v, was, new);
-    save(&v)
+    edit(|v| alter(v, was, new))
 }
 fn alter(v: &mut Vec<Shortcut>, was: &str, new: Shortcut) {
     let i = v.iter().position(|s| s.command == was).unwrap_or_else(|| {

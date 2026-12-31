@@ -515,10 +515,10 @@ pub fn keep_backups(state: &Mutex<State>) {
     loop {
         std::thread::sleep(Duration::from_secs(1));
         if BACKUP.swap(false, Ordering::Relaxed) {
-            state.lock().unwrap().backup.want = Some(0);
+            state.held().backup.want = Some(0);
         }
         let (root, want, off) = {
-            let mut st = state.lock().unwrap();
+            let mut st = state.held();
             (st.backup.root.clone(), st.backup.want.take(), st.backup.off)
         };
         if want.is_none() {
@@ -534,7 +534,7 @@ pub fn keep_backups(state: &Mutex<State>) {
         tried = Some(Instant::now());
         // the world stands still only while its files are given second names
         let (staged, name, key) = {
-            let mut st = state.lock().unwrap();
+            let mut st = state.held();
             st.save();
             (backup::stage(&st.path), st.world.name.clone(), st.ident.public_hex())
         };
@@ -543,7 +543,7 @@ pub fn keep_backups(state: &Mutex<State>) {
             let _ = std::fs::remove_dir_all(&s);
             r
         });
-        let mut st = state.lock().unwrap();
+        let mut st = state.held();
         let _ = std::fs::remove_dir_all(st.path.with_extension("staging"));
         let text = match &r {
             Ok((n, size)) => {

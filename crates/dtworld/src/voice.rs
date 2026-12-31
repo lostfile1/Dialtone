@@ -29,6 +29,9 @@ impl Voice {
         let ignored = dtnet::talk::ignored();
         Voice { code: keys.keycode_for('v' as u32), ignored, deaf: dtui::setting("voices").as_deref() == Some("off"), ..Default::default() }
     }
+    pub fn reload(&mut self) {
+        self.ignored = dtnet::talk::ignored();
+    }
     pub fn on(&self) -> bool {
         self.mic.is_some()
     }
@@ -183,12 +186,8 @@ impl App {
 
     // ---- ignoring ----
     pub fn ignore(&mut self, key: &str, name: &str) {
-        let i = &mut self.voice.ignored;
-        let on = i.remove(key).is_none();
-        if on {
-            i.insert(key.into(), name.into());
-        }
-        dtnet::talk::save_ignored(i);
+        let on;
+        (on, self.voice.ignored) = dtnet::talk::ignore(key, name);
         self.say(pal::TITLE, if on { format!("You won't see or hear {name} any more, in any world. /ignore again undoes it.") } else { format!("You can see and hear {name} again.") });
     }
     /// `/ignore NAME`, or with no name the list.

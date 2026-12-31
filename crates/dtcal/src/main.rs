@@ -149,9 +149,7 @@ fn main() -> Res<()> {
                     let (nw, nh) = (e.width as i32, e.height as i32);
                     if (nw, nh) != (a.w, a.h) {
                         (a.w, a.h) = (nw, nh);
-                        let _ = a.ui.conn.free_pixmap(a.buf);
-                        a.buf = a.ui.conn.generate_id()?;
-                        a.ui.conn.create_pixmap(a.ui.depth, a.buf, a.win, nw.max(1) as u16, nh.max(1) as u16)?;
+                        a.ui.fit_buffer(&mut a.buf, a.win, nw, nh)?;
                     }
                 }
                 XEvent::ClientMessage(e) if e.data.as_data32()[0] == del => return Ok(()),

@@ -148,6 +148,8 @@ impl App {
             Event::SelectionNotify(e) if e.selection == board => self.answer(e),
             Event::PropertyNotify(e) if e.window == self.win && e.state == Property::NEW_VALUE && self.parts.is_some() && e.atom == self.ui.atom("_DT_CLIP") => self.part(),
             Event::PropertyNotify(e) if e.state == Property::DELETE => self.go_on(e.window, e.atom),
+            // another one began at the same moment, and it goes on
+            Event::SelectionClear(e) if e.selection == here => std::process::exit(0),
             Event::SelectionRequest(e) => self.give(e),
             Event::ClientMessage(e) if e.type_ == here => self.show(!self.open),
             Event::Expose(e) if e.window == self.win && self.open => self.draw(),

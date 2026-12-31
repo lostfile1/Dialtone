@@ -99,9 +99,7 @@ fn main() -> Res<()> {
                     let (nw, nh) = (e.width as i32, e.height as i32);
                     if (nw, nh) != (m.w, m.h) {
                         (m.w, m.h) = (nw, nh);
-                        let _ = m.ui.conn.free_pixmap(m.buf);
-                        m.buf = m.ui.conn.generate_id()?;
-                        m.ui.conn.create_pixmap(m.ui.depth, m.buf, m.win, nw.max(1) as u16, nh.max(1) as u16)?;
+                        m.ui.fit_buffer(&mut m.buf, m.win, nw, nh)?;
                     }
                 }
                 Event::ClientMessage(e) if e.data.as_data32()[0] == del => return Ok(()),
@@ -120,9 +118,7 @@ fn main() -> Res<()> {
                 Note::Sent(l) => {
                     m.status = format!("Left for {} in {}.", l.name, l.world);
                     m.busy = false;
-                    let mut all = dtnet::letters();
-                    all.push(l);
-                    let _ = dtnet::save_letters(&all);
+                    let _ = dtnet::change_letters(|all| all.push(l));
                     m.draft = None;
                     m.reload();
                 }
@@ -232,11 +228,7 @@ impl Mail {
     fn mark_read(&mut self) {
         let Some(l) = self.letters.get_mut(self.sel).filter(|l| !l.read) else { return };
         l.read = true;
-        let mut all = dtnet::letters();
-        for o in all.iter_mut().filter(|o| o.time == l.time && o.key == l.key && o.text == l.text) {
-            o.read = true;
-        }
-        let _ = dtnet::save_letters(&all);
+        let _ = dtnet::change_letters(|all| all.iter_mut().filter(|o| o.time == l.time && o.key == l.key && o.text == l.text).for_each(|o| o.read = true));
     }
 
     fn button(&mut self, i: usize) {
@@ -256,9 +248,7 @@ impl Mail {
             (1, _) => self.write_to(None),
             (2, Some(l)) => self.write_to(Some(&l.key)),
             (3, Some(l)) => {
-                let mut all = dtnet::letters();
-                all.retain(|o| *o != l);
-                let _ = dtnet::save_letters(&all);
+                let _ = dtnet::change_letters(|all| all.retain(|o| *o != l));
                 let at = self.sel;
                 self.reload();
                 self.sel = at.min(self.letters.len().saturating_sub(1));

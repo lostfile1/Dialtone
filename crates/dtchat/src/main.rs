@@ -260,9 +260,7 @@ fn main() -> Res<()> {
                 Event::SelectionRequest(e) => a.clip.lend(&a.ui, &e),
                 Event::ConfigureNotify(e) if (e.width as i32, e.height as i32) != (a.w, a.h) => {
                     (a.w, a.h) = (e.width as i32, e.height as i32);
-                    let _ = a.ui.conn.free_pixmap(a.buf);
-                    a.buf = a.ui.conn.generate_id()?;
-                    a.ui.conn.create_pixmap(a.ui.depth, a.buf, a.win, e.width.max(1), e.height.max(1))?;
+                    a.ui.fit_buffer(&mut a.buf, a.win, e.width as i32, e.height as i32)?;
                     dirty = true;
                 }
                 Event::Expose(_) => dirty = true,
@@ -430,13 +428,10 @@ impl App {
     /// A world we got to belongs in the list.
     fn keep_world(&self, i: usize) {
         let t = &self.tabs[i];
-        let mut b = dtnet::bookmarks();
-        match b.iter_mut().find(|b| b.0 == t.addr) {
-            Some(x) if x.1 == t.name => return,
+        dtnet::change_bookmarks(|b| match b.iter_mut().find(|b| b.0 == t.addr) {
             Some(x) => x.1 = t.name.clone(),
             None => b.push((t.addr.clone(), t.name.clone())),
-        }
-        dtnet::save_bookmarks(&b);
+        });
     }
     fn tab_of(&self, n: u32) -> Option<usize> {
         self.tabs.iter().position(|t| matches!(t.from, From::Browser(m, _) if m == n))
@@ -821,20 +816,21 @@ impl App {
             "/mail" if !b.is_empty() => who(self).and_then(|(key, name)| {
                 let data = pm_seal(&self.ident, &key, &b).ok_or("That person's key is not usable.")?;
                 self.send(C2S::MailSend { to_key: key.clone(), data });
-                let mut all = dtnet::letters();
-                all.push(dtnet::Letter { key, name, text: b.clone(), time: now(), world: self.tabs[self.at].name.clone(), sent: true, read: true });
-                let _ = dtnet::save_letters(&all);
+                let world = self.tabs[self.at].name.clone();
+                let _ = dtnet::change_letters(|all| all.push(dtnet::Letter { key, name, text: b.clone(), time: now(), world, sent: true, read: true }));
                 Ok(())
             }),
             "/msg" | "/mail" => Err(format!("Usage: {verb} NAME TEXT")),
             "/r" => Err("Usage: /r TEXT - answers the last private message.".into()),
             "/friend" => who(self).map(|(key, name)| {
-                let mut f = dtnet::friends();
-                if f.iter().any(|f| f.key == key) {
+                let mut new = false;
+                dtnet::change_friends(|v| if v.iter().all(|f| f.key != key) {
+                    v.push(dtnet::Friend { key, name: name.clone() });
+                    new = true;
+                });
+                if !new {
                     return self.say(pal::TITLE, format!("{name} is already a friend."));
                 }
-                f.push(dtnet::Friend { key, name: name.clone() });
-                dtnet::save_friends(&f);
                 dtnet::store::friends_changed();
                 self.say(pal::TITLE, format!("{name} is now a friend. They are not told."));
             }),
@@ -849,11 +845,8 @@ impl App {
                 self.ignored = talk::ignored();
                 let old: Vec<(String, String)> = self.ignored.iter().filter(|(_, n)| n.to_lowercase().starts_with(&a.to_lowercase())).map(|(k, n)| (k.clone(), n.clone())).collect();
                 match &old[..] { [one] => Ok(one.clone()), _ => who(self) }.map(|(key, name)| {
-                    let on = self.ignored.remove(&key).is_none();
-                    if on {
-                        self.ignored.insert(key, name.clone());
-                    }
-                    talk::save_ignored(&self.ignored);
+                    let on;
+                    (on, self.ignored) = talk::ignore(&key, &name);
                     self.say(pal::TITLE, if on { format!("You won't see {name} any more, in any world. /ignore again undoes it.") } else { format!("You can see {name} again.") });
                 })
             }

@@ -75,7 +75,7 @@ impl Exchange {
         }
         let (tx, rx) = channel();
         let line = {
-            let mut l = self.lines.lock().unwrap();
+            let mut l = self.lines.held();
             if l.posts.len() >= POSTS_MAX && !l.posts.contains_key(&key) {
                 drop(l);
                 return sealer.send(&mut out, &S2C::Error { text: "it passes calls on for as many worlds as it can already".into() });
@@ -106,7 +106,7 @@ impl Exchange {
                 _ => break,
             }
         }
-        let mut l = self.lines.lock().unwrap();
+        let mut l = self.lines.held();
         if l.posts.get(&key).is_some_and(|p| p.0 == line) {
             l.posts.remove(&key);
         }
@@ -118,7 +118,7 @@ impl Exchange {
         let ticket = nonce();
         let (tx, rx) = channel();
         let rang = {
-            let mut l = self.lines.lock().unwrap();
+            let mut l = self.lines.held();
             let all: usize = l.calls.values().sum();
             match l.posts.get(key).map(|p| p.1.clone()) {
                 None => Err("that world isn't there just now. Its owner may be away"),
@@ -135,12 +135,12 @@ impl Exchange {
             return write_msg(&mut out, &S2C::Error { text: text.into() });
         }
         let far = rx.recv_timeout(PICK_WAIT);
-        self.lines.lock().unwrap().ringing.remove(&ticket);
+        self.lines.held().ringing.remove(&ticket);
         let r = match far {
             Ok(far) => carry(rd, out, far),
             Err(_) => write_msg(&mut out, &S2C::Error { text: "that world doesn't answer just now".into() }),
         };
-        let mut l = self.lines.lock().unwrap();
+        let mut l = self.lines.held();
         if let Some(n) = l.calls.get_mut(key) {
             *n -= 1;
             if *n == 0 {
@@ -152,7 +152,7 @@ impl Exchange {
 
     /// The far end of a call. The caller's thread looks after it from here.
     pub fn pick(&self, ticket: &str, stream: TcpStream) {
-        if let Some(tx) = self.lines.lock().unwrap().ringing.remove(ticket) {
+        if let Some(tx) = self.lines.held().ringing.remove(ticket) {
             let _ = tx.send(stream);
         }
     }
@@ -229,13 +229,13 @@ fn hold(addr: &str, expect: Option<&str>, mine: &str, state: &Arc<Mutex<State>>,
         match opener.recv::<S2C>(&mut rd) {
             Ok(S2C::Call { ticket, from }) => {
                 let place = IpAddr::V6(from);
-                if !gate.lock().unwrap().admit(place) {
+                if !gate.held().admit(place) {
                     continue;
                 }
                 let (state, ident, gate) = (state.clone(), ident.clone(), gate.clone());
                 std::thread::spawn(move || {
-                    let _ = pick_up(there, ticket, place, state, ident);
-                    gate.lock().unwrap().release(place);
+                    safely(|| drop(pick_up(there, ticket, place, state, ident)));
+                    gate.held().release(place);
                 });
             }
             Ok(_) => {}

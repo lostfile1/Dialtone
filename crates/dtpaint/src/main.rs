@@ -123,9 +123,7 @@ fn main() -> Res<()> {
                 Event::ButtonRelease(e) if e.detail == p.button => p.let_go(),
                 Event::ConfigureNotify(e) if (e.width as i32, e.height as i32) != (p.w, p.h) => {
                     (p.w, p.h) = (e.width as i32, e.height as i32);
-                    let _ = p.ui.conn.free_pixmap(p.buf);
-                    p.buf = p.ui.conn.generate_id()?;
-                    p.ui.conn.create_pixmap(p.ui.depth, p.buf, p.win, e.width.max(1), e.height.max(1))?;
+                    p.ui.fit_buffer(&mut p.buf, p.win, e.width as i32, e.height as i32)?;
                     p.choose = None;
                     p.fit();
                 }

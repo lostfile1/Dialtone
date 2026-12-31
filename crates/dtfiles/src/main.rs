@@ -250,9 +250,7 @@ fn main() -> Res<()> {
                     let (nw, nh) = (e.width as i32, e.height as i32);
                     if (nw, nh) != (f.w, f.h) {
                         (f.w, f.h) = (nw, nh);
-                        let _ = f.ui.conn.free_pixmap(f.buf);
-                        f.buf = f.ui.conn.generate_id()?;
-                        f.ui.conn.create_pixmap(f.ui.depth, f.buf, f.win, nw.max(1) as u16, nh.max(1) as u16)?;
+                        f.ui.fit_buffer(&mut f.buf, f.win, nw, nh)?;
                     }
                 }
                 Event::ClientMessage(e) if e.data.as_data32()[0] == del => {

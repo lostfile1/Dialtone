@@ -115,7 +115,8 @@ pub fn listen(state: Arc<Mutex<State>>, path: PathBuf) {
                 let Ok(mut out) = s.try_clone() else { return };
                 let mut rd = BufReader::new(s).lines();
                 while let Some(Ok(line)) = rd.next() {
-                    let said = state.lock().unwrap().console(&line);
+                    let mut said = vec!["That went wrong. What is above in the server's own window says why.".to_string()];
+                    safely(|| said = state.held().console(&line));
                     // an empty line ends each answer
                     let text: String = said.iter().map(|l| format!("{}\n", if l.is_empty() { " " } else { l })).collect();
                     if out.write_all(format!("{text}\n").as_bytes()).is_err() {
@@ -208,7 +209,7 @@ pub fn web(listener: TcpListener, state: Arc<Mutex<State>>, key: String) {
             busy.fetch_add(1, Ordering::Relaxed);
             let (state, key, busy, wrong) = (state.clone(), key.clone(), busy.clone(), wrong.clone());
             std::thread::spawn(move || {
-                let _ = answer(s, &state, &key, &wrong, began);
+                safely(|| drop(answer(s, &state, &key, &wrong, began)));
                 busy.fetch_sub(1, Ordering::Relaxed);
             });
         }
@@ -254,18 +255,18 @@ fn answer(mut s: TcpStream, state: &Mutex<State>, key: &str, wrong: &Mutex<Vec<I
     }
     // the password comes in a header that no other web site can send for us
     let tired = {
-        let mut w = wrong.lock().unwrap();
+        let mut w = wrong.held();
         w.retain(|t| t.elapsed() < Duration::from_secs(60));
         w.len() >= 10
     };
     if tired || !alike(&given, key) {
         if !tired && !given.is_empty() {
-            wrong.lock().unwrap().push(Instant::now());
+            wrong.held().push(Instant::now());
         }
         return send(if tired { "429 Too Many Requests" } else { "401 Unauthorized" }, "text/plain", if tired { "Too many wrong passwords. Wait a minute." } else { "Wrong password." });
     }
     if path == "/status" {
-        let v = state.lock().unwrap().status(began);
+        let v = state.held().status(began);
         return send("200 OK", "application/json", &v.to_string());
     }
     if len > BODY_MAX {
@@ -273,6 +274,6 @@ fn answer(mut s: TcpStream, state: &Mutex<State>, key: &str, wrong: &Mutex<Vec<I
     }
     let mut body = vec![0; len];
     rd.read_exact(&mut body)?;
-    let said = state.lock().unwrap().console(&String::from_utf8_lossy(&body));
+    let said = state.held().console(&String::from_utf8_lossy(&body));
     send("200 OK", "application/json", &serde_json::json!(said).to_string())
 }

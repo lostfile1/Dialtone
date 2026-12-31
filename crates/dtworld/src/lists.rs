@@ -443,8 +443,8 @@ impl App {
                 dtui::set_setting("share", if self.share { "on" } else { "off" });
             }
             (Overlay::Friends(_), 'x') if sel < self.friends.len() => {
-                self.friends.remove(sel);
-                dtnet::save_friends(&self.friends);
+                let gone = self.friends[sel].key.clone();
+                self.friends = dtnet::change_friends(|v| v.retain(|f| f.key != gone));
                 dtnet::store::friends_changed();
                 self.set_sel(sel.saturating_sub(1));
             }
