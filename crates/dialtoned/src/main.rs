@@ -1574,6 +1574,8 @@ fn main() {
             }
         });
     }
+    // a day that ended while the world was off is over before anyone comes in
+    state.held().mind_day();
     console::listen(state.clone(), ctl_file);
     if let Some(at) = web {
         let l = TcpListener::bind(&at).unwrap_or_else(|e| die(format!("the web page can't be at {at}: {e}")));

@@ -7,6 +7,7 @@
 - **The owner can hand out coins**: click someone and choose "Give coins...", or `/coins give NAME 50`. `/coins give everyone 50`
   is for all who are here. `/coins take`, `/coins NAME` and `/coins list` are there too. It works for people who are out.
 - Anyone can click someone and choose "Give coins..." to give some of their own.
+- A world that was off at midnight counts whoever comes in first for the right day in the owner's letter.
 
 Update the server too for `/coins`.
 

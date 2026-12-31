@@ -117,6 +117,7 @@ impl Day {
 
 impl State {
     pub fn day_came(&mut self, id: u32, new: bool) {
+        self.mind_day();
         let p = &self.clients[&id].player;
         let d = &mut self.world.day;
         if p.bot == 0 && (d.came.len() < NAMES_MAX || d.came.contains_key(&p.key)) {

@@ -381,6 +381,10 @@ fn marks_emotes_coins_and_the_day() {
         v["day"] = serde_json::json!({ "day": 20_000, "came": { ann.public_hex(): ["ann#1", true] }, "wrong": { "It rained in": 2 } });
     });
     let (mut b, mut a) = (Me::new(&w, &boss, "boss", false), Me::new(&w, &ann, "ann", false));
+    // yesterday is told in a letter, which nobody else can read
+    let letter = |c: &mut Me, who: &Identity| c.hear(|m| if let S2C::Mail { mails } = m { mails.iter().find_map(|l| pm_open(who, &l.from_key, &l.data)).map(|l| l.1) } else { None });
+    let t = letter(&mut b, &boss);
+    assert!(t.contains("For the first time: ann#1") && t.contains("It rained in (2 times)") && !t.contains("late"), "{t}");
     let purse = |m: &S2C| if let S2C::Shop { news: News::Purse { coins } } = m { Some(*coins) } else { None };
     assert_eq!(a.hear(purse), 50);
 
@@ -474,12 +478,7 @@ fn marks_emotes_coins_and_the_day() {
     a.send(C2S::Shop { ask: Ask::Sell { what: 0, n: 1000 } });
     a.told("none of those left");
 
-    // and yesterday is told in a letter, which nobody else can read
-    let letter = |c: &mut Me, who: &Identity| c.hear(|m| if let S2C::Mail { mails } = m { mails.iter().find_map(|l| pm_open(who, &l.from_key, &l.data)).map(|l| l.1) } else { None });
-    std::thread::sleep(Duration::from_secs(11));
-    let mut b = { drop(b); Me::new(&w, &boss, "boss", false) };
-    let t = letter(&mut b, &boss);
-    assert!(t.contains("For the first time: ann#1") && t.contains("It rained in (2 times)"), "{t}");
+    // the same for today
     b.say("/daily now");
     let t = letter(&mut b, &boss);
     assert!(t.contains("New furniture: Gold chair by boss") && t.contains("1 piece") && t.contains("made ann"), "{t}");
