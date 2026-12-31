@@ -79,6 +79,8 @@ struct Session {
     staff: bool,
     /// may we ban, and give ranks?
     bans: bool,
+    /// this world is ours
+    owner: bool,
     ranks: bool,
     /// may keep files on the server
     storage: bool,
@@ -273,7 +275,7 @@ fn connect(addr: &str, expect: Option<&str>, ident: &Identity, me: &Me) -> Resul
     });
     let name = clean_text(&name, 40);
     let s = Session {
-        link: Outbox { out: stream, sealer }, rx, you, ver, tool: tools::Tool::Brush, drag: None, can_build, staff: false, bans: false, ranks: false, storage: false, items, motion: HashMap::new(), name, world_key, room, doors, tile_hash: tileset, w, h, tiles,
+        link: Outbox { out: stream, sealer }, rx, you, ver, tool: tools::Tool::Brush, drag: None, can_build, staff: false, bans: false, owner, ranks: false, storage: false, items, motion: HashMap::new(), name, world_key, room, doors, tile_hash: tileset, w, h, tiles,
         players: people(players), portals, furniture, blocked: Default::default(), build: false, brush: T_WALL, path: VecDeque::new(), land: None, houses: vec![], last_step: Instant::now(), moment: Instant::now(),
     };
     Ok((s, owner))

@@ -311,6 +311,9 @@ impl App {
             if s.ranks {
                 v.push("Their rank...");
             }
+            if s.ver >= 13 {
+                v.push("Give coins...");
+            }
         }
         v
     }
@@ -513,6 +516,11 @@ impl App {
                 let name = name.trim_end_matches(" (bot)").to_string();
                 match sel {
                     _ if what == "Their rank..." => self.open_ranks(Some((key, name))),
+                    // an owner hands out new ones; what is their own goes by /pay
+                    _ if what == "Give coins..." => {
+                        let line = if s.owner { "/coins give" } else { "/pay" };
+                        self.open_chat(Some(format!("{line} {name} ")));
+                    }
                     5 => self.ignore(&key, &name),
                     // these want a reason, and a moment's thought
                     _ if sel == 6 || what == "Ban them..." => {

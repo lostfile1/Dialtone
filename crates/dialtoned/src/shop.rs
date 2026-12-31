@@ -24,7 +24,112 @@ fn coins(n: u64) -> String {
     if n == 1 { "1 coin".into() } else { format!("{n} coins") }
 }
 
+/// the most the owner hands out at once
+const GIVE_MAX: u64 = 1_000_000;
+
+/// A name and a number, whichever way round they were typed.
+fn name_and_number(t: &str) -> Option<(&str, u64)> {
+    let num = |n: &str| n.replace([',', '_'], "").parse::<u64>().ok().filter(|n| *n > 0);
+    // coins at the end, unless that isn't one
+    let ends = t.rsplit_once(' ').and_then(|(a, b)| Some((a.trim(), num(b)?)));
+    ends.or_else(|| t.split_once(' ').and_then(|(a, b)| Some((b.trim(), num(a)?)))).filter(|n| !n.0.is_empty())
+}
+
 impl State {
+    /// `/coins`: what one has; and for the owner, handing them out.
+    pub fn coins_command(&mut self, id: u32, key: &str, rest: &str) {
+        let at_server = key == console::CONSOLE;
+        let owner = at_server || self.is_owner(key);
+        let has = |st: &State, k: &str| st.world.purses.get(k).map_or(0, |p| p.coins);
+        const HOW: &str = "/coins give NAME COINS (or everyone, for all who are here)  /coins take NAME COINS  /coins NAME (what someone has)  /coins list";
+        if rest.is_empty() {
+            if at_server {
+                return self.info(id, HOW);
+            }
+            self.info(id, &format!("You have {} in this world.", coins(has(self, key))));
+            return self.info(id, if owner { HOW } else { "What you catch, dig up and grow sells for coins, and winning games brings some. /pay NAME COINS gives someone yours." });
+        }
+        if !owner {
+            return self.info(id, "Only the world's owner can do that. /coins says what you have, and /pay NAME COINS gives someone yours.");
+        }
+        let (verb, more) = rest.split_once(' ').map_or((rest, ""), |(a, b)| (a, b.trim()));
+        let me = self.clients[&id].player.name.clone();
+        match verb.to_lowercase().as_str() {
+            "list" if more.is_empty() => {
+                let mut v: Vec<(u64, String)> = self.world.purses.iter().filter(|p| p.1.coins > 0).map(|(k, p)| (p.coins, self.whom(&format!("#{k}")).map_or_else(|_| format!("#{}", tag(k)), |w| w.1))).collect();
+                v.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+                let (n, all) = (v.len(), v.iter().fold(0u64, |a, c| a.saturating_add(c.0)));
+                if n == 0 {
+                    return self.info(id, "Nobody has any coins yet.");
+                }
+                let l: Vec<String> = v.into_iter().take(20).map(|(c, w)| format!("{w}: {c}")).collect();
+                self.info(id, &format!("{}{}. {} in all.", l.join(", "), if n > 20 { format!(" and {} more", n - 20) } else { String::new() }, coins(all)));
+            }
+            "give" => {
+                let Some((who, n)) = name_and_number(more) else { return self.info(id, "Usage: /coins give NAME COINS, or /coins give everyone COINS") };
+                if n > GIVE_MAX {
+                    return self.info(id, &format!("At most {} at once.", coins(GIVE_MAX)));
+                }
+                let everyone = who.eq_ignore_ascii_case("everyone");
+                let to: Vec<(String, String)> = if everyone {
+                    let all: BTreeMap<String, String> = self.clients.values().map(|c| &c.player).filter(|p| p.bot == 0 && p.key != key && p.key != console::CONSOLE).map(|p| (p.key.clone(), p.name.clone())).collect();
+                    all.into_iter().collect()
+                } else {
+                    match self.whom(who) {
+                        Ok(w) => vec![w],
+                        Err(e) => return self.info(id, &e),
+                    }
+                };
+                if to.is_empty() {
+                    return self.info(id, "Nobody else is here.");
+                }
+                for (k, _) in &to {
+                    self.paid(k, n);
+                    if k != key {
+                        self.tell_of_coins(k, format!("The owner gave you {}.", coins(n)));
+                    }
+                }
+                let whom = if everyone { format!("everyone here ({})", to.len()) } else { to[0].1.clone() };
+                self.note(&me, format!("gave {} to {whom}", coins(n)));
+                let now = if everyone { String::new() } else { format!(" That makes {}.", has(self, &to[0].0)) };
+                self.info(id, &format!("Gave {} to {whom}.{now}", coins(n)));
+            }
+            "take" => {
+                let Some((who, n)) = name_and_number(more) else { return self.info(id, "Usage: /coins take NAME COINS") };
+                let (k, name) = match self.whom(who) { Ok(w) => w, Err(e) => return self.info(id, &e) };
+                let n = n.min(has(self, &k));
+                if n == 0 {
+                    return self.info(id, &format!("{name} has no coins."));
+                }
+                self.purse(&k).coins -= n;
+                for c in self.here_as(&k) {
+                    self.show_purse(c);
+                }
+                if k != key {
+                    self.tell_of_coins(&k, format!("The owner took {} from you.", coins(n)));
+                }
+                self.note(&me, format!("took {} from {name}", coins(n)));
+                self.info(id, &format!("Took {} from {name}. That leaves {}.", coins(n), has(self, &k)));
+            }
+            _ => match self.whom(rest) {
+                Ok((k, name)) => self.info(id, &format!("{name} has {}.", coins(has(self, &k)))),
+                Err(e) => { self.info(id, &e); self.info(id, HOW) }
+            },
+        }
+    }
+    /// Now, or when they come back.
+    fn tell_of_coins(&mut self, key: &str, text: String) {
+        let there = self.here_as(key);
+        if there.is_empty() {
+            let p = self.purse(key);
+            p.waiting.push(text.clone());
+            let n = p.waiting.len();
+            p.waiting.drain(..n.saturating_sub(10));
+        }
+        for t in there {
+            self.info(t, &text);
+        }
+    }
     fn show_purse(&self, id: u32) {
         let c = &self.clients[&id];
         if c.ver >= 13 {
@@ -148,16 +253,7 @@ impl State {
                 self.made.get_mut(&kind).unwrap().sold += 1;
                 let _ = self.keep_made(&kind);
                 self.paid(&by, price);
-                let there = self.here_as(&by);
-                let text = format!("{name} bought your {what} for {}.", coins(price));
-                if there.is_empty() {
-                    let p = self.purse(&by);
-                    p.waiting.push(text);
-                    let n = p.waiting.len();
-                    p.waiting.drain(..n.saturating_sub(10));
-                } else {
-                    there.iter().for_each(|t| self.info(*t, &text));
-                }
+                self.tell_of_coins(&by, format!("{name} bought your {what} for {}.", coins(price)));
                 self.info(id, &format!("{what} is yours, to put down as often as you like: press U, then \"This world\"."));
                 self.show_goods();
             }

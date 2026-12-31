@@ -76,7 +76,7 @@ Admins: `/door ROOM`, `/undoor`, `/rooms`, `/portal ADDRESS LABEL`, `/unportal`,
 `/helper NAME`, `/kick NAME`, `/ban NAME`, `/unban KEY`, `/bans`.
 
 Owner: all of these, and `/admin NAME`, `/rank`, `/name NAME`, `/homes`, `/homelist`,
-`/unhome NAME`, `/endless`, `/storage` (who may keep files, and how much), `/recent`, `/daily`, `/update`, `/drops` (let everyone drop files, not just where they may
+`/unhome NAME`, `/endless`, `/storage` (who may keep files, and how much), `/recent`, `/daily`, `/coins`, `/update`, `/drops` (let everyone drop files, not just where they may
 build). Item kinds: key, flower, gem, star, cup,
 book, disk, coin.
 
@@ -366,12 +366,24 @@ or give away. **S** sells one for coins, **A** all of that kind.
 
 #### Coins and shops
 
-Every world has coins of its own, and keeps count of them itself. You get them by
+Every world has coins of its own, and keeps count of them itself. How many you have stands in the corner of the world
+window, with what came or went beside it for a moment. `/coins` says it too, also in the chat and on a phone. You get them by
 
 - selling what you catch, dig up and grow: what is rare or takes long is worth more,
 - winning at checkers, chess and cards, and a good game at the arcade, up to 50 coins a day,
 - selling furniture you made,
-- somebody giving you some: `/pay NAME COINS`.
+- somebody giving you some: click them and choose "Give coins...", or `/pay NAME COINS`.
+
+**The owner** can hand out new ones, also to people who are out:
+
+| | |
+|---|---|
+| `/coins give NAME 50` | give someone coins; "Give coins..." on a person does the same |
+| `/coins give everyone 50` | to all who are here |
+| `/coins take NAME 50` | take some back |
+| `/coins NAME`, `/coins list` | what someone has, and who has the most |
+
+It is written down in `/log`. At the server it works without the `/`.
 
 **To sell furniture you made**, bring it into the world (U, "My own"), then choose it under "This world" and press **P**
 for its price. From then on others have to buy it once before they can put it down, as often as they like. 0 makes it

@@ -1,5 +1,15 @@
 # What's new
 
+## 0.18.1
+
+- **How many coins you have** stands in the corner of the world window. What comes or goes shows beside it for a moment, and
+  `/coins` says it in the chat.
+- **The owner can hand out coins**: click someone and choose "Give coins...", or `/coins give NAME 50`. `/coins give everyone 50`
+  is for all who are here. `/coins take`, `/coins NAME` and `/coins list` are there too. It works for people who are out.
+- Anyone can click someone and choose "Give coins..." to give some of their own.
+
+Update the server too for `/coins`.
+
 ## 0.18.0
 
 **On the desktop**

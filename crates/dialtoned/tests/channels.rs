@@ -448,6 +448,29 @@ fn marks_emotes_coins_and_the_day() {
     a.send(C2S::Shop { ask: Ask::Pay { to: you, coins: 5 } });
     assert_eq!(a.hear(purse), 15);
     b.told("gave you 5 coins");
+    // the owner hands them out, also to whoever is out, and nobody else does
+    a.say("/coins");
+    a.told("You have 15 coins");
+    a.say("/coins give ann 500");
+    a.told("Only the world's owner");
+    b.say("/coins give ann 500");
+    assert_eq!(a.hear(purse), 515);
+    a.told("The owner gave you 500 coins");
+    b.told("That makes 515");
+    b.say("/coins take ann 5000");
+    assert_eq!(a.hear(purse), 0);
+    a.told("took 515 coins");
+    // so much writing at once is held back
+    std::thread::sleep(Duration::from_secs(4));
+    b.say("/coins give everyone 15");
+    assert_eq!(a.hear(purse), 15);
+    b.told("everyone here (1)");
+    b.say("/coins ann");
+    b.told("has 15 coins");
+    b.say("/coins give ann -3");
+    b.told("Usage");
+    b.say("/coins give nobodyatall 3");
+    b.told("Nobody");
     a.send(C2S::Shop { ask: Ask::Sell { what: 0, n: 1000 } });
     a.told("none of those left");
 
@@ -462,4 +485,10 @@ fn marks_emotes_coins_and_the_day() {
     assert!(t.contains("New furniture: Gold chair by boss") && t.contains("1 piece") && t.contains("made ann"), "{t}");
     a.say("/daily now");
     a.told("Only the world's owner");
+    // to someone who is out
+    drop(a);
+    std::thread::sleep(Duration::from_secs(1));
+    b.say("/coins give ann 5");
+    b.told("That makes 20");
+    Me::new(&w, &ann, "ann", false).told("While you were out: The owner gave you 5 coins");
 }

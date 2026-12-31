@@ -2639,6 +2639,7 @@ fn command(st: &mut State, id: u32, is_owner: bool, cmd: &str) {
     }
     match verb {
         "rollback" => return st.rollback(id, key, rest),
+        "coins" => return st.coins_command(id, key, rest),
         "daily" if is_owner => return st.daily_command(id, rest),
         "daily" => return st.info(id, "Only the world's owner can do that."),
         "whodid" => return st.who_did(id, key),
@@ -2696,7 +2697,7 @@ fn command(st: &mut State, id: u32, is_owner: bool, cmd: &str) {
         }
         "help" => {
             st.info(id, "Homes: /home (make one, or change yours)  /room NAME (a door in the wall beside you, to a new room)  /stairs up, /stairs down (to a new level)  /guest NAME (who may come in)  /roommate NAME (who may make rooms in it)  /go NAME (straight there)  /knock HOME (rings its bell)  /letin NAME  /start  - H lists all homes");
-            st.info(id, "Anyone: /who  /msg NAME TEXT  /mail NAME TEXT  /friend NAME  /send NAME FILE  /accept  /decline  /pickup  /ignore NAME  /pay NAME COINS  /wave, /dance, /sit and so on  /photo  /channel (what there is to talk in)  /club (groups with a channel, a home and files of their own)  /phone (chat here from your phone)  /report NAME WHAT  /page HOME (read a home's page)  /wear (put on the theme or cursor you just took)");
+            st.info(id, "Anyone: /who  /msg NAME TEXT  /mail NAME TEXT  /friend NAME  /send NAME FILE  /accept  /decline  /pickup  /ignore NAME  /coins (how many you have)  /pay NAME COINS  /wave, /dance, /sit and so on  /photo  /channel (what there is to talk in)  /club (groups with a channel, a home and files of their own)  /phone (chat here from your phone)  /report NAME WHAT  /page HOME (read a home's page)  /wear (put on the theme or cursor you just took)");
             st.info(id, "Where you may build: B, then Z to undo and X to delete  /note TEXT  /board NAME  /doc NAME  /share (let everyone edit the one you stand on)  /cabinet NAME  /calendar NAME  /bot NAME (someone to talk to; /bot help)");
             if places {
                 st.info(id, "Admins: /builder NAME (lets them make a home)  /keeper NAME (lets them build in the room you are in)  /nobuild TILES  /square  /warp X Y");
@@ -2704,7 +2705,7 @@ fn command(st: &mut State, id: u32, is_owner: bool, cmd: &str) {
                 st.info(id, "Admins: /land NAME WIDTH HEIGHT (a new place outdoors)  /grow WIDTH HEIGHT  /time  /weather  /roof (open sky or not, for this room)  /announce TEXT");
             }
             if is_owner {
-                st.info(id, "Owner: /home new (another home of yours)  /homes (may everyone make homes, or only builders?)  /homelist  /unhome NAME  /endless  /name NAME  /drops  /daily (what happened today; a letter each morning says so too)");
+                st.info(id, "Owner: /home new (another home of yours)  /homes (may everyone make homes, or only builders?)  /homelist  /unhome NAME  /endless  /name NAME  /drops  /coins give NAME COINS (hand some out; also take, list)  /daily (what happened today; a letter each morning says so too)");
                 st.info(id, "Owner: /admin NAME (lets them change the world outside, and keep order)  /helper NAME (lets them only keep order)  /ranks (all ranks)  /rank (make and change them, and their prefixes)  /voices (on or off)  /storage (who may keep files here, and how much)  /channel (make and change chat channels)  /area (where a rank may build)  /phones (the chat as a web page)  /recent (show newcomers what was said lately, or not)  /update  /backup  /backups");
             }
             if staff {

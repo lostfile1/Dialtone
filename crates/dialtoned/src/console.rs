@@ -12,7 +12,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 pub const CONSOLE: &str = "console";
 
 /// What makes sense without standing anywhere.
-pub const WORKS: [&str; 40] = ["daily", "club", "storage", "phones", "channel", "rollback", "recent", "update", "rank", "ranks", "admin", "admins", "homelist", "unhome", "who", "say", "rooms", "name", "homes", "drops", "builder", "builders", "helper", "helpers", "voices", "backup", "backups", "mute", "unmute", "mutes", "kick", "ban", "unban", "bans", "newcomers", "log", "time", "weather", "bots", "help"];
+pub const WORKS: [&str; 41] = ["coins", "daily", "club", "storage", "phones", "channel", "rollback", "recent", "update", "rank", "ranks", "admin", "admins", "homelist", "unhome", "who", "say", "rooms", "name", "homes", "drops", "builder", "builders", "helper", "helpers", "voices", "backup", "backups", "mute", "unmute", "mutes", "kick", "ban", "unban", "bans", "newcomers", "log", "time", "weather", "bots", "help"];
 
 impl State {
     /// Do what a line says and give back what a person would have read.
@@ -43,6 +43,7 @@ impl State {
                     "phones on, linked, off   the chat as a web page, for phones",
                     "storage                  who may keep files here, and how much",
                     "daily on, off, now       a letter to the owner about each day; daily shows today so far",
+                    "coins give NAME 50       hand out coins; also take, list, or a NAME to see what they have",
                     "recent                   show people who come in what was said lately, or not",
                     "update                   look for a newer version and put it in",
                     "name TEXT                call the world something else",
