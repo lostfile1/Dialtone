@@ -12,7 +12,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 pub const CONSOLE: &str = "console";
 
 /// What makes sense without standing anywhere.
-pub const WORKS: [&str; 39] = ["club", "storage", "phones", "channel", "rollback", "recent", "update", "rank", "ranks", "admin", "admins", "homelist", "unhome", "who", "say", "rooms", "name", "homes", "drops", "builder", "builders", "helper", "helpers", "voices", "backup", "backups", "mute", "unmute", "mutes", "kick", "ban", "unban", "bans", "newcomers", "log", "time", "weather", "bots", "help"];
+pub const WORKS: [&str; 40] = ["daily", "club", "storage", "phones", "channel", "rollback", "recent", "update", "rank", "ranks", "admin", "admins", "homelist", "unhome", "who", "say", "rooms", "name", "homes", "drops", "builder", "builders", "helper", "helpers", "voices", "backup", "backups", "mute", "unmute", "mutes", "kick", "ban", "unban", "bans", "newcomers", "log", "time", "weather", "bots", "help"];
 
 impl State {
     /// Do what a line says and give back what a person would have read.
@@ -42,6 +42,7 @@ impl State {
                     "club                     clubs: list them, close one, or say who may start one",
                     "phones on, linked, off   the chat as a web page, for phones",
                     "storage                  who may keep files here, and how much",
+                    "daily on, off, now       a letter to the owner about each day; daily shows today so far",
                     "recent                   show people who come in what was said lately, or not",
                     "update                   look for a newer version and put it in",
                     "name TEXT                call the world something else",
@@ -68,7 +69,7 @@ impl State {
         let (raw, rx) = channel();
         let id = self.next_id;
         self.next_id += 1;
-        let player = Player { id, name: "The console".into(), key: CONSOLE.into(), x: 0, y: 0, look: Look::default(), held: None, sprite: None, bot: 0, badge: None, away: false, phone: false };
+        let player = Player { id, name: "The console".into(), key: CONSOLE.into(), x: 0, y: 0, look: Look::default(), held: None, sprite: None, bot: 0, badge: None, away: false, phone: false, pose: 0 };
         self.clients.insert(id, Client { ver: PROTO, ..Client::unseen(Queue { tx: raw, waiting: Arc::default() }, player) });
         command(self, id, true, &format!("{verb} {rest}"));
         self.clients.remove(&id);

@@ -12,6 +12,8 @@ pub struct Own {
     sealer: Sealer,
     pub rx: Receiver<Option<S2C>>,
     pub you: u32,
+    /// what the world speaks
+    pub ver: u32,
     pub players: HashMap<u32, Player>,
     pub world_key: String,
     /// who wrote to us last, for /r
@@ -34,7 +36,7 @@ pub fn join(addr: &str, expect: Option<&str>, id: &Identity) -> Result<(Own, Str
     let mut w = dtnet::dial(addr, expect, Duration::from_secs(8))?;
     let share = dtui::setting("share").as_deref() == Some("on");
     let me = Me { nick: dtnet::nick(), visible_to: if share { dtnet::friends().into_iter().map(|f| f.key).collect() } else { vec![] }, ..Me::default() };
-    let S2C::Welcome { you, players, name, .. } = dtnet::login_chat(&mut w, addr, id, &me)? else { return Err("unexpected reply".into()) };
+    let S2C::Welcome { ver, you, players, name, .. } = dtnet::login_chat(&mut w, addr, id, &me)? else { return Err("unexpected reply".into()) };
     w.stream.set_read_timeout(None).ok();
     let dtnet::Wire { stream, mut rd, sealer, mut opener, world_key, .. } = w;
     let (tx, rx) = channel();
@@ -53,5 +55,5 @@ pub fn join(addr: &str, expect: Option<&str>, id: &Identity) -> Result<(Own, Str
         let _ = tx.send(None);
     });
     let players = players.into_iter().map(|p| (p.id, talk::honest(p))).collect();
-    Ok((Own { out: stream, sealer, rx, you, players, world_key, last_from: None }, clean_text(&name, 40)))
+    Ok((Own { out: stream, sealer, rx, you, ver, players, world_key, last_from: None }, clean_text(&name, 40)))
 }

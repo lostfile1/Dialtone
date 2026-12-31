@@ -75,6 +75,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "arbitrary"
+version = "1.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3bc62ac97cc33321f50863d514c3bc38a453947a8f9e781137e47c7401020aed"
+dependencies = [
+ "derive_arbitrary",
+]
+
+[[package]]
 name = "arrayref"
 version = "0.3.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -135,6 +144,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "bumpalo"
+version = "3.20.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
+
+[[package]]
 name = "bytemuck"
 version = "1.25.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -186,6 +201,12 @@ dependencies = [
  "inout",
  "zeroize",
 ]
+
+[[package]]
+name = "color_quant"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3d7b894f5411737b7867f4827955924d7c254fc9f4d91a6aad6b097804b1018b"
 
 [[package]]
 name = "concurrent-queue"
@@ -293,8 +314,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "derive_arbitrary"
+version = "1.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1b034bd7d5f032402a2479444dcc6f74e36a03f31854d41680fb240ef682a1ac"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.12",
+]
+
+[[package]]
 name = "dialtoned"
-version = "0.17.4"
+version = "0.18.0"
 dependencies = [
  "dtnet",
  "libc",
@@ -317,7 +349,7 @@ dependencies = [
 
 [[package]]
 name = "dtapps"
-version = "0.17.4"
+version = "0.18.0"
 dependencies = [
  "dtlaunch",
  "dtui",
@@ -326,7 +358,7 @@ dependencies = [
 
 [[package]]
 name = "dtblue"
-version = "0.17.4"
+version = "0.18.0"
 dependencies = [
  "dtbus",
  "dtui",
@@ -335,7 +367,7 @@ dependencies = [
 
 [[package]]
 name = "dtbot"
-version = "0.17.4"
+version = "0.18.0"
 dependencies = [
  "dtnet",
  "proto",
@@ -344,14 +376,14 @@ dependencies = [
 
 [[package]]
 name = "dtbus"
-version = "0.17.4"
+version = "0.18.0"
 dependencies = [
  "libc",
 ]
 
 [[package]]
 name = "dtcal"
-version = "0.17.4"
+version = "0.18.0"
 dependencies = [
  "dtdates",
  "dtnet",
@@ -362,7 +394,7 @@ dependencies = [
 
 [[package]]
 name = "dtcalc"
-version = "0.17.4"
+version = "0.18.0"
 dependencies = [
  "dtui",
  "x11rb",
@@ -370,7 +402,7 @@ dependencies = [
 
 [[package]]
 name = "dtcast"
-version = "0.17.4"
+version = "0.18.0"
 dependencies = [
  "dtnet",
  "dtui",
@@ -383,7 +415,7 @@ dependencies = [
 
 [[package]]
 name = "dtchat"
-version = "0.17.4"
+version = "0.18.0"
 dependencies = [
  "dtnet",
  "dtui",
@@ -394,14 +426,14 @@ dependencies = [
 
 [[package]]
 name = "dtchime"
-version = "0.17.4"
+version = "0.18.0"
 dependencies = [
  "dtui",
 ]
 
 [[package]]
 name = "dtclip"
-version = "0.17.4"
+version = "0.18.0"
 dependencies = [
  "dtui",
  "dtwall",
@@ -410,7 +442,7 @@ dependencies = [
 
 [[package]]
 name = "dtdates"
-version = "0.17.4"
+version = "0.18.0"
 dependencies = [
  "dtnet",
  "dtui",
@@ -422,7 +454,7 @@ dependencies = [
 
 [[package]]
 name = "dtdesk"
-version = "0.17.4"
+version = "0.18.0"
 dependencies = [
  "dtlaunch",
  "dtui",
@@ -432,14 +464,14 @@ dependencies = [
 
 [[package]]
 name = "dtdisks"
-version = "0.17.4"
+version = "0.18.0"
 dependencies = [
  "dtbus",
 ]
 
 [[package]]
 name = "dtfiles"
-version = "0.17.4"
+version = "0.18.0"
 dependencies = [
  "dtbus",
  "dtdisks",
@@ -454,7 +486,7 @@ dependencies = [
 
 [[package]]
 name = "dtfurn"
-version = "0.17.4"
+version = "0.18.0"
 dependencies = [
  "dtnet",
  "dtui",
@@ -464,11 +496,11 @@ dependencies = [
 
 [[package]]
 name = "dtkeep"
-version = "0.17.4"
+version = "0.18.0"
 
 [[package]]
 name = "dtlaunch"
-version = "0.17.4"
+version = "0.18.0"
 dependencies = [
  "dtkeep",
  "dtui",
@@ -481,8 +513,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "dtlens"
+version = "0.18.0"
+dependencies = [
+ "dtui",
+ "x11rb",
+]
+
+[[package]]
 name = "dtlink"
-version = "0.17.4"
+version = "0.18.0"
 dependencies = [
  "dtbus",
  "dtui",
@@ -491,7 +531,7 @@ dependencies = [
 
 [[package]]
 name = "dtmail"
-version = "0.17.4"
+version = "0.18.0"
 dependencies = [
  "dtnet",
  "dtui",
@@ -501,7 +541,7 @@ dependencies = [
 
 [[package]]
 name = "dtnet"
-version = "0.17.4"
+version = "0.18.0"
 dependencies = [
  "dtkeep",
  "png 0.17.16",
@@ -512,7 +552,7 @@ dependencies = [
 
 [[package]]
 name = "dtnote"
-version = "0.17.4"
+version = "0.18.0"
 dependencies = [
  "dtui",
  "x11rb",
@@ -520,7 +560,7 @@ dependencies = [
 
 [[package]]
 name = "dtopen"
-version = "0.17.4"
+version = "0.18.0"
 dependencies = [
  "dtlaunch",
  "dtui",
@@ -529,14 +569,15 @@ dependencies = [
 
 [[package]]
 name = "dtops"
-version = "0.17.4"
+version = "0.18.0"
 dependencies = [
  "libc",
+ "zip",
 ]
 
 [[package]]
 name = "dtpaint"
-version = "0.17.4"
+version = "0.18.0"
 dependencies = [
  "dtui",
  "dtwall",
@@ -546,7 +587,7 @@ dependencies = [
 
 [[package]]
 name = "dtpanel"
-version = "0.17.4"
+version = "0.18.0"
 dependencies = [
  "dtblue",
  "dtbus",
@@ -561,8 +602,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "dtrec"
+version = "0.18.0"
+dependencies = [
+ "dtcast",
+ "dtlaunch",
+ "dtshot",
+ "dtui",
+ "jpeg-encoder",
+ "libc",
+ "x11rb",
+]
+
+[[package]]
+name = "dtreport"
+version = "0.18.0"
+dependencies = [
+ "dtkeep",
+ "dtui",
+ "x11rb",
+]
+
+[[package]]
 name = "dtsaver"
-version = "0.17.4"
+version = "0.18.0"
 dependencies = [
  "dtui",
  "getrandom",
@@ -572,8 +635,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "dtsearch"
+version = "0.18.0"
+dependencies = [
+ "dtlaunch",
+ "dtui",
+ "x11rb",
+]
+
+[[package]]
 name = "dtsettings"
-version = "0.17.4"
+version = "0.18.0"
 dependencies = [
  "dtchime",
  "dtlaunch",
@@ -586,7 +658,7 @@ dependencies = [
 
 [[package]]
 name = "dtshot"
-version = "0.17.4"
+version = "0.18.0"
 dependencies = [
  "dtui",
  "libc",
@@ -596,15 +668,16 @@ dependencies = [
 
 [[package]]
 name = "dtsound"
-version = "0.17.4"
+version = "0.18.0"
 dependencies = [
+ "dtkeep",
  "libc",
  "symphonia",
 ]
 
 [[package]]
 name = "dtsync"
-version = "0.17.4"
+version = "0.18.0"
 dependencies = [
  "dtdates",
  "dtnet",
@@ -618,7 +691,7 @@ dependencies = [
 
 [[package]]
 name = "dtterm"
-version = "0.17.4"
+version = "0.18.0"
 dependencies = [
  "ab_glyph",
  "alacritty_terminal",
@@ -630,7 +703,7 @@ dependencies = [
 
 [[package]]
 name = "dttop"
-version = "0.17.4"
+version = "0.18.0"
 dependencies = [
  "dtui",
  "libc",
@@ -638,8 +711,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "dttunes"
+version = "0.18.0"
+dependencies = [
+ "dtkeep",
+ "dtsound",
+ "dtui",
+ "x11rb",
+]
+
+[[package]]
 name = "dtui"
-version = "0.17.4"
+version = "0.18.0"
 dependencies = [
  "dtkeep",
  "x11rb",
@@ -647,7 +730,7 @@ dependencies = [
 
 [[package]]
 name = "dtupdate"
-version = "0.17.4"
+version = "0.18.0"
 dependencies = [
  "dtnet",
  "dtui",
@@ -655,10 +738,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "dtview"
+version = "0.18.0"
+dependencies = [
+ "dtkeep",
+ "dtops",
+ "dtui",
+ "dtwall",
+ "x11rb",
+]
+
+[[package]]
 name = "dtwall"
-version = "0.17.4"
+version = "0.18.0"
 dependencies = [
  "dtui",
+ "gif",
  "image-webp",
  "jpeg-decoder",
  "png 0.17.16",
@@ -667,7 +762,7 @@ dependencies = [
 
 [[package]]
 name = "dtwidgets"
-version = "0.17.4"
+version = "0.18.0"
 dependencies = [
  "dtnet",
  "dtsound",
@@ -679,7 +774,7 @@ dependencies = [
 
 [[package]]
 name = "dtwm"
-version = "0.17.4"
+version = "0.18.0"
 dependencies = [
  "dtchime",
  "dtui",
@@ -689,7 +784,7 @@ dependencies = [
 
 [[package]]
 name = "dtworld"
-version = "0.17.4"
+version = "0.18.0"
 dependencies = [
  "dtchime",
  "dtdates",
@@ -698,6 +793,7 @@ dependencies = [
  "dtsound",
  "dtui",
  "dtwall",
+ "libc",
  "png 0.17.16",
  "proto",
  "serde_json",
@@ -741,6 +837,12 @@ dependencies = [
  "scopeguard",
  "simdutf8",
 ]
+
+[[package]]
+name = "equivalent"
+version = "1.0.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 
 [[package]]
 name = "errno"
@@ -887,6 +989,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "gif"
+version = "0.13.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4ae047235e33e2829703574b54fdec96bfbad892062d97fed2f76022287de61b"
+dependencies = [
+ "color_quant",
+ "weezl",
+]
+
+[[package]]
+name = "hashbrown"
+version = "0.17.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
+
+[[package]]
 name = "hermit-abi"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -925,6 +1043,16 @@ name = "imagesize"
 version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65b27460c2c92b037f3f94c538ed9a3342f3fdf923606781629ccb35f82d042a"
+
+[[package]]
+name = "indexmap"
+version = "2.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "79f7d9f3c5adb32b20c91a75e49ba642d67cf8a0c3df7432e685f2bfefa14b78"
+dependencies = [
+ "equivalent",
+ "hashbrown",
+]
 
 [[package]]
 name = "inout"
@@ -1268,7 +1396,7 @@ dependencies = [
 
 [[package]]
 name = "proto"
-version = "0.17.4"
+version = "0.18.0"
 dependencies = [
  "chacha20poly1305",
  "dtkeep",
@@ -1605,9 +1733,11 @@ dependencies = [
  "lazy_static",
  "symphonia-bundle-flac",
  "symphonia-bundle-mp3",
+ "symphonia-codec-aac",
  "symphonia-codec-pcm",
  "symphonia-codec-vorbis",
  "symphonia-core",
+ "symphonia-format-isomp4",
  "symphonia-format-ogg",
  "symphonia-format-riff",
  "symphonia-metadata",
@@ -1635,6 +1765,17 @@ dependencies = [
  "log",
  "symphonia-core",
  "symphonia-metadata",
+]
+
+[[package]]
+name = "symphonia-codec-aac"
+version = "0.5.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4c263845aa86881416849c1729a54c7f55164f8b96111dba59de46849e73a790"
+dependencies = [
+ "lazy_static",
+ "log",
+ "symphonia-core",
 ]
 
 [[package]]
@@ -1669,6 +1810,19 @@ dependencies = [
  "bytemuck",
  "lazy_static",
  "log",
+]
+
+[[package]]
+name = "symphonia-format-isomp4"
+version = "0.5.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "243739585d11f81daf8dac8d9f3d18cc7898f6c09a259675fc364b382c30e0a5"
+dependencies = [
+ "encoding_rs",
+ "log",
+ "symphonia-core",
+ "symphonia-metadata",
+ "symphonia-utils-xiph",
 ]
 
 [[package]]
@@ -1847,6 +2001,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ccf3ec651a847eb01de73ccad15eb7d99f80485de043efb2f370cd654f4ea44b"
 
 [[package]]
+name = "weezl"
+version = "0.1.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a28ac98ddc8b9274cb41bb4d9d4d5c425b6020c50c46f25559911905610b4a88"
+
+[[package]]
 name = "windows-link"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1999,6 +2159,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "zip"
+version = "2.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1dcb24d0152526ae49b9b96c1dcf71850ca1e0b882e4e28ed898a93c41334744"
+dependencies = [
+ "arbitrary",
+ "crc32fast",
+ "crossbeam-utils",
+ "flate2",
+ "indexmap",
+ "memchr",
+ "zopfli",
+]
+
+[[package]]
 name = "zlib-rs"
 version = "0.6.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2009,3 +2184,15 @@ name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
+
+[[package]]
+name = "zopfli"
+version = "0.8.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aaf7fc5d30c28483d93805c4a5e12b05bbb52407fa67c5f8bd552374cd01fb11"
+dependencies = [
+ "bumpalo",
+ "crc32fast",
+ "log",
+ "simd-adler32",
+]

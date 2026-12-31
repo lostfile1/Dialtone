@@ -156,6 +156,7 @@ impl State {
         self.world.order.mutes.get(key).map(|m| m.0.saturating_sub(now())).filter(|s| *s > 0)
     }
     pub fn note(&mut self, by: &str, what: String) {
+        self.day_order(by, &what);
         let l = &mut self.world.order.log;
         l.push_back(Entry { time: now(), by: by.into(), what });
         while l.len() > LOG_MAX {
@@ -204,11 +205,13 @@ impl State {
         let since = now().saturating_sub(BAN_PLACE);
         (!mark.is_empty() && self.world.order.banned.values().any(|b| b.from == mark && b.time > since)).then(|| "This world isn't letting in anyone new from where you are.".into())
     }
-    pub fn came(&mut self, id: u32) {
+    /// True if they were never here before.
+    pub fn came(&mut self, id: u32) -> bool {
         let (key, name) = { let p = &self.clients[&id].player; (p.key.clone(), p.name.clone()) };
         let t = now();
         let from = self.place_mark(self.clients[&id].place);
         let seen = &mut self.world.order.seen;
+        let new = !seen.contains_key(&key);
         seen.entry(key.clone()).and_modify(|s| (s.name, s.last, s.from) = (name.clone(), t, from.clone())).or_insert(Seen { name, first: t, last: t, from });
         while seen.len() > SEEN_MAX {
             let Some(old) = seen.iter().min_by_key(|s| s.1.last).map(|s| s.0.clone()) else { break };
@@ -227,6 +230,7 @@ impl State {
                 self.info(id, &format!("The last backup of this world did not work: {e}."));
             }
         }
+        new
     }
 
     /// Someone by the start of their name or by their tag: those here
@@ -554,6 +558,7 @@ pub fn keep_backups(state: &Mutex<State>) {
             Err(e) => {
                 eprintln!("backup failed: {e}");
                 st.backup.failed = Some(e.to_string());
+                st.day_wrong(format!("The backup did not work: {e}."));
                 format!("The backup did not work: {e}.")
             }
         };

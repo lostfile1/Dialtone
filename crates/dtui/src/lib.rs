@@ -11,6 +11,8 @@ pub use x11rb;
 mod choose;
 mod term;
 pub mod drag;
+pub mod rec;
+pub mod tunes;
 mod icons;
 mod pets;
 mod scale;
@@ -134,6 +136,17 @@ pub type Res<T> = Result<T, Box<dyn Error>>;
 
 impl Ui {
     pub fn new() -> Res<Ui> {
+        dtkeep::trouble::watch(env!("CARGO_PKG_VERSION"), |p| {
+            // the one that tells of it must not tell of itself
+            if !std::env::current_exe().is_ok_and(|e| e.ends_with("dtreport")) {
+                std::env::remove_var("DIALTONE_FAIL");
+                spawn(&format!("dtreport '{}'", p.display().to_string().replace('\'', "'\\''")));
+            }
+        });
+        // to try out what comes of a fault
+        if std::env::var_os("DIALTONE_FAIL").is_some() {
+            panic!("it was asked to fail");
+        }
         let (conn, n) = Conn::open(size_for)?;
         keep_size(conn.size());
         let s = &conn.setup().roots[n];
@@ -142,7 +155,12 @@ impl Ui {
         let mut opened = false;
         let mut wide = false;
         // the same letters, first with those of other languages too
-        for name in ["-misc-fixed-bold-r-normal--15-140-75-75-c-90-iso10646-1", "-misc-fixed-medium-r-normal--15-140-75-75-c-90-iso10646-1", "9x15bold", "9x15", "-misc-fixed-medium-r-normal--13-120-75-75-c-80-iso10646-1", "8x13", "fixed"] {
+        let larger: &[&str] = match words_from_now() {
+            2 => &["-misc-fixed-medium-r-normal--20-200-75-75-c-100-iso10646-1", "10x20"],
+            1 => &["-misc-fixed-bold-r-normal--18-120-100-100-c-90-iso10646-1", "9x18bold"],
+            _ => &[],
+        };
+        for name in larger.iter().copied().chain(["-misc-fixed-bold-r-normal--15-140-75-75-c-90-iso10646-1", "-misc-fixed-medium-r-normal--15-140-75-75-c-90-iso10646-1", "9x15bold", "9x15", "-misc-fixed-medium-r-normal--13-120-75-75-c-80-iso10646-1", "8x13", "fixed"]) {
             if conn.open_font(font, name.as_bytes())?.check().is_ok() {
                 opened = true;
                 wide = name.ends_with("10646-1");

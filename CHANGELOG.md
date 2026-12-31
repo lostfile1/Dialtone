@@ -1,5 +1,30 @@
 # What's new
 
+## 0.18.0
+
+**On the desktop**
+
+- **Search**: press the Windows key by itself and type to find any program, setting, open window or file.
+- **Pictures** and **songs** open in Dialtone's own windows. The music player has playlists, goes on when its window is
+  closed, and has buttons in the panel. Play keys on the keyboard work.
+- **Zip files**: pack and unpack with the right button in Files.
+- **Look & Settings > Screen > Seeing**: warmer colours in the evening, larger words, and a magnifier.
+- **Videos of the screen**: all of it, a window or a part, with sound if you like. Windows+R begins and ends one.
+- **Problem reports**: when a program stops by a fault, a window shows what is known, for you to save or send.
+
+**In worlds**
+
+- **Q** waves, dances, cheers and more, and **S** sits down anywhere.
+- **Click a line in a channel** to put a mark under it.
+- **K** is a camera. Hang what you take in a frame at home, or put it on your page.
+- **Coins**: sell what you catch, dig up and grow, or win at games. Ask coins for furniture you made, and sell it over
+  a shop counter in your home.
+- **A letter each day** to the world's owner: who came, what was built, and any trouble. `/daily off` stops it.
+
+Update the server too for what is new in worlds. Older and newer versions still work together.
+
+Also: Tab in the furniture list reaches "My own" again.
+
 ## 0.17.4
 
 A check of everything, with programs that clicked, typed and sent nonsense at random for a long time.

@@ -85,6 +85,7 @@ impl App {
 
     // ---- the screen ----
     pub fn draw_screen(&self) {
+        self.draw_sides();
         let e = &self.extras;
         let (now, mins) = (dtsaver::saver(), dtsaver::minutes());
         self.words(M, TOP, "Screensaver");
@@ -117,6 +118,9 @@ impl App {
         self.faint(M, TOP + 262, t, 6);
     }
     pub fn click_screen(&mut self, x: i32, y: i32) {
+        if self.extras.pass.is_none() && self.click_sides(x, y) {
+            return;
+        }
         self.extras.said.clear();
         if let Some(i) = self.chosen_at(x, y, TOP + 22, SAVERS.len()) {
             dtui::set_setting("saver", SAVERS[i].0);

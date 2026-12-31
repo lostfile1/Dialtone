@@ -1,6 +1,6 @@
 //! The lines to the world: one to watch, and one to show.
 
-use crate::grab::{cut, pack, tile, Grabber, Shot, What};
+use dtcast::grab::{cut, pack, tile, Grabber, Shot, What};
 use dtnet::Wire;
 use proto::cast::{tiles, Ask, Reply, PART_MAX};
 use proto::*;

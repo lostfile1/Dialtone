@@ -35,7 +35,7 @@ struct Parts {
 fn parts(data: Arc<[u8]>) -> Result<Parts, String> {
     let e = |x: symphonia::core::errors::Error| x.to_string();
     let src = MediaSourceStream::new(Box::new(Cursor::new(data)), Default::default());
-    let p = symphonia::default::get_probe().format(&Hint::new(), src, &FormatOptions { enable_gapless: true, ..Default::default() }, &MetadataOptions::default()).map_err(|_| "it is not an MP3, Ogg, FLAC or WAV file".to_string())?;
+    let p = symphonia::default::get_probe().format(&Hint::new(), src, &FormatOptions { enable_gapless: true, ..Default::default() }, &MetadataOptions::default()).map_err(|_| "not a kind of song it knows".to_string())?;
     let reader = p.format;
     let t = reader.tracks().iter().find(|t| t.codec_params.codec != CODEC_TYPE_NULL).ok_or("there is no sound in it")?;
     let rate = t.codec_params.sample_rate.filter(|r| (4000..=384_000).contains(r)).ok_or("its sample rate is not usable")?;
@@ -47,7 +47,7 @@ fn parts(data: Arc<[u8]>) -> Result<Parts, String> {
 
 /// Check that a file can be played, and find how long it is.
 pub fn probe(data: Arc<[u8]>) -> Result<u32, String> {
-    std::panic::catch_unwind(move || {
+    dtkeep::trouble::calmly(move || {
         let mut p = parts(data)?;
         let mut frames = 0u64;
         let mut heard = false;
@@ -66,7 +66,46 @@ pub fn probe(data: Arc<[u8]>) -> Result<u32, String> {
         }
         Ok((frames * 1000 / p.rate as u64).min(u32::MAX as u64) as u32)
     })
-    .unwrap_or_else(|_| Err("it is damaged".into()))
+    .unwrap_or_else(|| Err("it is damaged".into()))
+}
+
+/// What a song says of itself.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct About {
+    pub title: Option<String>,
+    pub by: Option<String>,
+    /// how long, if that can be told without reading all of it
+    pub ms: Option<u32>,
+}
+pub fn about(p: &std::path::Path) -> About {
+    use symphonia::core::meta::{MetadataRevision, StandardTagKey};
+    let Ok(f) = std::fs::File::open(p) else { return About::default() };
+    dtkeep::trouble::calmly(move || {
+        let mut a = About::default();
+        fn take(a: &mut About, r: &MetadataRevision) {
+            for t in r.tags() {
+                let v: String = t.value.to_string().chars().map(|c| if c.is_control() { ' ' } else { c }).take(200).collect::<String>().trim().into();
+                match t.std_key {
+                    _ if v.is_empty() => {}
+                    Some(StandardTagKey::TrackTitle) => a.title = Some(v),
+                    Some(StandardTagKey::Artist) => a.by = Some(v),
+                    _ => {}
+                }
+            }
+        }
+        let src = MediaSourceStream::new(Box::new(f), Default::default());
+        if let Ok(mut p) = symphonia::default::get_probe().format(&Hint::new(), src, &FormatOptions::default(), &MetadataOptions::default()) {
+            if let Some(m) = p.metadata.get().as_ref().and_then(|m| m.current()) {
+                take(&mut a, m);
+            }
+            if let Some(m) = p.format.metadata().current() {
+                take(&mut a, m);
+            }
+            let c = p.format.tracks().iter().find(|t| t.codec_params.codec != CODEC_TYPE_NULL).map(|t| &t.codec_params);
+            a.ms = c.and_then(|c| Some((c.n_frames? * 1000 / c.sample_rate.filter(|r| *r > 0)? as u64).min(u32::MAX as u64) as u32)).filter(|m| *m > 0);
+        }
+        a
+    }).unwrap_or_default()
 }
 
 impl Song {

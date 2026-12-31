@@ -160,14 +160,14 @@ pub struct Sort {
 pub const SORTS: [Sort; 7] = [
     Sort { name: "Web links", kinds: &["x-scheme-handler/https", "x-scheme-handler/http", "text/html"], ours: "" },
     Sort { name: "Mail links", kinds: &["x-scheme-handler/mailto"], ours: "" },
-    Sort { name: "Pictures", kinds: &["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/svg+xml", "image/tiff", "image/avif"], ours: "dtpaint" },
+    Sort { name: "Pictures", kinds: &["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/svg+xml", "image/tiff", "image/avif"], ours: "dtview" },
     Sort { name: "Videos", kinds: &["video/mp4", "video/x-matroska", "video/webm", "video/x-msvideo", "video/quicktime", "video/mpeg", "video/ogg"], ours: "" },
-    Sort { name: "Music", kinds: &["audio/mpeg", "audio/ogg", "audio/flac", "audio/x-wav", "audio/mp4", "audio/x-opus+ogg"], ours: "" },
+    Sort { name: "Music", kinds: &["audio/mpeg", "audio/ogg", "audio/flac", "audio/x-wav", "audio/mp4", "audio/x-opus+ogg"], ours: "dttunes" },
     Sort { name: "PDF files", kinds: &["application/pdf"], ours: "" },
     Sort { name: "Text", kinds: &["text/plain", "text/markdown", "text/x-log"], ours: "dtnote" },
 ];
 /// Our own that open files, and what they are called.
-const OURS: [(&str, &str, &str); 3] = [("dtnote", "Notepad", "@file"), ("dtpaint", "Paint", "@paint"), ("dtfiles", "Files", "@folder")];
+const OURS: [(&str, &str, &str); 5] = [("dtview", "Picture Viewer", "@picture"), ("dttunes", "Music", "@music"), ("dtnote", "Notepad", "@file"), ("dtpaint", "Paint", "@paint"), ("dtfiles", "Files", "@folder")];
 
 /// The kind of a file by the end of its name, for those we know.
 pub fn kind_of(p: &Path) -> Option<&'static str> {
@@ -277,6 +277,9 @@ pub fn can_open(sort: &Sort, all: &[(String, Entry)]) -> Vec<(String, Entry)> {
     v.sort_by_key(|(_, e)| e.name.to_lowercase());
     v.dedup_by(|a, b| a.1.name == b.1.name && a.1.exec == b.1.exec);
     v.extend(as_entry(sort.ours));
+    if sort.ours == "dtview" {
+        v.extend(as_entry("dtpaint"));
+    }
     v
 }
 
@@ -293,8 +296,9 @@ pub fn opens(kind: &str, all: &[(String, Entry)]) -> Option<(String, Entry)> {
         return as_entry("dtfiles");
     }
     let sort = sort_of(kind);
-    // text is read in Notepad unless somebody says otherwise
-    if let Some(e) = sort.filter(|s| s.ours == "dtnote").and_then(|s| as_entry(s.ours)) {
+    // what ours can do they do, unless somebody says otherwise
+    let can = |s: &&Sort| s.ours == "dtnote" || ["image/png", "image/jpeg", "image/gif", "image/webp", "audio/mpeg", "audio/ogg", "audio/flac", "audio/x-wav", "audio/mp4"].contains(&kind);
+    if let Some(e) = sort.filter(can).and_then(|s| as_entry(s.ours)) {
         return Some(e);
     }
     // a browser says it can open nearly everything, so it comes last

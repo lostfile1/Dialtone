@@ -464,20 +464,9 @@ impl App {
         self.row(M, y + 18, 38, &["1", "2", "3", "4", "6", "9"], desks());
         self.words(X_OPT, y, "Dragged to an edge, a window");
         self.row(X_OPT, y + 18, 130, &["Fills a part", "Only moves"], (dtui::setting("snap").as_deref() == Some("off")) as usize);
-        let y = y + OPT_H;
-        self.words(M, y, "Size of everything");
-        self.row(M, y + 18, 130, &["Automatic", "Normal", "Double", "Triple"], size());
-        self.faint(M, y + 50, "Size is for screens with very small points. Programs that are open change when they are opened again. The rest needs the Dialtone desktop.", 2);
+        self.faint(M, y + OPT_H, "How large things and words are is under Seeing. This page needs the Dialtone desktop.", 2);
     }
     pub fn click_windows(&mut self, x: i32, y: i32) {
-        if let Some(i) = self.hit(x, y, M, OPTS + 3 * OPT_H + 18, 130, 4) {
-            dtui::set_setting("size", ["auto", "1", "2", "3"][i]);
-            self.ui.announce_settings();
-            if self.ui.other_size() {
-                dtui::begin_again(&["--windows"]);
-            }
-            return;
-        }
         if let Some(i) = self.hit(x, y, M, OPTS + 2 * OPT_H + 18, 38, DESKS.len()) {
             dtui::set_setting("desks", &DESKS[i].to_string());
             return self.done();
@@ -504,7 +493,7 @@ fn desks() -> usize {
     DESKS.iter().position(|d| *d == n).unwrap_or(9)
 }
 /// Which of the buttons for the size is in.
-fn size() -> usize {
+pub fn size() -> usize {
     dtui::setting("size").and_then(|s| s.parse().ok()).filter(|k| (1..=3).contains(k)).unwrap_or(0)
 }
 

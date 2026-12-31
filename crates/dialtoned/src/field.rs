@@ -262,7 +262,15 @@ impl State {
     fn has(&mut self, key: &str, what: u8) -> Option<&mut (u32, u32, u32)> {
         self.field.kept.books.get_mut(key)?.get_mut(&what).filter(|f| f.0 > 0)
     }
-    fn show_book(&self, id: u32) {
+    /// Take so many of a find away, or as many as there are. Says how many.
+    pub fn give_up(&mut self, key: &str, what: u8, n: u32) -> u32 {
+        let Some(f) = self.has(key, what) else { return 0 };
+        let n = n.min(f.0);
+        f.0 -= n;
+        self.field_dirty();
+        n
+    }
+    pub fn show_book(&self, id: u32) {
         let none = Book::new();
         let b = self.field.kept.books.get(&self.clients[&id].player.key).unwrap_or(&none);
         self.tell(id, &S2C::Field { news: News::Book { finds: b.iter().map(|(w, f)| Find { what: *w, n: f.0, ever: f.1, best: f.2 }).collect() } });

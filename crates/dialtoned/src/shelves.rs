@@ -11,7 +11,7 @@ const FILES_MAX: usize = 3000;
 pub struct Kept {
     /// what its file is called; no two share one
     file: String,
-    id: String,
+    pub id: String,
     name: String,
     kind: Kind,
     by: String,
@@ -149,6 +149,26 @@ impl State {
                     self.show_hung(&room, None);
                 }
             }
+        }
+    }
+
+    /// Keep a picture for a page. None if it can't be.
+    pub fn keep_photo(&self, me: &Player, data: &str) -> Option<Kept> {
+        let bytes = unhex(data).filter(|b| looks_right(Kind::Picture, b))?;
+        if std::fs::read_dir(self.looks_dir()).map_or(0, |d| d.count()) >= FILES_MAX {
+            return None;
+        }
+        let file = nonce()[..32].to_string();
+        let dir = self.looks_dir();
+        std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join(&file), &bytes)).ok()?;
+        Some(Kept { file, id: sha256_hex(&bytes), name: "photo.png".into(), kind: Kind::Picture, by: me.name.clone(), key: me.key.clone(), size: bytes.len() as u32, taken: 0, tint: vec![] })
+    }
+    pub fn send_photo(&self, id: u32, k: &Kept) {
+        if self.clients[&id].tx.waiting.load(Ordering::Relaxed) > 4 << 20 {
+            return;
+        }
+        if let Ok(data) = std::fs::read(self.looks_dir().join(&k.file)) {
+            self.tell(id, &S2C::ShelfThing { id: k.id.clone(), name: k.name.clone(), kind: k.kind, data: hex(&data) });
         }
     }
 

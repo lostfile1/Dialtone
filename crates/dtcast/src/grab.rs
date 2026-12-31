@@ -25,6 +25,8 @@ pub struct Grabber {
     c: RustConnection,
     root: Window,
     what: What,
+    /// as large as it is, not as large as a world shows it
+    pub whole: bool,
 }
 
 impl Grabber {
@@ -40,7 +42,7 @@ impl Grabber {
             let _ = c.composite_query_version(0, 4).ok().and_then(|r| r.reply().ok()).ok_or("this X server can't show single windows")?;
             c.composite_redirect_window(w, Redirect::AUTOMATIC).map_err(|e| e.to_string())?;
         }
-        Ok(Grabber { c, root, what })
+        Ok(Grabber { c, root, what, whole: false })
     }
 
     /// `Ok(None)`: it can't be seen now, but may come back.
@@ -54,7 +56,7 @@ impl Grabber {
             What::Part(x, y, w, h) => {
                 let Some(mut s) = self.read(self.root, *x, *y, *w, *h) else { return Ok(None) };
                 self.pointer(&mut s, *x, *y);
-                Ok(Some(shrink(s)))
+                Ok(Some(if self.whole { s } else { shrink(s) }))
             }
             What::Window(win) => {
                 let Some(g) = c.get_geometry(*win).ok().and_then(|r| r.reply().ok()) else { return Err("That window was closed.".into()) };
@@ -72,7 +74,7 @@ impl Grabber {
                 if let Some(at) = c.translate_coordinates(*win, self.root, 0, 0).ok().and_then(|r| r.reply().ok()) {
                     self.pointer(&mut s, at.dst_x as i32, at.dst_y as i32);
                 }
-                Ok(Some(shrink(s)))
+                Ok(Some(if self.whole { s } else { shrink(s) }))
             }
         }
     }
@@ -98,7 +100,7 @@ impl Grabber {
         let Some(q) = self.c.query_pointer(self.root).ok().and_then(|r| r.reply().ok()) else { return };
         let (px, py) = (q.root_x as i32 - x, q.root_y as i32 - y);
         // larger where the picture will be made smaller
-        let k = (s.w.div_ceil(W_MAX).max(s.h.div_ceil(H_MAX)) as i32).max(1);
+        let k = if self.whole { 1 } else { (s.w.div_ceil(W_MAX).max(s.h.div_ceil(H_MAX)) as i32).max(1) };
         for b in 0..17 * k {
             for a in 0..12 * k {
                 let (i, j) = (a / k, b / k);

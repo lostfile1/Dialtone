@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=Dialtone Music
+Exec=dttunes %F
+Icon=audio-x-generic
+Type=Application
+NoDisplay=true
+MimeType=audio/mpeg;audio/ogg;audio/flac;audio/x-wav;audio/mp4;

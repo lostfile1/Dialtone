@@ -42,9 +42,17 @@ impl App {
             Overlay::Furnish => self.draw_furnish(),
             Overlay::Welcome => self.draw_welcome(),
             Overlay::Picture => self.draw_big(),
+            _ if self.poses.clean => {}
+            Overlay::Shop(_) => {
+                self.draw_list();
+                self.draw_goods();
+            }
             _ => self.draw_list(),
         }
         self.draw_landing();
+        if self.poses.clean {
+            return;
+        }
         let _ = self.ui.conn.copy_area(self.buf, self.win, self.ui.gc, 0, 0, 0, 0, self.w.max(1) as u16, self.h.max(1) as u16);
     }
     /// Say where the screensaver can see the world we are in, if we are.
@@ -319,15 +327,27 @@ impl App {
     }
     /// An avatar standing on the tile whose top-left corner is (x, y).
     /// `leg` is the one that is out: 1 left, 2 right, or 0 for neither.
-    fn draw_avatar(&self, x: i32, y: i32, look: Look, sprite: Option<&str>, key: &str, dir: u8, leg: u8) {
+    /// `pose` is what they do, 1 more than its place in EMOTES.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_avatar(&self, x: i32, y: i32, look: Look, sprite: Option<&str>, key: &str, dir: u8, leg: u8, pose: u8) {
         let (ui, b) = (&self.ui, self.buf);
+        let beat = (self.frame / 2 % 2) as i32;
+        // one that walks has no hand free for it
+        let pose = if leg > 0 { 0 } else { pose };
+        let (x, dir, leg) = match pose {
+            2 => (x + beat * 4 - 2, [0, 1, 0, 2][(self.frame / 4 % 4) as usize], 1 + beat as u8),
+            _ => (x, dir, leg),
+        };
+        let down = matches!(pose, 3 | 8);
+        let (ground, y) = (y, if down { y + 5 } else if matches!(pose, 4 | 5) { y - beat * 2 } else { y });
         let f = |c: u32, dx: i32, dy: i32, w: i32, h: i32| ui.fill(b, c, x + dx, y + dy, w, h);
         if let Some(px) = sprite.and_then(unhex).filter(|p| p.len() == 768) {
             // a picture of the player's own: 16x16, drawn double size
-            f(0x1a3a22, 7, 28, 18, 3);
+            ui.fill(b, 0x1a3a22, x + 7, ground + 28, 18, 3);
             // it hops a little, and the half with the lifted foot goes up
             let hop = i32::from(leg > 0) * 2;
-            for row in 0..16usize {
+            // who sits has their feet under them
+            for row in 0..if down { 13 } else { 16usize } {
                 let mut c = 0;
                 while c < 16 {
                     let half = if c < 8 { 8 } else { 16 };
@@ -351,11 +371,23 @@ impl App {
         let shirt = if look.shirt == 0 { key_color(key) } else { DYE[look.shirt as usize - 1] };
         let pants = DYE[look.pants as usize];
         let hair = DYE[look.hair_col as usize];
-        f(0x1a3a22, 7, 28, 18, 3);
+        ui.fill(b, 0x1a3a22, x + 7, ground + 28, 18, 3);
         let side = dir == 1 || dir == 2;
         // legs, two each: from the side they swing, else one is lifted
         let swing = match (leg, dir) { (0, _) => 0, (1, 2) | (2, 1) => 4, _ => -4 };
-        if side && leg > 0 {
+        if down {
+            // on the ground, the feet before them
+            let (fx, fw) = match dir { 1 => (4, 18), 2 => (10, 18), _ => (7, 18) };
+            f(pal::DARK, fx, 20, fw, 7);
+            f(pants, fx + 1, 21, fw - 2, 5);
+            if side {
+                f(0x3a2a20, if dir == 1 { fx + 1 } else { fx + fw - 4 }, 21, 3, 5);
+            } else {
+                f(pal::DARK, 15, 22, 2, 5);
+                f(0x3a2a20, fx + 1, 24, 7, 2);
+                f(0x3a2a20, 17, 24, 7, 2);
+            }
+        } else if side && leg > 0 {
             // the far one first; each bends to its foot
             for (s, c) in [(-swing, dim(pants)), (swing, pants)] {
                 f(pal::DARK, 13 + s / 2, 20, 6, 6);
@@ -386,8 +418,30 @@ impl App {
             f(pal::DARK, 8, 10, 16, 12);
             f(shirt, 9, 11, 14, 10);
             let (l, r) = match leg { 1 => (1, -2), 2 => (-2, 1), _ => (0, 0) };
-            f(skin, 7, 14 + l, 2, 5);
-            f(skin, 23, 14 + r, 2, 5);
+            let up = |side: i32, high: i32| {
+                let x = if side == 0 { 5 } else { 24 };
+                f(pal::DARK, x - 1, 2 - high, 5, 13 + high);
+                f(shirt, x, 7 - high, 3, 7 + high);
+                f(skin, x, 3 - high, 3, 4);
+            };
+            match pose {
+                1 => {
+                    f(skin, 7, 14, 2, 5);
+                    up(1, beat * 3);
+                }
+                4 => {
+                    up(0, beat * 2);
+                    up(1, beat * 2);
+                }
+                2 => {
+                    up(beat, 2);
+                    f(skin, if beat == 0 { 23 } else { 7 }, 12, 2, 5);
+                }
+                _ => {
+                    f(skin, 7, 14 + l, 2, 5);
+                    f(skin, 23, 14 + r, 2, 5);
+                }
+            }
         }
         // head
         f(pal::DARK, 9, -2, 14, 13);
@@ -523,7 +577,7 @@ impl App {
         let rh = ch + 10;
         let (x, y) = self.dialog(470, 9 * rh + 2 * ch + 60, "Wardrobe");
         ui.bevel(b, x + 14, y + 6, 76, 76, false, 0x3c9a44);
-        self.draw_avatar(x + 36, y + 34, self.look, self.sprite.as_deref(), &self.me, 0, 0);
+        self.draw_avatar(x + 36, y + 34, self.look, self.sprite.as_deref(), &self.me, 0, 0, 0);
         let l = self.look;
         let shirt = if l.shirt == 0 { "your key's colour" } else { DYE_NAMES[l.shirt as usize - 1] };
         let skin = format!("tone {}", l.skin + 1);
@@ -681,7 +735,12 @@ impl App {
                 self.draw_pet(s, p, cx, cy);
             }
             let (dir, leg) = s.motion.get(&p.id).map_or((0, 0), |m| (m.dir, m.leg(s.moment)));
-            self.draw_avatar(x, y, p.look, p.sprite.as_deref(), &p.key, dir, leg);
+            let pose = self.pose_of(p);
+            // these are done to be seen
+            let dir = if matches!(pose, 1 | 4) { 0 } else { dir };
+            // on a chair one sits already
+            let pose = if pose == 3 && self.seated(s, p.x, p.y) { 0 } else { pose };
+            self.draw_avatar(x, y, p.look, p.sprite.as_deref(), &p.key, dir, leg, pose);
             if !behind {
                 self.draw_pet(s, p, cx, cy);
             }
@@ -706,6 +765,10 @@ impl App {
         // names last, so no wardrobe hides them
         for p in people {
             let (x, y) = self.stands(s, p, cx, cy);
+            self.draw_feeling(p, x, y);
+            if self.poses.photo == Some(false) {
+                continue;
+            }
             // a star marks a friend, matched on their whole key
             let star = if self.friends.iter().any(|f| f.key == p.key) { "* " } else { "" };
             let label = format!("{star}{}", p.name);
@@ -717,6 +780,9 @@ impl App {
                 ui.text(b, lx, y - ch - 11, 0xffffff, *col, t);
             }
             ui.text(b, lx + bw, y - ch - 11, fg, bg, &label);
+        }
+        if self.poses.photo.is_some() {
+            return self.draw_photo_bar();
         }
         if self.overlay == Overlay::None {
             self.draw_carry(s, cx, cy);
@@ -794,11 +860,11 @@ impl App {
                 tools::Tool::Brush => &["Click or drag: paint", "Z: undo", "1-8: tile", "F: furniture", "W: connect", "Right-click: move", "B: stop building"],
             }
         } else if s.can_build {
-            &["Enter: chat", "V: talk", "B: build", "U: furniture", "I: inventory", "Tab: wardrobe", "F: friends", "M: mail", "H: homes", "N: map", "E: explore", "C: finds"]
+            &["Enter: chat", "V: talk", "B: build", "U: furniture", "I: inventory", "Tab: wardrobe", "F: friends", "M: mail", "H: homes", "N: map", "E: explore", "C: finds", "Q: wave, dance, sit", "K: camera"]
         } else {
-            &["Enter: chat", "V: talk", "I: inventory", "Tab: wardrobe", "F: friends", "M: mail", "H: homes", "N: map", "E: explore", "C: finds"]
+            &["Enter: chat", "V: talk", "I: inventory", "Tab: wardrobe", "F: friends", "M: mail", "H: homes", "N: map", "E: explore", "C: finds", "Q: wave, dance, sit", "K: camera"]
         };
-        let near = if s.build || self.furnish.carry.is_some() { None } else if self.shelf_near().is_some() { Some("Space: look at it") } else if self.screen_near().is_some() { Some("Space: the big screen") } else if self.lever_near().is_some() { Some("Space: work it") } else { self.field_here().map(|f| f.1) };
+        let near = if s.build || self.furnish.carry.is_some() { None } else if self.shelf_near().is_some() { Some("Space: look at it") } else if self.screen_near().is_some() { Some("Space: the big screen") } else if self.lever_near().is_some() { Some("Space: work it") } else if self.shop_near().is_some() { Some("Space: what is for sale") } else { self.field_here().map(|f| f.1) };
         let wired = if s.build && s.tool == tools::Tool::Wire && self.furnish.carry.is_none() { self.wire_hint() } else { vec![] };
         let all: Vec<&str> = near.into_iter().chain(wired.iter().map(|w| w.as_str())).chain(all.iter().copied()).collect();
         let hint = &dtui::hints(&all, per);

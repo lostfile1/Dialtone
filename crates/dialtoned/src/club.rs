@@ -213,6 +213,7 @@ impl State {
         if matches!(ask, Ask::Sit { .. }) && !near {
             return self.info(id, "Come closer to join in.");
         }
+        let before = self.cards_won(&at);
         let Some(t) = self.club.get_mut(&at) else { return };
         let mut said: Vec<View> = vec![];
         match t {
@@ -383,8 +384,18 @@ impl State {
             self.club_tell(&at, v);
         }
         self.club_news(&at);
+        if let Some((id, n)) = self.cards_won(&at).filter(|_| before.is_none()) {
+            self.won(id, n);
+        }
     }
 
+    /// Who has won the round of cards on a table, and what that is worth.
+    fn cards_won(&self, at: &At) -> Option<(u32, u32)> {
+        let Some(Club::Cards { round: Some(r), seats, .. }) = self.club.get(at) else { return None };
+        let Some(Seat::Person(id, _)) = seats.get(r.won?)?.as_ref() else { return None };
+        let others = seats.iter().flatten().any(|s| matches!(s, Seat::Person(o, _) if o != id));
+        Some((*id, if others { proto::shop::WON } else { proto::shop::BEAT_IT }))
+    }
     /// Tell the room how a game of chess between two ended.
     fn club_news(&mut self, at: &At) {
         let Some(Club::Chess { game, seats, gave_up, told, .. }) = self.club.get_mut(at) else { return };
@@ -394,6 +405,7 @@ impl State {
             (_, Some(_)) => None,
             _ => return,
         };
+        let paid = won.and_then(|s| prize(seats, s, gave_up.is_some()));
         let (Some(w), Some(b), false) = (who(&seats[0]), who(&seats[1]), std::mem::replace(told, true)) else { return };
         let text = match won {
             None => format!("{w} and {b} drew at chess."),
@@ -401,6 +413,9 @@ impl State {
             Some(_) => format!("{b} beat {w} at chess."),
         };
         self.cast(&at.0, &S2C::Info { text });
+        if let Some((id, n)) = paid {
+            self.won(id, n);
+        }
     }
 
     /// The computer's moves, the clocks, and tables that were taken away.

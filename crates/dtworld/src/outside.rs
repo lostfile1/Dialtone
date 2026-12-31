@@ -154,12 +154,18 @@ impl App {
                 None => Row { left: "? ? ?".into(), right: match field::group(w) { Some(Group::Fish) => "swims", Some(Group::Dug) => "is dug up", _ => "grows" }.into(), icon: Icon::None },
                 Some(f) => Row {
                     left: format!("{}{}", THINGS[w as usize].0, if f.n > 1 { format!(" x{}", f.n) } else { String::new() }),
-                    right: match (f.n, f.best) { (_, b) if b > 0 && f.n == 0 => format!("none left, best {b} cm"), (_, b) if b > 0 => format!("best {b} cm"), (0, _) => "none left".into(), _ if w >= SEEDS => "plant it".into(), _ => String::new() },
+                    right: match (f.n, f.best) { (_, b) if b > 0 && f.n == 0 => format!("none left, best {b} cm"), (_, b) if b > 0 => format!("best {b} cm"), (0, _) => "none left".into(), _ if w >= SEEDS => "plant it".into(), _ => String::new() } + &match proto::shop::worth(w).filter(|_| f.n > 0) { Some(n) if f.best > 0 => format!(", {}", shop::coins(n as u64)), Some(n) => shop::coins(n as u64), None => String::new() },
                     icon,
                 },
             }
         }).collect();
-        List { title: format!("Your finds in this world: {known} of {SEEDS}"), rows, sel, empty: "", foot: vec!["Enter: plant a seed here, or make a find an item to give   Esc: close", "Space beside water fishes, and on a cross in the ground digs. Seeds turn up when you dig."] }
+        List { title: format!("Your finds: {known} of {SEEDS}. You have {}", shop::coins(self.shop.coins)), rows, sel, empty: "", foot: vec!["Enter: plant a seed here, or make a find an item to give   S: sell one   A: sell all of it   Esc: close", "Space beside water fishes, and on a cross in the ground digs. Seeds turn up when you dig."] }
+    }
+    pub fn finds_sell(&mut self, sel: usize, all: bool) {
+        let Some((what, Some(f))) = self.find_rows().into_iter().nth(sel) else { return };
+        if f.n > 0 {
+            self.shop_ask(proto::shop::Ask::Sell { what, n: if all { f.n } else { 1 } });
+        }
     }
     pub fn finds_choose(&mut self, sel: usize) {
         let Some((what, f)) = self.find_rows().into_iter().nth(sel) else { return };

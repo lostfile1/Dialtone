@@ -19,7 +19,7 @@ use x11rb::connection::Connection;
 use x11rb::protocol::xproto::*;
 use x11rb::protocol::Event;
 
-const BEFORE: [(&str, &str); 14] = [
+const BEFORE: [(&str, &str); 17] = [
     ("World Browser", "dtworld"),
     ("Chat", "dtchat"),
     ("Mail", "dtmail"),
@@ -28,14 +28,17 @@ const BEFORE: [(&str, &str); 14] = [
     ("Storage", "dtfiles --storage"),
     ("Notepad", "dtnote"),
     ("Paint", "dtpaint"),
+    ("Music", "dttunes"),
     ("Furniture Maker", "dtfurn"),
     ("Terminal", "!terminal"),
     ("Calculator", "dtcalc"),
     ("System Monitor", "dttop"),
     ("Clipboard", "dtclip"),
+    ("Screen Recorder", "dtrec"),
+    ("Magnifier", "dtlens"),
     ("", ""),
 ];
-const AFTER: [(&str, &str); 8] = [("Add a Shortcut...", "dtapps"), ("", ""), ("Look & Settings", "dtsettings"), ("Welcome Tour", "dtworld --tour"), ("Update...", "dtupdate"), ("", ""), ("Log Out", "!quit"), ("Shut Down...", "!leave")];
+const AFTER: [(&str, &str); 8] = [("Add Shortcut...", "dtapps"), ("", ""), ("Look & Settings", "dtsettings"), ("Welcome Tour", "dtworld --tour"), ("Update...", "dtupdate"), ("", ""), ("Log Out", "!quit"), ("Shut Down...", "!leave")];
 
 fn icon_of(command: &str) -> String {
     match command {
@@ -77,7 +80,7 @@ const CLOCK_W: i32 = 70;
 const DESK_W: i32 = 22;
 /// with the day beside it
 const DATE_W: i32 = 150;
-const ITEM_H: i32 = 26;
+const ITEM_H: i32 = 24;
 const MENU_W: i32 = 224;
 /// the notice counter, beside the clock
 const BELL_W: i32 = 44;

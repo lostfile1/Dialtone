@@ -132,6 +132,8 @@ impl State {
         if self.home_of(room).is_some() {
             return;
         }
+        let (tiles, pieces) = Did::of(what).count();
+        self.day_built(key, tiles, pieces);
         let e = Entry { t: now(), key: key.into(), room: room.into(), did: Did::of(what) };
         if let Ok(l) = serde_json::to_string(&e) {
             self.changes.new.push_str(&l);

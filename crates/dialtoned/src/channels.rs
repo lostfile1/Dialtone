@@ -93,7 +93,7 @@ impl State {
             return Err(format!("In #{} only {} can write.", self.world.channels[i].name, those(&self.world.channels[i].write)));
         }
         self.world.words += 1;
-        let line = Word { n: self.world.words, time: now(), key: key.into(), from: name.into(), text, badge };
+        let line = Word { n: self.world.words, time: now(), key: key.into(), from: name.into(), text, badge, marks: vec![] };
         let c = &mut self.world.channels[i];
         c.lines.push_back(line.clone());
         while c.lines.len() > LINES_MAX {
@@ -120,6 +120,36 @@ impl State {
         self.world.channels[i].lines.retain(|l| l.n != n);
         self.dirty = true;
         self.to_channel(i, &S2C::Unsaid { channel: name, ns: vec![n] });
+    }
+    /// What someone thinks of a line; the same again takes it back.
+    pub fn mark_line(&mut self, id: u32, channel: &str, n: u64, what: u8) {
+        let (key, me) = { let p = &self.clients[&id].player; (p.key.clone(), p.name.clone()) };
+        let Some(i) = self.channel(&key, channel) else { return };
+        if self.muted(&key).is_some() || what as usize >= MARKS.len() {
+            return;
+        }
+        let c = &mut self.world.channels[i];
+        let Some(l) = c.lines.iter_mut().find(|l| l.n == n) else { return };
+        // a name can change, the end of it is from the key
+        let end = format!("#{}", tag(&key));
+        let mine = |v: &str| v.trim_end_matches(" (bot)").ends_with(&end);
+        match l.marks.iter().position(|m| m.0 == what) {
+            Some(k) if l.marks[k].1.iter().any(|v| mine(v)) => {
+                l.marks[k].1.retain(|v| !mine(v));
+                if l.marks[k].1.is_empty() {
+                    l.marks.remove(k);
+                }
+            }
+            Some(k) if l.marks[k].1.len() < MARKED_MAX => l.marks[k].1.push(me),
+            Some(_) => return,
+            None => l.marks.push((what, vec![me])),
+        }
+        let (channel, marks) = (c.name.clone(), l.marks.clone());
+        self.dirty = true;
+        let ch = self.world.channels[i].clone_head();
+        for c in self.clients.values().filter(|c| c.real >= 13 && self.sees(&c.player.key, &ch)) {
+            self.tell(c.player.id, &S2C::Marked { channel: channel.clone(), n, marks: marks.clone() });
+        }
     }
     /// Nothing of a banned person stays.
     pub fn unsay_all(&mut self, key: &str) {

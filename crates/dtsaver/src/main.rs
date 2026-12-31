@@ -127,7 +127,11 @@ fn main() -> Res<()> {
             return Err("the keyboard or the mouse is held by another program".into());
         }
     }
+    let mut night = dtsaver::night::Night::default();
     loop {
+        while !once && night.tick(&s.ui) && s.on.is_none() {
+            std::thread::sleep(Duration::from_millis(40));
+        }
         while let Some(ev) = s.ui.conn.poll_for_event()? {
             s.event(ev, &keys, here);
         }

@@ -25,6 +25,9 @@ pub struct Pages {
     file: Option<(PathBuf, String, Option<SystemTime>)>,
     looked: Instant,
     pub dirty: bool,
+    /// pictures on it as they are drawn, and those we asked for
+    photos: HashMap<String, Option<(i32, i32, Vec<u32>)>>,
+    asked: std::collections::HashSet<String>,
 }
 
 impl Pages {
@@ -36,7 +39,7 @@ impl Pages {
         ui.set_icon(win, "house");
         let buf = ui.conn.generate_id()?;
         ui.conn.create_pixmap(ui.depth, buf, win, w as u16, h as u16)?;
-        Ok(Pages { win, buf, w, h, open: false, view: None, scroll: 0, long: 0, links: vec![], been: vec![], file: None, looked: Instant::now(), dirty: false })
+        Ok(Pages { win, buf, w, h, open: false, view: None, scroll: 0, long: 0, links: vec![], been: vec![], file: None, looked: Instant::now(), dirty: false, photos: HashMap::new(), asked: Default::default() })
     }
     fn buttons(&self) -> Vec<(&'static str, &'static str)> {
         let Some(v) = &self.view else { return vec![] };
@@ -93,6 +96,8 @@ impl App {
     pub fn pages_moved_on(&mut self) {
         (self.pages.view, self.pages.file) = (None, None);
         self.pages.been.clear();
+        self.pages.photos.clear();
+        self.pages.asked.clear();
         if self.pages.open {
             self.close_page();
         }
@@ -105,6 +110,31 @@ impl App {
         }
         p.dirty = true;
         Ok(())
+    }
+
+    /// Have the pictures of the page ready to draw, or ask for them.
+    fn page_photos(&mut self, v: &View) {
+        for (_, id) in v.photos.iter().take(page::PHOTOS_MAX) {
+            if self.pages.photos.contains_key(id) || id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+                continue;
+            }
+            let p = shelves::pictures().join(id);
+            if !p.exists() {
+                if self.pages.asked.insert(id.clone()) {
+                    self.send(C2S::Page { home: v.home.clone(), act: Act::Get { id: id.clone() } });
+                }
+                continue;
+            }
+            let small = dtwall::open(&p).ok().map(|i| {
+                let k = (460.0 / i.w as f32).min(360.0 / i.h as f32).min(1.0);
+                let (w, h) = (((i.w as f32 * k) as usize).max(1), ((i.h as f32 * k) as usize).max(1));
+                (w as i32, h as i32, dtwall::place(&i, w, h, dtwall::Fit::Stretch, 0))
+            });
+            if self.pages.photos.len() > 60 {
+                self.pages.photos.clear();
+            }
+            self.pages.photos.insert(id.clone(), small);
+        }
     }
 
     /// Open our own page in Notepad; what is saved there goes to the world.
@@ -233,6 +263,7 @@ impl App {
             return;
         }
         let Some(v) = self.pages.view.clone() else { return };
+        self.page_photos(&v);
         let (ui, b) = (&self.ui, self.pages.buf);
         let (w, h, ch, cw) = (self.pages.w, self.pages.h, ui.ch as i32, ui.cw as i32);
         let (style, blocks) = page::read(&v.text);
@@ -330,6 +361,23 @@ impl App {
                         links.push((PAD, y, ui.text_w(&t) + 24, ch + 4, to.clone()));
                     }
                     y += ch + 6;
+                }
+                Block::Photo(n) => {
+                    let id = v.photos.iter().find(|p| p.0 == *n).map(|p| &p.1);
+                    match id.and_then(|i| self.pages.photos.get(i)) {
+                        Some(Some((pw, ph, px))) => {
+                            let x = (w - pw) / 2;
+                            if vis(y, ph + 12) {
+                                ui.fill(b, head, x - 3, y + 1, pw + 6, ph + 6);
+                                ui.picture(b, x, y + 4, *pw as usize, px);
+                            }
+                            y += ph + 18;
+                        }
+                        got => {
+                            say(PAD, y, dtui::mix(ink, ground, 0.5), if id.is_none() || got.is_some() { "(a picture that is no longer here)" } else { "(a picture is on its way...)" });
+                            y += ch + 6;
+                        }
+                    }
                 }
                 Block::Icons(names) => {
                     let all: Vec<[u32; 256]> = names.iter().filter_map(|n| dtui::icon(n, &ui.theme)).collect();

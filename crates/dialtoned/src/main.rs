@@ -27,6 +27,8 @@ mod demo;
 mod pages;
 mod pins;
 mod shelves;
+mod shop;
+mod daily;
 mod field;
 mod village;
 
@@ -233,11 +235,26 @@ impl Table {
     fn side(&self, id: u32) -> Option<u8> {
         self.seats.iter().position(|s| matches!(s, Some(Seat::Person(i, _)) if *i == id)).map(|s| s as u8)
     }
+    /// Who gets coins for winning, and how many; not for a game that was
+    /// over before it began.
+    fn prize(&self, side: u8) -> Option<(u32, u32)> {
+        prize(&self.seats, side, self.gave_up.is_some())
+    }
     fn name(&self, side: u8) -> Option<String> {
         self.seats[side as usize].as_ref().map(|s| match s {
             Seat::Person(_, n) => n.clone(),
             Seat::Computer => "The computer".into(),
         })
+    }
+}
+
+/// What winning is worth to a side: less against the computer, and nothing
+/// if the other just gave up, or against oneself.
+fn prize(seats: &[Option<Seat>; 2], side: u8, gave_up: bool) -> Option<(u32, u32)> {
+    match (&seats[side as usize], &seats[1 - side as usize]) {
+        (Some(Seat::Person(id, _)), Some(Seat::Person(o, _))) if o != id && !gave_up => Some((*id, proto::shop::WON)),
+        (Some(Seat::Person(id, _)), Some(Seat::Computer)) => Some((*id, proto::shop::BEAT_IT)),
+        _ => None,
     }
 }
 
@@ -303,6 +320,10 @@ struct World {
     clubs: clubs::Clubs,
     #[serde(default)]
     phones: phones::Phones,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    purses: BTreeMap<String, shop::Purse>,
+    #[serde(default)]
+    day: daily::Day,
     /// from before there were ranks
     #[serde(default, skip_serializing)]
     builders: Vec<String>,
@@ -381,6 +402,7 @@ impl Room {
             "swapshelf" | "frame" => 6,
             "safe" | "fileshelf" => 10,
             "bigscreen" => 11,
+            "shopcounter" => 13,
             k if proto::wires::gadget(k).is_some() => 11,
             _ => 1,
         };
@@ -506,6 +528,9 @@ struct Client {
     ranks_open: bool,
     /// and at the clubs
     clubs_open: bool,
+    /// the kind of the piece they just took up, to put it elsewhere
+    took: Option<String>,
+    emoted: Option<Instant>,
 }
 
 /// A file being relayed between two players. The world only sees sealed
@@ -522,6 +547,11 @@ struct MadeHere {
     made: Made,
     by: String,
     by_name: String,
+    /// in coins; 0 is free
+    #[serde(default)]
+    price: u32,
+    #[serde(default)]
+    sold: u32,
 }
 
 struct State {
@@ -759,6 +789,11 @@ impl State {
         let Some(t) = self.tables.get_mut(at) else { return };
         let Some(end) = t.end().filter(|_| !t.told) else { return };
         t.told = true;
+        let paid = match end { checkers::End::Won(s) => t.prize(s), _ => None };
+        if let Some((id, n)) = paid {
+            self.won(id, n);
+        }
+        let Some(t) = self.tables.get(at) else { return };
         let (Some(a), Some(b)) = (t.name(0), t.name(1)) else { return };
         let text = match end {
             checkers::End::Draw => format!("{a} and {b} drew at checkers."),
@@ -1018,6 +1053,7 @@ impl State {
         (c.pin, c.shelf) = (None, None);
         c.player.x = x;
         c.player.y = y;
+        c.player.pose = 0;
         let player = c.player.clone();
         self.cast(&old, &S2C::Leave { id });
         let r = &self.world.rooms[room];
@@ -1118,7 +1154,7 @@ fn behind(side: (i32, i32)) -> (Room, (i32, i32)) {
 fn new_world() -> World {
     let (w, h) = (40, 30);
     let mut world = World {
-        format: FORMAT, name: "A New World".into(), things: BTreeMap::new(), rooms: BTreeMap::new(), places: BTreeMap::new(), houses: vec![], village: None, closed: vec![], fresh: true, demo: false, owner: None, builders: vec![], ranks: Default::default(), store: Default::default(), areas: vec![], channels: channels::first(), words: 0, phones: Default::default(), clubs: Default::default(), bans: vec![], mail: vec![], scores: vec![], tracks: vec![], retired: HashSet::new(), open_drops: false, homes: false, order: Default::default(), sky: Default::default(), folk: vec![],
+        format: FORMAT, name: "A New World".into(), things: BTreeMap::new(), rooms: BTreeMap::new(), places: BTreeMap::new(), houses: vec![], village: None, closed: vec![], fresh: true, demo: false, owner: None, builders: vec![], ranks: Default::default(), store: Default::default(), areas: vec![], channels: channels::first(), words: 0, phones: Default::default(), purses: BTreeMap::new(), day: Default::default(), clubs: Default::default(), bans: vec![], mail: vec![], scores: vec![], tracks: vec![], retired: HashSet::new(), open_drops: false, homes: false, order: Default::default(), sky: Default::default(), folk: vec![],
         tileset: None, w: 0, h: 0, tiles: String::new(), portals: vec![], items: vec![],
     };
     world.rooms.insert(MAIN.into(), Room::new(w, h, default_map(w, h)));
@@ -1286,7 +1322,7 @@ impl Bucket {
 impl Client {
     /// Someone that nobody sees, and who is told things in words.
     fn unseen(tx: Queue, player: Player) -> Client {
-        Client { tx, player, room: MAIN.into(), visible_to: vec![], desk: None, feeds: VecDeque::new(), table: None, spoke: None, listens: false, coin: None, lifted: None, pin: None, held_pin: None, shelf: None, held_shelf: None, held_wires: None, real: 1, phone: None, sock: None, place: IpAddr::from([127, 0, 0, 1]), ver: 1, land_at: None, ranks_open: false, clubs_open: false }
+        Client { tx, player, room: MAIN.into(), visible_to: vec![], desk: None, feeds: VecDeque::new(), table: None, spoke: None, listens: false, coin: None, lifted: None, pin: None, held_pin: None, shelf: None, held_shelf: None, held_wires: None, real: 1, phone: None, sock: None, place: IpAddr::from([127, 0, 0, 1]), ver: 1, land_at: None, ranks_open: false, clubs_open: false, took: None, emoted: None }
     }
 }
 
@@ -1529,6 +1565,7 @@ fn main() {
                     st.mind_events();
                     st.mind_update();
                     st.sweep_storage();
+                    st.mind_day();
                 }
                 if n % 3000 == 2999 {
                     st.field_again();
@@ -1707,7 +1744,7 @@ fn serve(stream: TcpStream, state: Arc<Mutex<State>>, ident: Arc<Identity>, exch
         // who only talks stands nowhere anyone can go, and is told
         // things as the first version was: in words
         let (x, y) = if chat { NOWHERE } else { st.world.rooms[MAIN].spawn_point() };
-        let player = Player { id, name, key: key.clone(), x, y, look: look.clamped(), held: None, sprite: sprite.filter(|s| sprite_ok(s)), bot: bot as u8, badge: st.badge(&key), away: chat, phone: false };
+        let player = Player { id, name, key: key.clone(), x, y, look: look.clamped(), held: None, sprite: sprite.filter(|s| sprite_ok(s)), bot: bot as u8, badge: st.badge(&key), away: chat, phone: false, pose: 0 };
         let mut players = st.people_in(MAIN);
         players.push(player.clone());
         let r = &st.world.rooms[MAIN];
@@ -1745,7 +1782,8 @@ fn serve(stream: TcpStream, state: Arc<Mutex<State>>, ident: Arc<Identity>, exch
         if past {
             st.tell_said(id);
         }
-        st.came(id);
+        let new = st.came(id);
+        st.day_came(id, new);
         st.tell_store_news(id);
         st.show_channels(id);
         if chat {
@@ -1756,6 +1794,7 @@ fn serve(stream: TcpStream, state: Arc<Mutex<State>>, ident: Arc<Identity>, exch
         if !chat {
             st.tell_news(id);
             st.folk_see(id);
+            st.purse_for(id);
         }
         let mails = if chat { vec![] } else { st.take_mail(&key) };
         if !mails.is_empty() {
@@ -1803,7 +1842,8 @@ fn serve(stream: TcpStream, state: Arc<Mutex<State>>, ident: Arc<Identity>, exch
             C2S::FileChunk { .. } | C2S::DropChunk { .. } | C2S::Edit { .. } => true,
             C2S::Club { ask: proto::club::Ask::Guess { .. } } | C2S::HomeSet { .. } | C2S::Door { .. } | C2S::Pin { act: proto::pins::Act::Add { .. } | proto::pins::Act::Title { .. }, .. } | C2S::Shelf { act: proto::shelf::Act::Put { .. }, .. } | C2S::Page { act: proto::page::Act::Set { .. }, .. } => talk.take(),
             C2S::Paint { .. } | C2S::Fill { .. } | C2S::Paste { .. } | C2S::DeleteAll { .. } => bulk.take(),
-            C2S::Read { .. } | C2S::Channels | C2S::Clubs | C2S::Far { .. } | C2S::Homes | C2S::Visit { .. } | C2S::Page { .. } => looks.take(),
+            C2S::Page { act: proto::page::Act::Photo { .. }, .. } => talk.take(),
+            C2S::Shop { ask: proto::shop::Ask::Goods { .. } | proto::shop::Ask::Price { .. } } | C2S::Read { .. } | C2S::Channels | C2S::Clubs | C2S::Far { .. } | C2S::Homes | C2S::Visit { .. } | C2S::Page { .. } => looks.take(),
             // 25 packets make a second; more than that is not speech
             C2S::Voice { .. } => {
                 if !voice.take() {
@@ -1831,6 +1871,7 @@ fn serve(stream: TcpStream, state: Arc<Mutex<State>>, ident: Arc<Identity>, exch
             continue;
         }
         if !safely(|| handle(&mut st, id, &key, msg, &mut last_move)) {
+            st.day_wrong("Something in the world failed, and whoever it was for was put out. The server's own output says where.".into());
             st.tell(id, &S2C::Error { text: "Something went wrong in this world. Come in again.".into() });
             break;
         }
@@ -1863,7 +1904,7 @@ fn handle(st: &mut State, id: u32, key: &str, msg: C2S, last_move: &mut Instant)
     if st.hushed(id, key, &msg) {
         return;
     }
-    if st.clients[&id].player.away && !matches!(msg, C2S::Chat { .. } | C2S::Whisper { .. } | C2S::MailSend { .. } | C2S::Say { .. } | C2S::Unsay { .. } | C2S::Read { .. } | C2S::Channels | C2S::Clubs | C2S::Ping) {
+    if st.clients[&id].player.away && !matches!(msg, C2S::Chat { .. } | C2S::Whisper { .. } | C2S::MailSend { .. } | C2S::Say { .. } | C2S::Unsay { .. } | C2S::Mark { .. } | C2S::Read { .. } | C2S::Channels | C2S::Clubs | C2S::Ping) {
         return;
     }
     match msg {
@@ -1896,6 +1937,7 @@ fn handle(st: &mut State, id: u32, key: &str, msg: C2S, last_move: &mut Instant)
             let p = &mut st.clients.get_mut(&id).unwrap().player;
             p.x = x;
             p.y = y;
+            p.pose = 0;
             st.cast_from(id, &S2C::Move { id, x, y });
             st.line_in(id);
             st.walked(id);
@@ -2087,6 +2129,9 @@ fn handle(st: &mut State, id: u32, key: &str, msg: C2S, last_move: &mut Instant)
             }
         }
         C2S::Unsay { channel, n } => st.unsay(id, &channel, n),
+        C2S::Mark { channel, n, what } => st.mark_line(id, &channel, n, what),
+        C2S::Emote { what } => st.emote(id, what),
+        C2S::Shop { ask } => st.shop_ask(id, ask),
         C2S::Area { x, y, w, h } => st.make_area(id, x, y, w, h),
         C2S::Pull { piece } => st.pull(id, piece),
         C2S::Wires => st.show_wires(id),
@@ -2118,6 +2163,10 @@ fn handle(st: &mut State, id: u32, key: &str, msg: C2S, last_move: &mut Instant)
             let Some(score) = tape.replay(seed).filter(|_| honest) else {
                 return st.info(id, "That game could not be checked, so its score doesn't count.");
             };
+            // for one that got somewhere
+            if score >= 100 {
+                st.won(id, proto::shop::ARCADE);
+            }
             let name = st.clients[&id].player.name.clone();
             let top = st.world.scores.first().map(|s| s.score);
             let mine = st.world.scores.iter().find(|s| s.key == key).map(|s| s.score);
@@ -2236,18 +2285,22 @@ fn handle(st: &mut State, id: u32, key: &str, msg: C2S, last_move: &mut Instant)
             if !made.ok() {
                 return st.info(id, "That piece is not in a form this world can use.");
             }
+            if st.copies(key, &made) {
+                return st.info(id, "Somebody sells a piece here that looks just like it.");
+            }
             let kind = made.id();
             if !st.made.contains_key(&kind) {
                 if st.made.len() >= MADE_MAX || (!st.is_owner(key) && st.made.values().filter(|m| m.by == key).count() >= MADE_PER_KEY) {
                     return st.info(id, "There is no space for more made furniture. Remove some first.");
                 }
-                let m = MadeHere { made, by: key.into(), by_name: st.clients[&id].player.name.clone() };
+                let m = MadeHere { made, by: key.into(), by_name: st.clients[&id].player.name.clone(), price: 0, sold: 0 };
                 let p = st.made_path(&kind);
                 let saved = p.parent().map(std::fs::create_dir_all).transpose().and_then(|_| std::fs::write(&p, serde_json::to_string(&m).unwrap_or_default()));
                 if let Err(e) = saved {
                     eprintln!("could not save furniture: {e}");
                     return st.info(id, "This world could not store it.");
                 }
+                st.day_made(format!("{} by {}", m.made.def.name, m.by_name));
                 st.made.insert(kind.clone(), m);
             }
             st.tell(id, &S2C::Uploaded { kind });
@@ -2260,6 +2313,9 @@ fn handle(st: &mut State, id: u32, key: &str, msg: C2S, last_move: &mut Instant)
             }
             if used && !st.is_owner(key) {
                 return st.info(id, "It is still standing in a room. Take it away there first.");
+            }
+            if st.made.get(&kind).is_some_and(|m| m.sold > 0) && !st.is_owner(key) {
+                return st.info(id, "People have paid for it, so it has to stay. You can make it free, and then nobody pays any more.");
             }
             for room in st.world.rooms.keys().cloned().collect::<Vec<_>>() {
                 let gone: Vec<u32> = st.world.rooms[&room].furniture.iter().filter(|f| f.kind == kind).map(|f| f.id).collect();
@@ -2583,6 +2639,8 @@ fn command(st: &mut State, id: u32, is_owner: bool, cmd: &str) {
     }
     match verb {
         "rollback" => return st.rollback(id, key, rest),
+        "daily" if is_owner => return st.daily_command(id, rest),
+        "daily" => return st.info(id, "Only the world's owner can do that."),
         "whodid" => return st.who_did(id, key),
         "storage" => return st.storage_command(id, key, rest),
         "channel" | "channels" => return st.channel_command(id, rest),
@@ -2638,7 +2696,7 @@ fn command(st: &mut State, id: u32, is_owner: bool, cmd: &str) {
         }
         "help" => {
             st.info(id, "Homes: /home (make one, or change yours)  /room NAME (a door in the wall beside you, to a new room)  /stairs up, /stairs down (to a new level)  /guest NAME (who may come in)  /roommate NAME (who may make rooms in it)  /go NAME (straight there)  /knock HOME (rings its bell)  /letin NAME  /start  - H lists all homes");
-            st.info(id, "Anyone: /who  /msg NAME TEXT  /mail NAME TEXT  /friend NAME  /send NAME FILE  /accept  /decline  /pickup  /ignore NAME  /channel (what there is to talk in)  /club (groups with a channel, a home and files of their own)  /phone (chat here from your phone)  /report NAME WHAT  /page HOME (read a home's page)  /wear (put on the theme or cursor you just took)");
+            st.info(id, "Anyone: /who  /msg NAME TEXT  /mail NAME TEXT  /friend NAME  /send NAME FILE  /accept  /decline  /pickup  /ignore NAME  /pay NAME COINS  /wave, /dance, /sit and so on  /photo  /channel (what there is to talk in)  /club (groups with a channel, a home and files of their own)  /phone (chat here from your phone)  /report NAME WHAT  /page HOME (read a home's page)  /wear (put on the theme or cursor you just took)");
             st.info(id, "Where you may build: B, then Z to undo and X to delete  /note TEXT  /board NAME  /doc NAME  /share (let everyone edit the one you stand on)  /cabinet NAME  /calendar NAME  /bot NAME (someone to talk to; /bot help)");
             if places {
                 st.info(id, "Admins: /builder NAME (lets them make a home)  /keeper NAME (lets them build in the room you are in)  /nobuild TILES  /square  /warp X Y");
@@ -2646,7 +2704,7 @@ fn command(st: &mut State, id: u32, is_owner: bool, cmd: &str) {
                 st.info(id, "Admins: /land NAME WIDTH HEIGHT (a new place outdoors)  /grow WIDTH HEIGHT  /time  /weather  /roof (open sky or not, for this room)  /announce TEXT");
             }
             if is_owner {
-                st.info(id, "Owner: /home new (another home of yours)  /homes (may everyone make homes, or only builders?)  /homelist  /unhome NAME  /endless  /name NAME  /drops");
+                st.info(id, "Owner: /home new (another home of yours)  /homes (may everyone make homes, or only builders?)  /homelist  /unhome NAME  /endless  /name NAME  /drops  /daily (what happened today; a letter each morning says so too)");
                 st.info(id, "Owner: /admin NAME (lets them change the world outside, and keep order)  /helper NAME (lets them only keep order)  /ranks (all ranks)  /rank (make and change them, and their prefixes)  /voices (on or off)  /storage (who may keep files here, and how much)  /channel (make and change chat channels)  /area (where a rank may build)  /phones (the chat as a web page)  /recent (show newcomers what was said lately, or not)  /update  /backup  /backups");
             }
             if staff {

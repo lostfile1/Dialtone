@@ -270,6 +270,7 @@ impl State {
     fn new_home(&mut self, name: &str, owner: &str, by: &str, mut r: Room) {
         r.at_home = true;
         let kept = Kept { file: fresh_id(), ..Kept::default() };
+        self.day_home(format!("{name} by {by}"));
         self.world.places.insert(name.into(), Home { id: fresh_id(), owner: owner.into(), by: by.into(), club: None, about: String::new(), who: Who::Public, guests: vec![], mates: vec![], made: now(), seen: now(), book: vec![], news: vec![], page: Default::default(), rooms: BTreeMap::from([(name.to_string(), kept)]) });
         self.world.rooms.insert(name.into(), r);
         self.homes.written.insert(name.into(), String::new());
@@ -711,7 +712,9 @@ impl State {
         for r in h.rooms.keys() {
             self.drop_room(r);
         }
-        self.world.places.remove(name);
+        if let Some(gone) = self.world.places.remove(name) {
+            self.forget_looks(&gone.page.photos.into_values().collect::<Vec<_>>());
+        }
         self.homes.changed = true;
         let _ = std::fs::remove_dir_all(self.homes_dir().join(&h.id));
         self.save();

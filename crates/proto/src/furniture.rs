@@ -82,7 +82,7 @@ pub const MADE_PER_KEY: usize = 60;
 
 use Kind::*;
 /// (kind, name, w, h, up, what it is), in the order of the picture sheet.
-pub const BUILTIN: [(&str, &str, i32, i32, i32, Kind); 100] = [
+pub const BUILTIN: [(&str, &str, i32, i32, i32, Kind); 101] = [
     ("chair", "Chair", 1, 1, 0, Seat),
     ("armchair", "Armchair", 1, 1, 0, Seat),
     ("sofa", "Sofa", 2, 1, 0, Seat),
@@ -149,6 +149,7 @@ pub const BUILTIN: [(&str, &str, i32, i32, i32, Kind); 100] = [
     ("hiddendoor", "Hidden door", 2, 1, 1, Solid),
     ("secretwall", "Secret wall", 1, 1, 0, Solid),
     ("bigscreen", "Big screen", 3, 1, 1, Solid),
+    ("shopcounter", "Shop counter", 2, 1, 1, Solid),
     // the seasons: spring, summer, autumn, winter
     ("cherrytree", "Cherry tree", 2, 1, 1, Solid),
     ("tulips", "Box of tulips", 2, 1, 0, Solid),
@@ -186,7 +187,7 @@ pub const BUILTIN: [(&str, &str, i32, i32, i32, Kind); 100] = [
     ("rockets", "Box of rockets", 1, 1, 0, Solid),
 ];
 /// where the pieces for the seasons begin, and how many each has
-pub const SEASONAL: usize = 66;
+pub const SEASONAL: usize = 67;
 pub const SEASONS: [(&str, usize); 4] = [("spring", 8), ("summer", 8), ("autumn", 8), ("winter", 10)];
 /// The season a piece is for, if it is for one.
 pub fn season(kind: &str) -> Option<&'static str> {

@@ -60,6 +60,8 @@ pub struct Past {
     lifted: bool,
 }
 
+const UNPAID: &str = "That piece is for sale here. Buy it first: press U, then \"This world\".";
+
 /// Why something could not be taken back.
 pub enum No {
     /// not now, but maybe later
@@ -301,11 +303,32 @@ impl State {
             Err(e) => self.info(id, e),
         }
     }
+    /// What someone does with their body, for those around to see.
+    pub fn emote(&mut self, id: u32, what: u8) {
+        if what as usize > EMOTES.len() {
+            return;
+        }
+        let c = self.clients.get_mut(&id).unwrap();
+        if c.emoted.replace(Instant::now()).is_some_and(|t| t.elapsed() < Duration::from_millis(250)) {
+            return;
+        }
+        c.player.pose = if lasts(what) { what } else { 0 };
+        let room = c.room.clone();
+        for c in self.clients.values().filter(|c| c.room == room && c.ver >= 13) {
+            self.tell(c.player.id, &S2C::Emote { id, what });
+        }
+    }
     pub fn put_furniture(&mut self, id: u32, kind: String, x: i32, y: i32, flip: bool) {
         if !self.builds_some(id) {
             return self.info(id, self.why_not(id));
         }
         let room = self.clients[&id].room.clone();
+        // one may move what somebody else bought
+        let key = self.clients[&id].player.key.clone();
+        let moved = self.clients.get_mut(&id).unwrap().took.take().is_some_and(|k| k == kind);
+        if !moved && !self.has_piece(&key, &kind) {
+            return self.info(id, UNPAID);
+        }
         match self.put(id, &room, kind, (x, y), flip) {
             Ok(f) => self.keep_step(id, What::Put(f)),
             Err(e) => self.info(id, e),
@@ -321,6 +344,7 @@ impl State {
         }
         match self.take_away(id, &room, piece) {
             Some(f) => {
+                self.clients.get_mut(&id).unwrap().took = Some(f.kind.clone());
                 self.keep_step(id, What::Took(f, On::default()));
                 let key = self.clients[&id].player.key.clone();
                 self.past.entry(key).or_default().lifted = true;
@@ -403,9 +427,14 @@ impl State {
         }
         let (did, mut not, mut why) = self.lay_all(&room, tiles.into_iter());
         let mut all = if did.is_empty() { vec![] } else { vec![What::Tiles(did)] };
+        let key = self.clients[&id].player.key.clone();
         // nothing in our hands goes into the copies
         let had = self.in_hand(id, On::default());
         for (kind, dx, dy, flip) in c.furniture.into_iter().take(200).filter(|f| (0..c.w).contains(&f.1) && (0..c.h).contains(&f.2)) {
+            if !self.has_piece(&key, &kind) {
+                (not, why) = (not + 1, UNPAID);
+                continue;
+            }
             match self.put(id, &room, kind, (x + dx, y + dy), flip) {
                 Ok(f) => all.push(What::Put(f)),
                 Err(e) => (not, why) = (not + 1, e),

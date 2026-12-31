@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=Dialtone Picture Viewer
+Exec=dtview %f
+Icon=image-x-generic
+Type=Application
+NoDisplay=true
+MimeType=image/png;image/jpeg;image/gif;image/webp;

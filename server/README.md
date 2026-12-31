@@ -111,6 +111,11 @@ well under a second, 47 MB on disk, and about 4 seconds for a backup of the same
 size. Around a dozen backups are kept, so that is what fills a disk first. Dropped
 files, songs and cabinets come on top, and what people keep in storage.
 
+### A letter each day
+
+If somebody came or something went wrong, the owner gets a letter in the game each morning about the day before. `sudo dialtone-world
+tell main daily off` stops it.
+
 ### The chat on phones
 
 `/phones on` in the chat, or the web page, turns on a chat page for any browser, on the world's own port:

@@ -10,7 +10,7 @@ mod tunes;
 
 pub use fx::Fx;
 pub use mic::Mic;
-pub use song::probe;
+pub use song::{about, probe, About};
 
 use std::collections::HashMap;
 use std::io::Write;
@@ -254,11 +254,11 @@ fn mix(rx: Receiver<Cmd>) {
                     let (n, tx) = (asked, ready_tx.clone());
                     std::thread::spawn(move || {
                         // a damaged song must not take the sound with it
-                        let s = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        let s = dtkeep::trouble::calmly(|| {
                             let now = Instant::now();
                             (open(m, since, now), now)
-                        }));
-                        let (s, at) = s.unwrap_or_else(|_| (None, Instant::now()));
+                        });
+                        let (s, at) = s.unwrap_or_else(|| (None, Instant::now()));
                         let _ = tx.send((n, s, at));
                     });
                 }
@@ -321,7 +321,7 @@ fn mix(rx: Receiver<Cmd>) {
         }
         let mut out = [0.0f32; BLOCK * 2];
         if let Some(m) = &mut music {
-            let more = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| m.fill(&mut out))).unwrap_or(false);
+            let more = dtkeep::trouble::calmly(|| m.fill(&mut out)).unwrap_or(false);
             if !more {
                 music = None;
             }

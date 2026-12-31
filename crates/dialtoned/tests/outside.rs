@@ -349,6 +349,23 @@ fn shelves_frames_and_pages() {
     you.told("Only whose home");
     you.send(C2S::Page { home: "nowhere".into(), act: page::Act::Look });
     you.told("no such home");
+    // a picture on it, which others can get, and which goes with its line
+    let looks = || std::fs::read_dir(world.dir.join("world.looks")).map_or(0, |d| d.count());
+    you.send(C2S::Page { home: "mira".into(), act: page::Act::Photo { data: hex(&small_png(5)) } });
+    you.told("Only whose home");
+    me.send(C2S::Page { home: "mira".into(), act: page::Act::Photo { data: "00ff".into() } });
+    me.told("can't be kept");
+    let before = looks();
+    me.send(C2S::Page { home: "mira".into(), act: page::Act::Photo { data: hex(&small_png(5)) } });
+    let v = me.hear("the page", |m| match m { S2C::Page { view } => Some(view.clone()), _ => None });
+    assert!(v.text.ends_with("\n!photo 1") && v.photos.len() == 1 && looks() == before + 1, "{v:?}");
+    page(&mut you, "mira");
+    you.send(C2S::Page { home: "mira".into(), act: page::Act::Get { id: v.photos[0].1.clone() } });
+    assert_eq!(you.hear("the photo", |m| match m { S2C::ShelfThing { data, .. } => unhex(data), _ => None }), small_png(5));
+    me.send(C2S::Page { home: "mira".into(), act: page::Act::Set { text: "# Hi\n-> finn my friend".into() } });
+    assert!(me.hear("the page", |m| match m { S2C::Page { view } => Some(view.photos.is_empty()), _ => None }) && looks() == before);
+    // so much writing at once is held back
+    std::thread::sleep(Duration::from_secs(4));
     // friends only: neither the room nor the page
     me.send(C2S::HomeSet { plan: homes::Plan { name: "mira".into(), who: homes::Who::Friends, house: true, ..Default::default() }, at: None });
     let mut fourth = Me::new(&world, &someone());

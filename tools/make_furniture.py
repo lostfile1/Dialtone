@@ -526,6 +526,18 @@ def tree(c, c2, c3, fallen):
     dots(im, c, *fallen); dots(im, c2, *[(x + 1, y) for x, y in fallen[::2]])
 
 
+# a counter to sell things over, under a striped awning
+im, d = piece(2, 2)
+box(d, 1, 6, 3, 30, WOOD2); box(d, 28, 6, 30, 30, WOOD2)
+box(d, 1, 19, 30, 30, WOOD, hi=WOOD3, lo=WOOD2)
+box(d, 0, 16, 31, 20, WOOD3, lo=WOOD)
+for x in (6, 13, 20, 27): d.line((x, 22, x, 28), fill=WOOD2)
+box(d, 5, 10, 10, 16, TEAL, hi=TEAL3); box(d, 13, 12, 17, 16, YEL, hi=WHT); d.ellipse((20, 9, 26, 16), fill=VIO, outline=K); dots(im, VIO3, (22, 11), (23, 11))
+for i in range(8):
+    x = i * 4; d.rectangle((x, 0, x + 3, 7), fill=RED if i % 2 else WHT); d.rectangle((x, 7, x + 3, 9), fill=RED2 if i % 2 else CRM)
+d.rectangle((0, 0, 31, 9), outline=K); d.line((1, 1, 30, 1), fill=RED3)
+box(d, 11, 22, 20, 28, YEL, lo=YEL2); d.line((15, 23, 15, 27), fill=K); d.line((13, 25, 18, 25), fill=YEL2)
+
 # -- spring
 # cherry tree in blossom
 tree(BLO, BLO2, BLO3, [(4, 28), (8, 30), (23, 29), (27, 27), (21, 31)])

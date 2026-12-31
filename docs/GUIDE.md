@@ -48,7 +48,9 @@ That takes away the house such worlds began with.
 | Esc, twice | back to your list of worlds |
 | H | the homes in this world |
 | F4, in that list | read a home's page |
-| C | your finds: fish, things dug up, seeds |
+| C | your finds: fish, things dug up, seeds, and selling them |
+| Q, or S | wave, dance, cheer and so on; S sits down |
+| K | the camera |
 | P | the ranks here |
 | N | a map; outdoors `+` and `-` go nearer and further |
 | Home | back to where people arrive |
@@ -60,7 +62,7 @@ Anyone: `/who`, `/msg NAME TEXT`, `/r TEXT` (answer the last message),
 `/mail NAME TEXT`, `/friend NAME`, `/send NAME FILE`, `/accept`, `/decline`,
 `/ranks`, `/storage` (how much you use), `/pickup` (clear away something you put down), `/invite` (copy this world's
 address), `/home`, `/start`, `/go HOME`,
-`/knock HOME`, `/letin NAME`, `/page HOME` (read its page), `/wear` (put on the theme or
+`/knock HOME`, `/letin NAME`, `/pay NAME COINS`, `/photo`, `/wave`, `/dance`, `/sit`, `/cheer`, `/laugh`, `/love`, `/wonder`, `/sleep`, `/page HOME` (read its page), `/wear` (put on the theme or
 cursor you just took).
 
 At home: `/room NAME`, `/stairs up` or `down`, `/undoor`, `/guest NAME`,
@@ -74,9 +76,25 @@ Admins: `/door ROOM`, `/undoor`, `/rooms`, `/portal ADDRESS LABEL`, `/unportal`,
 `/helper NAME`, `/kick NAME`, `/ban NAME`, `/unban KEY`, `/bans`.
 
 Owner: all of these, and `/admin NAME`, `/rank`, `/name NAME`, `/homes`, `/homelist`,
-`/unhome NAME`, `/endless`, `/storage` (who may keep files, and how much), `/recent`, `/update`, `/drops` (let everyone drop files, not just where they may
+`/unhome NAME`, `/endless`, `/storage` (who may keep files, and how much), `/recent`, `/daily`, `/update`, `/drops` (let everyone drop files, not just where they may
 build). Item kinds: key, flower, gem, star, cup,
 book, disk, coin.
+
+### Waving, dancing and sitting
+
+**Q** shows what you can do: wave, dance, sit down, cheer, laugh, love, wonder and sleep. **S** sits down wherever you
+are. Dancing, sitting and sleeping go on until you walk; the others last a few seconds.
+
+### The camera
+
+**K** takes the hints and names off the world. Walk about, strike a pose with 1 to 8, and press **Space**. The picture goes
+to `Pictures/Dialtone`, and you can at once
+
+- hang it in a picture frame in the room you are in, if you may build there,
+- put it on the page of your home,
+- make it your background, look at it, or throw it away.
+
+**N** leaves the names in. Later, Space at a frame of yours lists all your pictures, the newest first.
 
 ### Taking back what someone did
 
@@ -117,6 +135,9 @@ Under the tabs are **Nearby**, which is what is said around you, and the channel
 said in a channel reaches everyone in the world, in any room and in the chat only, and its last 100 lines
 stay for those who come later. Click one, or use Ctrl+Up and Ctrl+Down. One in red has lines you haven't
 read. If someone says your name there, you get a notice.
+
+**Click a line** to put a mark under it: yes, no, love, laugh, wow or sad. Click a mark that is there to add yours, or to
+take yours away.
 
 `/unsay` takes back your last line there, and for those who keep order, `/unsay NAME` somebody else's.
 `/channel` lists them. For whoever may give ranks:
@@ -313,6 +334,9 @@ when you save it there. The marks are
 | `---` | a coloured rule |
 | `-> library My favourite place` | a link to another home in this world |
 | `:star phone house:` | up to a row of the 24 icons that come with Dialtone |
+| `!photo 1` | a picture you took with the camera (**K**); it writes this line for you |
+
+Move the `!photo` line to where the picture should be. Without its line a picture is gone. A page holds six.
 
 The files are in `Dialtone/Pages`. If only friends may come in, only they can read it.
 
@@ -338,7 +362,24 @@ The line at the bottom says what **Space** does where you stand.
   three days, and anyone's after that.
 
 Your finds are kept by that world. Enter on one makes it an item, to keep in your inventory
-or give away.
+or give away. **S** sells one for coins, **A** all of that kind.
+
+#### Coins and shops
+
+Every world has coins of its own, and keeps count of them itself. You get them by
+
+- selling what you catch, dig up and grow: what is rare or takes long is worth more,
+- winning at checkers, chess and cards, and a good game at the arcade, up to 50 coins a day,
+- selling furniture you made,
+- somebody giving you some: `/pay NAME COINS`.
+
+**To sell furniture you made**, bring it into the world (U, "My own"), then choose it under "This world" and press **P**
+for its price. From then on others have to buy it once before they can put it down, as often as they like. 0 makes it
+free again. What stands somewhere already stays.
+
+A **shop counter**, from the furniture list, sells what you have made when it stands in your home. Outside homes, one sells
+all there is for sale in that world. Click it, or press Space beside it. If something of yours is sold while you are out, you
+are told when you come back.
 
 ### Day, night and other places
 
@@ -385,7 +426,7 @@ A visitor can have a room to decorate in two ways:
 ![room](screenshot-room.png)
 
 Press B to build, then F (or U at any time) for the furniture list. There are
-66 pieces to start with, and more for the seasons.
+67 pieces to start with, and more for the seasons.
 
 - **Click** puts the piece down, and again for another. The outline is red
   where it won't fit. **R** turns it round.
@@ -623,6 +664,14 @@ Helpers can't do these to the owner or to each other. Making a new key doesn't
 get around a ban for a week, as newcomers from the same place are kept out too.
 The owner can turn off talking out loud for the whole world with `/voices`.
 
+### A letter each day
+
+The owner finds a letter in their mail each morning if somebody came the day before or something went wrong: who
+came and who for the first time, what was built and by whom, new homes and furniture, what helpers did and what
+was reported, and trouble with the world itself, such as a backup that failed. Only the owner can read it.
+
+`/daily` shows today so far, `/daily now` sends it, `/daily off` stops the letters and `/daily on` brings them back.
+
 ### Backups
 
 A world makes a whole copy of itself once a day while it runs, and keeps the
@@ -746,6 +795,36 @@ In Look & Settings > Extras. Drag one by its title.
   needs the world browser to be running.
 - **A pet**, in a colour you choose. The wardrobe (Tab in a world) has it too.
 
+### Finding things
+
+The **Windows key** by itself opens a search. Type a part of a name: programs, settings, open windows, and the files and
+folders of your home folder. Enter opens the first, the arrows go to another. Shift+Enter shows a file in its
+folder. With nothing typed it lists what you opened from there lately.
+
+### Pictures and music
+
+Pictures and songs open in Dialtone's own windows. To have another program do that: Look & Settings > Apps.
+
+**Pictures:** Left and Right go through the folder, the wheel goes nearer, dragging moves it. F fills the screen, S shows all one
+after the other, R turns it, B makes it your background, E opens it in Paint, Del puts it in the Trash. It shows PNG, JPEG, WebP
+and GIF, also those that move.
+
+**Music** plays MP3, Ogg, FLAC, WAV and M4A, beginning with what is in your Music folder. Drop files or folders
+on it for others. Right-click a song to put it on a playlist. Playlists are plain `.m3u` files in
+`~/.config/dialtone/playlists`. Space plays and pauses, the arrows skip five seconds, with Ctrl they go to another song.
+
+Close the window and the music plays on. The panel has buttons for back, play and on; the right button there brings the
+window back. The play keys of a keyboard work too, also for other programs that play something.
+
+### Easier to see
+
+Look & Settings > Screen > Seeing.
+
+- **Size of the words:** two sizes above the usual one.
+- **Night light:** warmer colours, always or only in the evening, from and until when you say. It can't change the
+  colours in a window for testing.
+- **Magnifier:** goes with the pointer. Windows and `+` makes it larger, Windows and `-` smaller and then away.
+
 ### Screensaver and lock
 
 In Look & Settings > Screen: which one, and after how many minutes. "World" shows the
@@ -809,6 +888,9 @@ same drive that moves them, to another it copies; Ctrl always copies, Shift alwa
 Nothing is ever written over without asking. When there is one of that name already, you
 can replace it, keep both or leave it, for this one or for all that follow. A large copy
 shows how far it is, and Stop leaves nothing half done.
+
+**Zip files:** right-click things and choose "Pack into a zip", or "Unpack here" on a zip. What comes out gets a folder
+of its own, and nothing in a zip can write outside it. Zips with a password can't be opened here.
 
 **The Trash** is at the left. Choose something in it and Restore puts it back where it was.
 It is the same Trash that other Linux desktops use. A USB drive has one of its own, so
@@ -908,6 +990,21 @@ What the panel does already, such as other programs' network icons, is off to be
 **Shift+Print Screen** lets you draw round a part (Esc for nothing). They go to
 `Pictures/Screenshots`, and can be pasted right away. Click the notice to open the folder.
 
+### Videos of the screen
+
+Dial > Screen Recorder, or **Windows+R** to begin and to end. It records the whole screen, one window or a part, without sound, with
+what plays, or with the microphone. The red dot in the panel shows that it is on and stops it. Videos go to `Videos/Recordings`.
+
+With `ffmpeg` installed they become MP4, which plays anywhere. Without it they are MKV files that are a lot larger; VLC and mpv
+play them.
+
+### When something goes wrong
+
+If a program of Dialtone stops by a fault, a window shows what is known about it: which program and version, where in it, and your
+system and screen. You can save or copy that and send it, for example at
+[the project's issues](https://github.com/lostfile1/Dialtone/issues). Nothing is sent by itself. The last 20 are in
+`~/.config/dialtone/problems`; search for "problem" to see the last one again.
+
 ### Terminal
 
 | Keys | Do |
@@ -951,7 +1048,7 @@ Dialtone needs 800 by 600 points at least.
 choose for the ground, the words and the cursor. Only the first follows the desktop's theme. What is open
 changes at once. An xterm gets these colours too, unless you have set your own in `~/.Xresources`.
 
-**Size of everything**, in Look & Settings > Windows, makes it all two or three times as large, for
+**Size of everything**, in Look & Settings > Screen > Seeing, makes it all two or three times as large, for
 screens with very small points. Automatic goes by how close together they are. The
 desktop changes at once; a program that is open keeps its size until you open it again.
 Programs made with GTK or Qt are started at the same size, unless you have set
@@ -1041,12 +1138,15 @@ that you are logged in. **Worlds** in Settings, General turns it off.
 | Windows+Left / Right | the window fills half; then Up or Down for a quarter |
 | Windows+Up / Down | fills the screen / as it was, then out of the way |
 | Alt+Space | what can be done with the window |
+| Windows | search |
 | Windows+V | copied lately |
+| Windows+R | record the screen, or stop |
+| Windows and + / - | magnifier, larger / smaller |
 | Ctrl+Shift+Esc | system monitor |
 | Ctrl+Alt+A / D | add a shortcut / show the desktop |
 | Ctrl+Alt+L | lock the screen |
 | Print Screen | a picture of the screen; with Alt the window, with Shift a part |
-| Sound and brightness keys | as they say |
+| Sound, brightness and play keys | as they say |
 
 ## Backup
 

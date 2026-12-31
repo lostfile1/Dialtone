@@ -25,7 +25,7 @@ pub struct Shelves {
     got: Option<(PathBuf, Kind)>,
 }
 
-fn pictures() -> PathBuf {
+pub fn pictures() -> PathBuf {
     dtnet::home().join(".cache/dialtone/pictures")
 }
 fn folder(k: Kind) -> PathBuf {
@@ -45,7 +45,7 @@ fn stem(n: &str) -> String {
 
 /// A picture made to fit in a message. It is drawn anew, so nothing a
 /// camera wrote into the file goes along.
-fn packed(p: &Path) -> Result<Vec<u8>, String> {
+pub fn packed(p: &Path) -> Result<Vec<u8>, String> {
     let i = dtwall::open(p)?;
     for side in [800, 640, 520, 420, 330, 250, 180] {
         let k = (i.w.max(i.h) as f32 / side as f32).max(1.0);
@@ -155,6 +155,7 @@ impl App {
             let _ = std::fs::write(dir.join(&id), b);
             self.shelves.asked = None;
             self.shelves.small.remove(&id);
+            self.pages.dirty = true;
             if self.shelves.view.as_ref().is_some_and(|v| v.frame && v.things.first().is_some_and(|t| t.id == id)) {
                 self.show_big(&id);
             }
@@ -247,6 +248,7 @@ impl App {
         };
         if frame {
             look(dtnet::home().join("Pictures"), Kind::Picture, &dtwall::is_picture);
+            look(dtnet::home().join("Pictures/Dialtone"), Kind::Picture, &dtwall::is_picture);
             look(dtnet::home().join("Dialtone/Saved"), Kind::Picture, &dtwall::is_picture);
         } else {
             look(folder(Kind::Theme), Kind::Theme, &|p| p.extension().is_some_and(|e| e == "theme"));

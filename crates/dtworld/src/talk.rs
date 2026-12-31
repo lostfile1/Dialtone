@@ -82,13 +82,13 @@ impl App {
         }
         let mut say = vec![];
         let world = match &self.screen {
-            Screen::World(s) => Some((s.name.clone(), s.world_key.clone())),
+            Screen::World(s) => Some((s.name.clone(), s.world_key.clone(), s.ver)),
             Screen::Menu => None,
         };
         let key = world.as_ref().map(|w| w.1.clone());
         if key != self.talk.world {
             say.push(match world {
-                Some((name, key)) => ToChat::World { name, key, addr: self.addr.clone(), win: self.win },
+                Some((name, key, ver)) => ToChat::World { name, key, addr: self.addr.clone(), win: self.win, ver },
                 None => ToChat::Gone,
             });
             self.talk.world = key;
@@ -130,7 +130,7 @@ impl App {
                     any = true;
                 }
                 Ok(FromChat::Passed { m }) => {
-                    if matches!(m, C2S::Say { .. } | C2S::Read { .. } | C2S::Unsay { .. } | C2S::Channels | C2S::Clubs) {
+                    if matches!(m, C2S::Say { .. } | C2S::Mark { .. } | C2S::Read { .. } | C2S::Unsay { .. } | C2S::Channels | C2S::Clubs) {
                         ask.push(m);
                     }
                 }
@@ -141,8 +141,9 @@ impl App {
                 }
             }
         }
-        if matches!(&self.screen, Screen::World(s) if s.ver >= 11) {
-            ask.into_iter().for_each(|m| self.send(m));
+        let ver = if let Screen::World(s) = &self.screen { s.ver } else { 0 };
+        if ver >= 11 {
+            ask.into_iter().filter(|m| ver >= 13 || !matches!(m, C2S::Mark { .. })).for_each(|m| self.send(m));
         }
         if !ok {
             self.talk = Talk { want: self.talk.want.take(), tried: Some(Instant::now()), ..Talk::default() };

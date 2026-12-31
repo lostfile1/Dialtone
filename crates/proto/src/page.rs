@@ -33,12 +33,21 @@ pub struct View {
     /// the homes with a page before and after this one, going round
     pub prev: Option<String>,
     pub next: Option<String>,
+    /// its pictures, by the number that `!photo` has, and their SHA-256
+    #[serde(default)]
+    pub photos: Vec<(u32, String)>,
 }
+/// on one page
+pub const PHOTOS_MAX: usize = 6;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub enum Act {
     Look,
     Set { text: String },
+    /// Add a picture, as hex, at the end of the page.
+    Photo { data: String },
+    /// Send us the picture with this SHA-256.
+    Get { id: String },
 }
 
 /// One piece of a page, as it is to be drawn.
@@ -53,6 +62,7 @@ pub enum Block {
     /// to another home of the same world, and what it says
     Link(String, String),
     Icons(Vec<String>),
+    Photo(u32),
 }
 
 /// The style a page asks for, and what is on it.
@@ -64,6 +74,8 @@ pub fn read(text: &str) -> (usize, Vec<Block>) {
         let t = l.trim_start();
         if let Some(s) = t.strip_prefix("!style ") {
             style = STYLES.iter().position(|x| x.0 == s.trim().to_lowercase()).unwrap_or(style);
+        } else if let Some(n) = t.strip_prefix("!photo ").and_then(|n| n.trim().parse().ok()) {
+            out.push(Block::Photo(n));
         } else if let Some(h) = t.strip_prefix("## ") {
             out.push(Block::Small(h.trim().into()));
         } else if let Some(h) = t.strip_prefix("# ") {
@@ -97,10 +109,10 @@ mod tests {
     use super::*;
     #[test]
     fn a_page() {
-        let (s, b) = read("!style Night\n# Hi\n## you\nwords\n\n* one\n- two\n---\n-> Mira's my friend\n->finn\n:star heart:\n> so\n!style nothing\n::\n->");
+        let (s, b) = read("!style Night\n# Hi\n## you\nwords\n\n* one\n- two\n---\n-> Mira's my friend\n->finn\n:star heart:\n> so\n!style nothing\n::\n->\n!photo 2\n!photo x");
         assert_eq!(STYLES[s].0, "night");
         let l = |a: &str, b: &str| Block::Link(a.into(), b.into());
-        assert_eq!(b, [Block::Head("Hi".into()), Block::Small("you".into()), Block::Text("words".into()), Block::Text("".into()), Block::Item("one".into()), Block::Item("two".into()), Block::Rule, l("miras", "my friend"), l("finn", "finn"), Block::Icons(vec!["star".into(), "heart".into()]), Block::Quote("so".into()), Block::Text("::".into()), Block::Text("->".into())]);
+        assert_eq!(b, [Block::Head("Hi".into()), Block::Small("you".into()), Block::Text("words".into()), Block::Text("".into()), Block::Item("one".into()), Block::Item("two".into()), Block::Rule, l("miras", "my friend"), l("finn", "finn"), Block::Icons(vec!["star".into(), "heart".into()]), Block::Quote("so".into()), Block::Text("::".into()), Block::Text("->".into()), Block::Photo(2), Block::Text("!photo x".into())]);
         assert!(first("mira", "mira#12345678").len() < TEXT_MAX && read(&first("a", "b")).1.len() > 8);
         assert_eq!(read(&"x\n".repeat(999)).1.len(), LINES_MAX);
     }

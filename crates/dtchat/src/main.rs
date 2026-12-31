@@ -37,6 +37,8 @@ struct Tab {
     key: String,
     addr: String,
     from: From,
+    /// what that world speaks, by the world browser
+    ver: u32,
     log: Vec<(u32, String)>,
     /// names and keys
     people: Vec<(String, String)>,
@@ -73,7 +75,7 @@ enum Row {
 }
 impl Tab {
     fn new(name: String, key: String, addr: String, from: From) -> Tab {
-        Tab { name, key, addr, from, log: vec![], people: vec![], news: false, typed: String::new(), back: 0, heard: false, chans: vec![], chan: None, read: BTreeMap::new(), tidy: false, clubs: None, answer: String::new() }
+        Tab { name, key, addr, from, ver: 0, log: vec![], people: vec![], news: false, typed: String::new(), back: 0, heard: false, chans: vec![], chan: None, read: BTreeMap::new(), tidy: false, clubs: None, answer: String::new() }
     }
     fn say(&mut self, col: u32, text: String) {
         let text = match text.strip_prefix(talk::EARLIER) {
@@ -101,6 +103,9 @@ impl Tab {
     /// Lines there that were not read yet.
     fn unread(&self, r: &Room) -> bool {
         self.chan.as_ref() != Some(&r.is.name) && r.is.last > self.read.get(&r.is.name).copied().unwrap_or(0)
+    }
+    fn speaks(&self) -> u32 {
+        if let From::Own(o) = &self.from { o.ver } else { self.ver }
     }
     fn send(&mut self, browsers: &mut HashMap<u32, UnixStream>, m: C2S) {
         match &mut self.from {
@@ -160,6 +165,9 @@ struct App {
     fresh: Option<Instant>,
     taker: dtui::drag::Taker,
     /// where people's names are: x, y, width, key and name
+    /// where a click means a line, and the one a mark is chosen for
+    spots: Vec<Spot>,
+    marking: Option<u64>,
     faces: Vec<(i32, i32, i32, String, String)>,
     /// the clubs are shown instead of what is said
     club: Option<clubs::View>,
@@ -220,7 +228,7 @@ fn main() -> Res<()> {
     ui.watch_settings();
     let ident = Arc::new(dtnet::identity()?);
     let taker = dtui::drag::Taker::new(&ui, win);
-    let mut a = App { ui, win, buf, w, h, ident, tabs: vec![], at: 0, browsers: HashMap::new(), ignored: talk::ignored(), pick: None, clip: Clip::default(), tx, title: String::new(), fresh: Some(Instant::now()), taker, faces: vec![], club: None };
+    let mut a = App { ui, win, buf, w, h, ident, tabs: vec![], at: 0, browsers: HashMap::new(), ignored: talk::ignored(), pick: None, clip: Clip::default(), tx, title: String::new(), fresh: Some(Instant::now()), taker, faces: vec![], spots: vec![], marking: None, club: None };
     let asked = start.is_some();
     if let Some(s) = start {
         a.join(&s);
@@ -446,7 +454,7 @@ impl App {
 
     fn from_browser(&mut self, n: u32, m: ToChat) {
         match m {
-            ToChat::World { name, key, addr, win } => {
+            ToChat::World { name, key, addr, win, ver } => {
                 if self.fresh.is_some() {
                     self.stand_beside(win);
                 }
@@ -477,6 +485,7 @@ impl App {
                 self.pick = None;
                 if let Some(i) = self.tab_of(n) {
                     let t = &mut self.tabs[i];
+                    t.ver = ver;
                     t.chans.clear();
                     t.clubs = None;
                     t.read = talk::read_marks(&t.key);
@@ -603,6 +612,11 @@ impl App {
                     r.rows.retain(|r| !matches!(r, Row::Word(w) if ns.contains(&w.n)));
                 }
             }
+            S2C::Marked { channel, n, marks } => {
+                if let Some(w) = t.chans.iter_mut().find(|r| r.is.name == channel).and_then(|r| r.rows.iter_mut().find_map(|r| if let Row::Word(w) = r { (w.n == n).then_some(w) } else { None })) {
+                    w.marks = marks;
+                }
+            }
             S2C::PhoneCode { code } => {
                 let (_, a) = dtnet::split_addr(&t.addr);
                 let a = if a.contains(':') { a.to_string() } else { format!("{a}:{DEFAULT_PORT}") };
@@ -647,7 +661,7 @@ impl App {
     }
 
     fn take_in(&mut self, i: usize, m: S2C) {
-        if matches!(m, S2C::Channels { .. } | S2C::Clubs { .. } | S2C::Heard { .. } | S2C::Word { .. } | S2C::Unsaid { .. } | S2C::PhoneCode { .. }) {
+        if matches!(m, S2C::Channels { .. } | S2C::Clubs { .. } | S2C::Heard { .. } | S2C::Word { .. } | S2C::Unsaid { .. } | S2C::Marked { .. } | S2C::PhoneCode { .. }) {
             return self.channel_msg(i, m);
         }
         let mut tell = None;
@@ -931,6 +945,7 @@ impl App {
                     t.typed.pop();
                 }
             }
+            Key::Escape if self.marking.is_some() => self.marking = None,
             Key::Enter => self.enter(),
             // back to walking about
             Key::Escape => {
@@ -990,6 +1005,10 @@ impl App {
             4 => return self.scroll(3),
             5 => return self.scroll(-3),
             1 | 2 => {}
+            3 => {
+                self.press_mark(x, y);
+                return;
+            }
             _ => return,
         }
         if y < BAR {
@@ -1018,6 +1037,9 @@ impl App {
             let t = &mut self.tabs[self.at];
             t.chan = (i > 0).then(|| t.chans[i - 1].is.name.clone());
             return t.look(&mut self.browsers);
+        }
+        if self.pick.is_none() && self.press_mark(x, y) {
+            return;
         }
         if let Some((v, i, _)) = &mut self.pick {
             let n = (y - self::pick_top(ch)).div_euclid(ch + 8);
@@ -1149,26 +1171,30 @@ impl App {
         let top = bar + 4 + (row + 1) * (ch + 2) + 4;
         let log_h = (h - top - in_h - 14).max(ch + 10);
         let rows = ((log_h - 10) / (ch + 2)).max(1) as usize;
-        let mut lines: Vec<(u32, String, Option<(usize, u32)>)> = vec![];
+        let mut lines: Vec<Line> = vec![];
         let ignored = &self.ignored;
         let mut back = t.back;
-        let said: Vec<(u32, String)> = match t.room() {
-            None => t.log.clone(),
+        let said: Vec<(u32, String, Option<Word>)> = match t.room() {
+            None => t.log.iter().map(|(c, l)| (*c, l.clone(), None)).collect(),
             Some(r) => {
                 back = r.back;
                 r.rows.iter().filter_map(|r| match r {
                     Row::Word(w) if ignored.contains_key(&w.key) => None,
-                    Row::Word(w) => Some((pal::BLACK, talk::word(w))),
-                    Row::Note(c, t) => Some((*c, t.clone())),
+                    Row::Word(w) => Some((pal::BLACK, talk::word(w), Some(w.clone()))),
+                    Row::Note(c, t) => Some((*c, t.clone(), None)),
                 }).collect()
             }
         };
-        for (col, text) in &said {
-            let (text, mut badge) = talk::split_badge(text);
-            lines.extend(dtui::wrap(text, per).into_iter().map(|l| (*col, l, badge.take())));
+        for (col, text, word) in said {
+            let (text, mut badge) = talk::split_badge(&text);
+            let n = word.as_ref().map(|w| w.n);
+            lines.extend(dtui::wrap(text, per).into_iter().map(|text| Line { col, text, badge: badge.take(), n, marks: vec![] }));
+            if let Some(w) = word.filter(|w| !w.marks.is_empty()) {
+                lines.push(Line { col, text: String::new(), badge: None, n, marks: w.marks });
+            }
         }
         if lines.is_empty() && t.chan.is_some() {
-            lines.push((pal::SHADE, "Nothing was said here yet.".into(), None));
+            lines.push(Line { col: pal::SHADE, text: "Nothing was said here yet.".into(), badge: None, n: None, marks: vec![] });
         }
         back = back.min(lines.len().saturating_sub(rows));
         match t.room() {
@@ -1185,8 +1211,29 @@ impl App {
             ui.text(b, *x, *y, pal::BLACK, pal::FACE, l);
         }
         ui.bevel(b, 6, top, w - 12, log_h, false, pal::PAPER);
-        for (i, (col, text, badge)) in lines[start..end].iter().enumerate() {
+        let mut spots: Vec<Spot> = vec![];
+        let mytag = format!("#{}", tag(&me));
+        for (i, Line { col, text, badge, n, marks }) in lines[start..end].iter().enumerate() {
             let y = top + 5 + i as i32 * (ch + 2);
+            let mut x = 30;
+            for (what, by) in marks.iter().take(MARKS.len()).filter(|m| (m.0 as usize) < MARKS.len()) {
+                let count = by.len().to_string();
+                let cw = 22 + ui.text_w(&count);
+                let mine = by.iter().any(|b| b.trim_end_matches(" (bot)").ends_with(&mytag));
+                ui.bevel(b, x, y, cw, ch + 1, !mine, if mine { pal::ACCENT } else { pal::FACE });
+                draw_mark(ui, b, *what, x + 4, y + (ch - 10) / 2);
+                ui.text(b, x + 18, y, pal::BLACK, if mine { pal::ACCENT } else { pal::FACE }, &count);
+                spots.push(Spot { x, y, w: cw, n: n.unwrap_or(0), what: Some(*what) });
+                x += cw + 5;
+            }
+            // who that was, while the choice for it is open
+            if !marks.is_empty() && self.marking.is_some_and(|m| Some(m) == *n) {
+                let who: Vec<String> = marks.iter().flat_map(|m| m.1.iter()).map(|w| clean_text(w.split('#').next().unwrap_or(""), 20)).collect();
+                ui.text(b, x + 4, y, pal::SHADE, pal::PAPER, &dtui::Ui::cut(&who.join(", "), ((w - x - 24) / cw).max(3) as usize));
+            }
+            if let Some(n) = n.filter(|_| marks.is_empty()) {
+                spots.push(Spot { x: 8, y, w: w - 16, n, what: None });
+            }
             ui.text(b, 14, y, *col, pal::PAPER, text);
             if let Some((n, col)) = badge {
                 ui.text(b, 14, y, *col, pal::PAPER, &text.chars().take(*n).collect::<String>());
@@ -1203,6 +1250,16 @@ impl App {
             let more = format!(" {back} newer below ");
             ui.text(b, w - 14 - ui.text_w(&more), top + log_h - ch - 4, pal::BLACK, ui.theme.accent, &more);
         }
+        // what one can put under a line, just below it
+        if let Some(s) = self.marking.and_then(|n| spots.iter().rfind(|s| s.n == n)).map(|s| (s.n, s.y)) {
+            let y = (s.1 + ch + 2).min(top + log_h - 28);
+            ui.bevel(b, 24, y, MARKS.len() as i32 * 28 + 8, 26, true, pal::FACE);
+            for i in 0..MARKS.len() as i32 {
+                draw_mark(ui, b, i as u8, 24 + 12 + i * 28, y + 8);
+                spots.insert(0, Spot { x: 28 + i * 28, y: y + 2, w: 28, n: s.0, what: Some(i as u8) });
+            }
+        }
+        self.spots = spots;
         // nobody gives themselves anything
         faces.retain(|f| !f.3.is_empty() && f.3 != me);
         if let Some(f) = self.taker.over().and_then(|(x, y)| face_at(&faces, ch + 2, x, y)).map(|i| &faces[i]) {
@@ -1216,6 +1273,90 @@ impl App {
         ui.bevel(b, 6, iy, w - 12, in_h, false, pal::FIELD);
         for (i, l) in typed.iter().enumerate() {
             ui.text(b, 14, iy + 4 + i as i32 * (ch + 2), pal::BLACK, pal::FIELD, l);
+        }
+    }
+}
+
+/// A row of what was said.
+struct Line {
+    col: u32,
+    text: String,
+    badge: Option<(usize, u32)>,
+    /// which line of a channel it is of
+    n: Option<u64>,
+    marks: Vec<(u8, Vec<String>)>,
+}
+/// Where a click means a line, or a mark for one.
+struct Spot {
+    x: i32,
+    y: i32,
+    w: i32,
+    n: u64,
+    what: Option<u8>,
+}
+impl App {
+    fn press_mark(&mut self, x: i32, y: i32) -> bool {
+        let h = self.ui.ch as i32 + 2;
+        let hit = self.spots.iter().find(|s| (s.x..s.x + s.w).contains(&x) && (s.y..s.y + h).contains(&y)).map(|s| (s.n, s.what));
+        let was = self.marking.take();
+        match hit {
+            Some((n, Some(what))) => {
+                if let Some(t) = self.tabs.get_mut(self.at) {
+                    if let Some(channel) = t.chan.clone() {
+                        t.send(&mut self.browsers, C2S::Mark { channel, n, what });
+                    }
+                }
+                true
+            }
+            // an older world would hang up on us
+            Some((_, None)) if self.tabs.get(self.at).is_none_or(|t| t.speaks() < 13) => was.is_some(),
+            Some((n, None)) => {
+                self.marking = Some(n).filter(|_| was != Some(n));
+                true
+            }
+            None => was.is_some(),
+        }
+    }
+}
+/// A sign of ten points each way.
+fn draw_mark(ui: &Ui, d: Drawable, what: u8, x: i32, y: i32) {
+    let f = |c: u32, dx: i32, dy: i32, w: i32, h: i32| ui.fill(d, c, x + dx, y + dy, w, h);
+    match what {
+        0 => {
+            for k in 0..4 { f(0x208030, k, 4 + k, 2, 3); }
+            for k in 0..6 { f(0x208030, 4 + k, 7 - k, 2, 3); }
+        }
+        1 => for k in 0..9 {
+            f(0xb02828, k, k, 2, 2);
+            f(0xb02828, 8 - k, k, 2, 2);
+        },
+        2 => {
+            for (dx, dy, w, h) in [(0, 1, 4, 5), (6, 1, 4, 5), (1, 0, 3, 7), (6, 0, 3, 7), (0, 2, 10, 3), (1, 5, 8, 2), (2, 7, 6, 1), (3, 8, 4, 1), (4, 9, 2, 1)] {
+                f(0xd82850, dx, dy, w, h);
+            }
+        }
+        _ => {
+            f(0x1c1a18, 2, 0, 6, 10);
+            f(0x1c1a18, 0, 2, 10, 6);
+            f(0x1c1a18, 1, 1, 8, 8);
+            f(0xf2c230, 2, 1, 6, 8);
+            f(0xf2c230, 1, 2, 8, 6);
+            f(0x1c1a18, 3, 3, 1, 2);
+            f(0x1c1a18, 6, 3, 1, 2);
+            match what {
+                3 => {
+                    f(0x1c1a18, 2, 6, 6, 1);
+                    f(0xffffff, 3, 6, 4, 1);
+                    f(0x1c1a18, 3, 7, 4, 1);
+                }
+                4 => f(0x1c1a18, 4, 6, 2, 2),
+                _ => {
+                    f(0x1c1a18, 3, 6, 4, 1);
+                    f(0x1c1a18, 2, 7, 1, 1);
+                    f(0x1c1a18, 7, 7, 1, 1);
+                    f(0x3080e0, 7, 4, 1, 2);
+                }
+            }
         }
     }
 }

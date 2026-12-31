@@ -14,6 +14,8 @@ use x11rb::wrapper::ConnectionExt as _;
 
 const PART_W: i32 = 26;
 const EDGE: i32 = 16;
+/// for back, play and on
+const TUNES_W: i32 = 66;
 const LINE: i32 = 24;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -24,6 +26,10 @@ pub enum Part {
     Sound,
     Net,
     Blue,
+    /// the buttons of the music player
+    Tunes,
+    /// the screen is being recorded
+    Rec,
     /// one that sits in a window of its own
     Docked(usize),
     Item(usize),
@@ -80,6 +86,11 @@ pub struct Side {
     shown: Option<Shown>,
     keys: Vec<(u8, Hit)>,
     pub print: Option<u8>,
+    /// whether music plays, and what
+    tunes: Option<(bool, String)>,
+    tunes_at: Option<Instant>,
+    /// since when the screen is recorded, as far as we know
+    rec: Option<Instant>,
 }
 
 #[derive(Clone, Copy)]
@@ -88,6 +99,8 @@ enum Hit {
     Mute,
     Mic,
     Bright(i32),
+    /// what to tell the music player
+    Tune(&'static str),
 }
 
 impl Side {
@@ -95,7 +108,7 @@ impl Side {
         let mask = EventMask::EXPOSURE | EventMask::BUTTON_PRESS | EventMask::BUTTON_RELEASE | EventMask::POINTER_MOTION | EventMask::KEY_PRESS;
         let pop_win = ui.window(0, 0, 100, 100, pal::FACE, mask, true)?;
         let mut keys = vec![];
-        for (sym, h) in [(0x1008_ff13, Hit::Loud(5)), (0x1008_ff11, Hit::Loud(-5)), (0x1008_ff12, Hit::Mute), (0x1008_ffb2, Hit::Mic), (0x1008_ff02, Hit::Bright(10)), (0x1008_ff03, Hit::Bright(-10))] {
+        for (sym, h) in [(0x1008_ff13, Hit::Loud(5)), (0x1008_ff11, Hit::Loud(-5)), (0x1008_ff12, Hit::Mute), (0x1008_ffb2, Hit::Mic), (0x1008_ff02, Hit::Bright(10)), (0x1008_ff03, Hit::Bright(-10)), (0x1008_ff14, Hit::Tune("toggle")), (0x1008_ff31, Hit::Tune("toggle")), (0x1008_ff15, Hit::Tune("stop")), (0x1008_ff16, Hit::Tune("before")), (0x1008_ff17, Hit::Tune("next"))] {
             if let Some(code) = km.keycode_for(sym) {
                 let _ = ui.conn.grab_key(true, ui.root, ModMask::ANY, code, GrabMode::ASYNC, GrabMode::ASYNC);
                 keys.push((code, h));
@@ -137,6 +150,9 @@ impl Side {
             shown: None,
             keys,
             print: km.keycode_for(0xff61),
+            tunes: ui.plays(),
+            tunes_at: None,
+            rec: None,
         })
     }
 }
@@ -196,6 +212,29 @@ fn cell(ui: &Ui, d: Drawable, x: i32, y: i32, ink: u32, b: &Battery) {
     }
 }
 
+/// Tell another program that plays something, in the way that most know.
+/// False if there is none.
+fn others_play(what: &str) -> bool {
+    let Some(mut b) = dtbus::Bus::session() else { return false };
+    let Ok(v) = b.call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "ListNames", vec![]) else { return false };
+    let names: Vec<String> = v.first().map_or(vec![], |l| l.items().iter().filter_map(|n| n.str().map(str::to_string)).filter(|n| n.starts_with("org.mpris.MediaPlayer2.")).collect());
+    let (at, iface) = ("/org/mpris/MediaPlayer2", "org.mpris.MediaPlayer2.Player");
+    let state = |b: &mut dtbus::Bus, n: &str| b.prop(n, at, iface, "PlaybackStatus").map(|v| v.open().text()).unwrap_or_default();
+    let mut best: Option<(i32, String)> = None;
+    for n in names {
+        let s = match state(&mut b, &n).as_str() { "Playing" => 2, "Paused" => 1, _ => 0 };
+        if best.as_ref().is_none_or(|x| s > x.0) {
+            best = Some((s, n));
+        }
+    }
+    let Some((s, n)) = best else { return false };
+    // one that has nothing in hand has nothing to go on with
+    if s == 0 {
+        return false;
+    }
+    let member = match what { "toggle" => "PlayPause", "next" => "Next", "before" => "Previous", _ => "Stop" };
+    b.call(&n, at, iface, member, vec![]).is_ok()
+}
 fn time(m: i32) -> String {
     match (m / 60, m % 60) {
         (0, m) => format!("{m} min"),
@@ -228,6 +267,12 @@ impl Panel {
         }
         if s.blue.is_some() {
             put(Part::Blue, PART_W, 0);
+        }
+        if s.rec.is_some() {
+            put(Part::Rec, 62, 0);
+        }
+        if s.tunes.is_some() {
+            put(Part::Tunes, if self.ui.main().w >= 900 { TUNES_W } else { PART_W }, 0);
         }
         // the windows keep at least half
         let most = ((self.ui.main().w / 2 - 200) / PART_W).clamp(2, 16) as usize;
@@ -274,6 +319,31 @@ impl Panel {
                         ui.fill(d, ink, x + 20, h / 2 - 1, 2, 2);
                     }
                 }
+                Part::Rec => if let Some(t) = s.rec {
+                    let n = t.elapsed().as_secs();
+                    ui.fill(d, if n % 2 == 0 { pal::HOT } else { pal::SHADE }, x + 4, h / 2 - 5, 10, 10);
+                    ui.text(d, x + 18, (h - ui.ch as i32) / 2, pal::BLACK, pal::FACE, &format!("{}:{:02}", n / 60, n % 60));
+                },
+                Part::Tunes => {
+                    let on = s.tunes.as_ref().is_some_and(|t| t.0);
+                    let wide = self.ui.main().w >= 900;
+                    let (m, y) = (x + if wide { TUNES_W / 2 } else { PART_W / 2 }, h / 2);
+                    let arrow = |x: i32, dir: i32, n: i32| for k in 0..n {
+                        ui.fill(d, ink, x + dir * k, y - (n - 1 - k), 1, 2 * (n - 1 - k) + 1);
+                    };
+                    if on {
+                        ui.fill(d, ink, m - 4, y - 6, 3, 12);
+                        ui.fill(d, ink, m + 2, y - 6, 3, 12);
+                    } else {
+                        arrow(m - 3, 1, 8);
+                    }
+                    if wide {
+                        arrow(x + 15, -1, 6);
+                        ui.fill(d, ink, x + 8, y - 5, 2, 11);
+                        arrow(x + TUNES_W - 16, 1, 6);
+                        ui.fill(d, ink, x + TUNES_W - 10, y - 5, 2, 11);
+                    }
+                }
                 Part::Net => match s.link {
                     Link::Wired => sign(ui, d, ink, x + 7, (h - 13) / 2, &PLUG),
                     l => {
@@ -305,6 +375,15 @@ impl Panel {
         if self.side.offer.is_some_and(|t| t <= Instant::now()) {
             self.side.offer = None;
             self.offer_tray();
+        }
+        if self.side.tunes_at.is_none_or(|t| t.elapsed() > Duration::from_millis(500)) {
+            self.side.tunes_at = Some(Instant::now());
+            let r = self.ui.recorder().is_some();
+            dirty |= r || self.side.rec.is_some();
+            self.side.rec = if r { self.side.rec.or(Some(Instant::now())) } else { None };
+            let t = self.ui.plays();
+            dirty |= t != self.side.tunes;
+            self.side.tunes = t;
         }
         while let Ok(s) = self.side.sounds.try_recv() {
             // what the hand on the slider says counts until it lets go
@@ -432,8 +511,21 @@ impl Panel {
                 self.set_bright(n);
                 self.show_level("Brightness", Some(n));
             }
+            Hit::Tune(what) => self.tune(what),
         }
         true
+    }
+    /// Our own player first, then whatever else plays, then ours again.
+    fn tune(&mut self, what: &'static str) {
+        self.side.tunes_at = None;
+        if self.side.tunes.is_some() && self.ui.tell_player(what) {
+            return;
+        }
+        std::thread::spawn(move || {
+            if !others_play(what) && what == "toggle" {
+                dtui::spawn("dttunes --toggle");
+            }
+        });
     }
     pub fn louder(&mut self, by: i32) {
         let Some(s) = &mut self.side.sound else { return };
@@ -572,6 +664,12 @@ impl Panel {
             }
             (Part::Sound, _) => self.show_pop(Pop::Sound),
             (Part::Power, 1 | 3) => self.show_pop(Pop::Power),
+            (Part::Rec, _) => { self.ui.stop_recorder(); }
+            (Part::Tunes, 1) => {
+                let third = if w > PART_W { (x - at) * 3 / w } else { 1 };
+                self.tune(["before", "toggle", "next"][third.clamp(0, 2) as usize]);
+            }
+            (Part::Tunes, 2 | 3) => { self.ui.tell_player("show"); }
             (Part::Net | Part::Blue, 1 | 3) => {
                 let (title, program) = if p == Part::Net { ("Network", "dtlink") } else { ("Bluetooth", "dtblue") };
                 match self.tasks.iter().find(|t| t.title == title).map(|t| t.win) {

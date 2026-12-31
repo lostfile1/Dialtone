@@ -1,0 +1,11 @@
+[package]
+name = "dttunes"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+dtui = { path = "../dtui" }
+dtsound = { path = "../dtsound" }
+dtkeep = { path = "../dtkeep" }
+x11rb.workspace = true

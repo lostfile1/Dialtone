@@ -21,7 +21,9 @@ mod music;
 mod outside;
 mod pages;
 mod ranks;
+mod poses;
 mod shelves;
+mod shop;
 mod wires;
 mod stored;
 mod sky;
@@ -145,6 +147,8 @@ struct App {
     boards: boards::Boards,
     out: outside::Outside,
     shelves: shelves::Shelves,
+    poses: poses::Poses,
+    shop: shop::Shop,
     pages: pages::Pages,
     /// the version that is out, if it is newer than this
     newer: Option<String>,
@@ -375,7 +379,7 @@ fn main() -> Res<()> {
     let mut app = App {
         view: None,
         wired: Default::default(),
-        voice: voice::Voice::new(&keys), sky: sky::Sky::new(&ui, win)?, homes: Default::default(), boards: Default::default(), out: Default::default(), shelves: Default::default(), pages, newer: None, bye: None, leaving: None, tour: tour::Tour::default(), cab: cabinet::Cab::default(), addr: String::new(),
+        voice: voice::Voice::new(&keys), sky: sky::Sky::new(&ui, win)?, homes: Default::default(), boards: Default::default(), out: Default::default(), shelves: Default::default(), poses: Default::default(), shop: Default::default(), pages, newer: None, bye: None, leaving: None, tour: tour::Tour::default(), cab: cabinet::Cab::default(), addr: String::new(),
         games: games::Games::new(&ui, &keys)?, sound: music::Sound::new(), a_reload: ui.atom("_DT_RELOAD"), talk: Default::default(), taker, for_shelf: None, clip: None, shift: false, desk, furnish, ranks: Default::default(), log: vec![], alerts: vec![], lists: (Instant::now(), dtnet::lists_changed()), heard: (0, Instant::now()), pos: (44, 58),
         ui, win, buf, w, h, ident, me, nick: dtnet::nick(), screen: Screen::Menu, bookmarks: dtnet::bookmarks(), friends: dtnet::friends(), whereabouts: vec![],
         share: dtui::setting("share").as_deref() == Some("on"), sel: 0, input: String::new(), msg: String::new(), frame: 0, look: Look::default(), sprite: None,
@@ -629,10 +633,13 @@ impl App {
                 self.dress_world();
                 self.voice_arrived();
                 self.furniture_moved_on();
+                self.shop_moved_on();
                 self.homes_arrived(place);
                 self.boards_moved_on();
                 self.outside_moved_on();
                 self.shelves_moved_on();
+                self.poses_moved_on();
+                self.left_shop();
                 self.wires_moved_on();
                 self.pages_moved_on();
                 let h = self.holding.clone();
@@ -667,6 +674,8 @@ impl App {
         self.voice_moved_on();
         self.outside_moved_on();
         self.shelves_moved_on();
+        self.poses_moved_on();
+        self.left_shop();
         self.pages_moved_on();
         self.leaving = None;
         self.close_game();
@@ -964,10 +973,12 @@ impl App {
                     s.motion.insert(id, m);
                     p.x = x;
                     p.y = y;
+                    p.pose = 0;
                 }
                 let mine = id == s.you;
                 let portal = if mine { s.portals.iter().find(|p| p.x == x && p.y == y).cloned() } else { None };
                 self.footstep(x, y, mine);
+                self.moved_on(id);
                 if mine {
                     self.tried(tour::WALK);
                 }
@@ -993,6 +1004,8 @@ impl App {
                     self.boards_moved_on();
                     self.outside_moved_on();
                     self.shelves_moved_on();
+                    self.poses_moved_on();
+                    self.left_shop();
                 }
             }
             S2C::Chat { from, .. } if s.players.values().any(|p| p.name == from && self.voice.ignores(&p.key)) => {}
@@ -1111,7 +1124,7 @@ impl App {
             m @ (S2C::Pin { .. } | S2C::Porch { .. } | S2C::Ring { .. } | S2C::Missed { .. } | S2C::Soon { .. }) => self.boards_msg(m),
             m @ (S2C::Land | S2C::Chunk { .. } | S2C::Far { .. } | S2C::Houses { .. } | S2C::HouseLit { .. } | S2C::Homes { .. } | S2C::HomePlan { .. }) => self.homes_msg(m),
             m @ (S2C::Lit { .. } | S2C::Rang { .. } | S2C::Wires { .. } | S2C::Areas { .. } | S2C::Showing { .. } | S2C::Screen { .. }) => self.wires_msg(m),
-            m @ (S2C::Channels { .. } | S2C::Clubs { .. } | S2C::Heard { .. } | S2C::Word { .. } | S2C::Unsaid { .. } | S2C::PhoneCode { .. }) => {
+            m @ (S2C::Channels { .. } | S2C::Clubs { .. } | S2C::Heard { .. } | S2C::Word { .. } | S2C::Unsaid { .. } | S2C::Marked { .. } | S2C::PhoneCode { .. }) => {
                 if let S2C::Word { channel, line } = &m {
                     if line.key != self.ident.public_hex() && !self.voice.ignores(&line.key) && dtnet::talk::names(&line.text, &self.nick) {
                         self.alerts.push((format!("{} mentioned you in #{}", dtnet::talk::said_by(&line.from, &line.key), clean_text(channel, 20)), clean_text(&line.text, 200), talk));
@@ -1127,6 +1140,8 @@ impl App {
             S2C::Given { by, name, id, meta } => self.was_given(&by, &name, &id, &meta),
             m @ (S2C::Shelf { .. } | S2C::ShelfThing { .. } | S2C::Hung { .. }) => self.shelf_msg(m),
             S2C::Page { view } => self.page_msg(view),
+            S2C::Emote { id, what } => self.emote_msg(id, what),
+            S2C::Shop { news } => self.shop_msg(news),
             S2C::Sky { outdoors, minute, pace, weather } => self.sky_msg(outdoors, minute, pace, weather),
             m @ (S2C::Club { .. } | S2C::Table { .. } | S2C::TableGone | S2C::Coin { .. } | S2C::Scores { .. }) => self.game_msg(m),
             m @ (S2C::Cabinet { .. } | S2C::CabinetMore { .. } | S2C::CabinetOld { .. }) => self.cabinet_msg(m),
@@ -1247,6 +1262,15 @@ impl App {
                 }
             }
             "/wear" => self.wear(),
+            "/pay" => self.pay(&a, &b),
+            "/photo" => {
+                self.activate(self.win);
+                self.photo_mode();
+            }
+            v if EMOTES.iter().any(|e| v.strip_prefix('/') == Some(e)) => {
+                let n = EMOTES.iter().position(|e| v.strip_prefix('/') == Some(e)).unwrap_or(0);
+                self.emote(n as u8 + 1);
+            }
             "/page" => {
                 let home = if a.is_empty() { self.here_place().map(|p| p.split('/').next().unwrap_or("").to_string()) } else { Some(a) };
                 match home {
@@ -1349,6 +1373,9 @@ impl App {
         }
         if self.overlay != Overlay::None {
             return self.list_key(k);
+        }
+        if self.photo_key(k) {
+            return;
         }
         if let Key::F(n) = k {
             return self.function(n);
@@ -1464,6 +1491,9 @@ impl App {
                         'h' => self.open_homes(),
                         'c' => self.open_finds(),
                         'p' => self.open_ranks(None),
+                        'q' => self.overlay = Overlay::Emotes(0),
+                        's' => self.emote(3),
+                        'k' => self.photo_mode(),
                         _ => {}
                     },
                     _ => {}
@@ -1498,6 +1528,9 @@ impl App {
                 }
                 if let Some(piece) = self.lever_near() {
                     return self.send(C2S::Pull { piece });
+                }
+                if let Some(piece) = self.shop_near() {
+                    return self.shop_ask(proto::shop::Ask::Goods { piece: Some(piece) });
                 }
                 if !self.field_use() {
                     self.send(C2S::Take);
@@ -1687,6 +1720,9 @@ impl App {
         }
         if let Some(piece) = self.shelf_at(tx, ty) {
             return self.open_shelf(piece);
+        }
+        if let Some(piece) = self.shop_at(tx, ty) {
+            return self.shop_ask(proto::shop::Ask::Goods { piece: Some(piece) });
         }
         if let Some(p) = self.files_at(tx, ty) {
             return self.open_files(p);

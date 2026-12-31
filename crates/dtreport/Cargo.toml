@@ -1,0 +1,10 @@
+[package]
+name = "dtreport"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+dtui = { path = "../dtui" }
+dtkeep = { path = "../dtkeep" }
+x11rb.workspace = true

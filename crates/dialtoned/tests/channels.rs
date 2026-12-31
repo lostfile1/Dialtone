@@ -30,6 +30,21 @@ impl World {
         }
         World(c, dir, addr)
     }
+    /// Stop it, change its file, and start it again.
+    fn changed(&mut self, owner: &Identity, f: impl Fn(&mut serde_json::Value)) {
+        let _ = Command::new("kill").arg(self.0.id().to_string()).status();
+        let _ = self.0.wait();
+        let p = self.1.join("world.json");
+        let mut v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+        f(&mut v);
+        std::fs::write(&p, v.to_string()).unwrap();
+        self.0 = Command::new(env!("CARGO_BIN_EXE_dialtoned")).current_dir(&self.1).args(["--listen", &self.2, "--name", "c", "--no-backups", "--owner", &owner.public_hex()]).stdout(Stdio::null()).spawn().unwrap();
+        let t = Instant::now();
+        while TcpStream::connect(&self.2).is_err() {
+            assert!(t.elapsed() < Duration::from_secs(15));
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
     fn post(&self, path: &str, body: &str, more: &str) -> TcpStream {
         let mut s = TcpStream::connect(&self.2).unwrap();
         s.set_read_timeout(Some(Duration::from_secs(8))).unwrap();
@@ -346,4 +361,97 @@ fn clubs() {
     b.told("Only ranks");
     e.say("/club new more");
     e.told("doesn't allow");
+}
+
+#[test]
+fn marks_emotes_coins_and_the_day() {
+    use proto::furniture::{FurnDef, Kind, Made};
+    use proto::shop::{Ask, News};
+    let (boss, ann) = (someone(), someone());
+    let mut w = World::new(&boss);
+    w.changed(&boss, |v| {
+        v["purses"][ann.public_hex()] = serde_json::json!({ "coins": 50 });
+        // yesterday, for the letter
+        v["day"] = serde_json::json!({ "day": 20_000, "came": { ann.public_hex(): ["ann#1", true] }, "wrong": { "It rained in": 2 } });
+    });
+    let (mut b, mut a) = (Me::new(&w, &boss, "boss", false), Me::new(&w, &ann, "ann", false));
+    let purse = |m: &S2C| if let S2C::Shop { news: News::Purse { coins } } = m { Some(*coins) } else { None };
+    assert_eq!(a.hear(purse), 50);
+
+    // under what somebody said
+    a.send(C2S::Say { channel: "general".into(), text: "look at this".into() });
+    let n = b.word().1.n;
+    let marked = |m: &S2C| if let S2C::Marked { marks, .. } = m { Some(marks.iter().map(|m| (m.0, m.1.len())).collect::<Vec<_>>()) } else { None };
+    b.send(C2S::Mark { channel: "general".into(), n, what: 2 });
+    assert_eq!(a.hear(marked), [(2, 1)]);
+    a.send(C2S::Mark { channel: "general".into(), n, what: 2 });
+    a.send(C2S::Mark { channel: "general".into(), n, what: 3 });
+    a.send(C2S::Mark { channel: "general".into(), n, what: 99 });
+    b.hear(marked);
+    assert_eq!((b.hear(marked), b.hear(marked)), (vec![(2, 2)], vec![(2, 2), (3, 1)]));
+    // the same again takes it back
+    a.send(C2S::Mark { channel: "general".into(), n, what: 3 });
+    assert_eq!(b.hear(marked), [(2, 2)]);
+    a.send(C2S::Read { channel: "general".into() });
+    a.hear(|m| if let S2C::Heard { lines, .. } = m { assert_eq!(lines[0].marks[0].1.len(), 2); Some(()) } else { None });
+
+    // what lasts is seen by those who come later, until one walks
+    let pose = |m: &S2C| if let S2C::Emote { what, .. } = m { Some(*what) } else { None };
+    b.send(C2S::Emote { what: 3 });
+    assert_eq!(a.hear(pose), 3);
+    b.send(C2S::Emote { what: 200 });
+    let late = {
+        let mut c = dtnet::dial(&w.2, None, Duration::from_secs(10)).unwrap();
+        let who = someone();
+        let S2C::Welcome { players, .. } = dtnet::login(&mut c, &w.2, &who, &dtnet::Me { nick: "late".into(), ..Default::default() }, false).unwrap() else { panic!() };
+        players
+    };
+    assert_eq!(late.iter().find(|p| p.name.starts_with("boss")).unwrap().pose, 3);
+
+    // something that costs has to be bought
+    let made = Made { def: FurnDef { name: "Gold chair".into(), w: 1, h: 1, up: 0, is: Kind::Seat }, pixels: "ffcc00".repeat(256) };
+    let kind = made.id();
+    b.send(C2S::Upload { made: made.clone() });
+    b.hear(|m| matches!(m, S2C::Uploaded { .. }).then_some(()));
+    b.send(C2S::Shop { ask: Ask::Price { kind: kind.clone(), coins: 30 } });
+    b.told("costs 30 coins");
+    a.send(C2S::Shop { ask: Ask::Price { kind: kind.clone(), coins: 0 } });
+    a.told("Only whoever made it");
+    b.say("/admin ann");
+    a.told("");
+    a.send(C2S::Place { kind: kind.clone(), x: 320, y: 320, flip: false });
+    a.told("for sale here");
+    a.send(C2S::Upload { made: Made { def: FurnDef { name: "Mine now".into(), ..made.def.clone() }, ..made.clone() } });
+    a.told("looks just like it");
+    a.send(C2S::Shop { ask: Ask::Buy { kind: kind.clone() } });
+    assert_eq!(a.hear(purse), 20);
+    b.told("bought your Gold chair for 30 coins");
+    a.send(C2S::Shop { ask: Ask::Buy { kind: kind.clone() } });
+    a.told("already");
+    a.send(C2S::Place { kind: kind.clone(), x: 320, y: 320, flip: false });
+    a.hear(|m| if let S2C::Placed { piece } = m { (piece.kind == kind).then_some(()) } else { None });
+    b.send(C2S::Discard { kind: kind.clone() });
+    a.hear(|m| matches!(m, S2C::Discarded { .. }).then_some(()));
+
+    // coins from hand to hand, and never more than there are
+    let you = late.iter().find(|p| p.name.starts_with("boss")).unwrap().id;
+    a.send(C2S::Shop { ask: Ask::Pay { to: you, coins: 21 } });
+    a.told("You have 20 coins");
+    a.send(C2S::Shop { ask: Ask::Pay { to: you, coins: 5 } });
+    assert_eq!(a.hear(purse), 15);
+    b.told("gave you 5 coins");
+    a.send(C2S::Shop { ask: Ask::Sell { what: 0, n: 1000 } });
+    a.told("none of those left");
+
+    // and yesterday is told in a letter, which nobody else can read
+    let letter = |c: &mut Me, who: &Identity| c.hear(|m| if let S2C::Mail { mails } = m { mails.iter().find_map(|l| pm_open(who, &l.from_key, &l.data)).map(|l| l.1) } else { None });
+    std::thread::sleep(Duration::from_secs(11));
+    let mut b = { drop(b); Me::new(&w, &boss, "boss", false) };
+    let t = letter(&mut b, &boss);
+    assert!(t.contains("For the first time: ann#1") && t.contains("It rained in (2 times)"), "{t}");
+    b.say("/daily now");
+    let t = letter(&mut b, &boss);
+    assert!(t.contains("New furniture: Gold chair by boss") && t.contains("1 piece") && t.contains("made ann"), "{t}");
+    a.say("/daily now");
+    a.told("Only the world's owner");
 }

@@ -646,11 +646,57 @@ pub fn is_picture(p: &Path) -> bool {
     p.extension().is_some_and(|e| ["png", "jpg", "jpeg", "webp"].iter().any(|x| e.eq_ignore_ascii_case(x)))
 }
 
+/// Can it be looked at, going by its name? Some that can may be no background.
+pub fn is_shown(p: &Path) -> bool {
+    is_picture(p) || p.extension().is_some_and(|e| e.eq_ignore_ascii_case("gif"))
+}
+/// A picture, or all of one that moves: each part, and for how many
+/// thousandths of a second it stays.
+pub fn moments(p: &Path) -> Result<Vec<(Image, u32)>, String> {
+    let mut head = [0; 4];
+    let gif = std::fs::File::open(p).and_then(|mut f| std::io::Read::read_exact(&mut f, &mut head)).is_ok() && &head == b"GIF8";
+    if !gif {
+        return open(p).map(|i| vec![(i, 0)]);
+    }
+    let bad = |e: gif::DecodingError| e.to_string();
+    if std::fs::metadata(p).map_err(|e| e.to_string())?.len() > BYTES_MAX {
+        return Err("it is too big".into());
+    }
+    let mut o = gif::DecodeOptions::new();
+    o.set_color_output(gif::ColorOutput::RGBA);
+    let mut d = o.read_info(std::io::BufReader::new(std::fs::File::open(p).map_err(|e| e.to_string())?)).map_err(bad)?;
+    let (w, h) = (d.width() as usize, d.height() as usize);
+    fits(w, h)?;
+    let mut now = vec![0x808080u32; w * h];
+    let mut out: Vec<(Image, u32)> = vec![];
+    while let Some(f) = d.read_next_frame().map_err(bad)? {
+        let before = (f.dispose == gif::DisposalMethod::Previous).then(|| now.clone());
+        let (fx, fy, fw, fh) = (f.left as usize, f.top as usize, f.width as usize, f.height as usize);
+        for (i, c) in f.buffer.chunks_exact(4).enumerate().filter(|(_, c)| c[3] > 127) {
+            let (x, y) = (fx + i % fw.max(1), fy + i / fw.max(1));
+            if x < w && y < h {
+                now[y * w + x] = (c[0] as u32) << 16 | (c[1] as u32) << 8 | c[2] as u32;
+            }
+        }
+        out.push((Image { w, h, px: now.clone() }, if f.delay < 2 { 100 } else { f.delay as u32 * 10 }));
+        match f.dispose {
+            gif::DisposalMethod::Background => (fy..(fy + fh).min(h)).for_each(|y| now[y * w + fx.min(w)..y * w + (fx + fw).min(w)].fill(0x808080)),
+            gif::DisposalMethod::Previous => now = before.unwrap_or(now),
+            _ => {}
+        }
+        // a long one is shown as far as there is room for it
+        if out.len() * w * h > 60_000_000 {
+            break;
+        }
+    }
+    if out.is_empty() { Err("there is nothing in it".into()) } else { Ok(out) }
+}
+
 pub fn open(p: &Path) -> Result<Image, String> {
     let bad = |e: String| format!("that picture can't be opened: {e}");
     let m = std::fs::metadata(p).map_err(|_| "that picture isn't there any more".to_string())?;
     if !m.is_file() || m.len() > BYTES_MAX {
-        return Err("that file is too big for a background".into());
+        return Err("that file is too big".into());
     }
     let data = std::fs::read(p).map_err(|e| bad(e.to_string()))?;
     if data.starts_with(b"\x89PNG") {
@@ -663,7 +709,7 @@ pub fn open(p: &Path) -> Result<Image, String> {
         // what many sites send now, whatever the name says
         Err("it is an AVIF or HEIC picture. Save it as PNG or JPEG first".into())
     } else {
-        Err("only PNG, JPEG and WebP pictures can be backgrounds".into())
+        Err("it is no PNG, JPEG or WebP picture".into())
     }
 }
 fn fits(w: usize, h: usize) -> Result<(), String> {

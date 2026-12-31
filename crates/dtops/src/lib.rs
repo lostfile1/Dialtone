@@ -3,6 +3,7 @@
 //! from where it was once it is whole where it goes.
 
 pub mod trash;
+pub mod zip;
 
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
@@ -45,6 +46,10 @@ pub enum Work {
     /// for good: things, or what is in the Trash
     Delete(Vec<PathBuf>),
     Drop(Vec<trash::Item>),
+    /// into a zip file of this name
+    Pack(Vec<PathBuf>, PathBuf),
+    /// each into this folder
+    Unpack(Vec<PathBuf>, PathBuf),
 }
 
 /// One job, and those it talks with.
@@ -186,6 +191,16 @@ impl<'a> Run<'a> {
             Work::Copy(v, to) => self.bring(v, &to, false),
             Work::Move(v, to) => self.bring(v, &to, true),
             Work::Trash(v) => self.each(v, |r, p| trash::put(p, r)),
+            Work::Pack(v, to) => {
+                let n = v.len();
+                let r = zip::pack(self, &v, &to);
+                match r {
+                    Ok(true) => self.went += n,
+                    Ok(false) => self.went += n.saturating_sub(self.wrong.len().max(self.stopped() as usize * n)),
+                    Err(e) => self.bad(&to, &plain(&e)),
+                }
+            }
+            Work::Unpack(v, to) => self.each(v, |r, p| zip::unpack(r, p, &to)),
             Work::Delete(v) => self.each(v, |_, p| remove(p).map(|_| true)),
             Work::Restore(v) => {
                 for i in v {
@@ -473,6 +488,51 @@ pub(crate) mod tests {
         let mut v: Vec<String> = fs::read_dir(p).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
         v.sort();
         v
+    }
+
+    #[test]
+    fn packed_and_unpacked_again() {
+        let d = place("zip");
+        put(&d.join("Trip/one.txt"), "one");
+        put(&d.join("Trip/deep/two é.txt"), &"two ".repeat(5000));
+        fs::create_dir(d.join("Trip/empty")).unwrap();
+        fs::set_permissions(d.join("Trip/one.txt"), fs::Permissions::from_mode(0o755)).unwrap();
+        std::os::unix::fs::symlink("one.txt", d.join("Trip/in")).unwrap();
+        std::os::unix::fs::symlink("/etc/passwd", d.join("Trip/out")).unwrap();
+        put(&d.join("loose.txt"), "loose");
+        assert_eq!(run(Work::Pack(vec![d.join("Trip")], d.join("Trip.zip")), &[]).0, 1);
+        assert_eq!(run(Work::Pack(vec![d.join("Trip"), d.join("loose.txt")], d.join("Trip.zip")), &[]).0, 2);
+        assert!(d.join("Trip (2).zip").is_file());
+        let (_, wrong, _) = run(Work::Unpack(vec![d.join("Trip.zip")], d.clone()), &[]);
+        assert_eq!(wrong.len(), 1, "{wrong:?}");
+        let t = d.join("Trip (2)");
+        assert_eq!((got(&t.join("one.txt")), got(&t.join("in")), names(&t).len()), ("one".into(), "one".into(), 4));
+        assert_eq!(got(&t.join("deep/two é.txt")).len(), 20000);
+        assert_eq!(t.join("one.txt").metadata().unwrap().mode() & 0o777, 0o755);
+        run(Work::Unpack(vec![d.join("Trip (2).zip")], d.clone()), &[]);
+        assert_eq!(names(&d.join("Trip (3)")), ["Trip", "loose.txt"]);
+        put(&d.join("bad.zip"), "no zip at all");
+        assert_eq!(run(Work::Unpack(vec![d.join("bad.zip")], d.clone()), &[]).0, 0);
+        assert!(names(&d).iter().all(|n| !n.ends_with(".part")));
+        fs::remove_dir_all(&d).unwrap();
+    }
+    #[test]
+    fn a_zip_cant_write_elsewhere() {
+        use ::zip::write::SimpleFileOptions;
+        let d = place("slip");
+        let mut z = ::zip::ZipWriter::new(File::create(d.join("evil.zip")).unwrap());
+        let o = SimpleFileOptions::default();
+        z.start_file("../slipped.txt", o).unwrap();
+        z.write_all(b"x").unwrap();
+        z.add_symlink("a/link", "../..", o).unwrap();
+        z.start_file("a/good.txt", o).unwrap();
+        z.write_all(b"y").unwrap();
+        z.finish().unwrap();
+        fs::create_dir(d.join("in")).unwrap();
+        let (_, wrong, _) = run(Work::Unpack(vec![d.join("evil.zip")], d.join("in")), &[]);
+        assert_eq!(wrong.len(), 2, "{wrong:?}");
+        assert_eq!((names(&d), names(&d.join("in")), names(&d.join("in/a"))), (vec!["evil.zip".into(), "in".into()], vec!["a".into()], vec!["good.txt".into()]));
+        fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

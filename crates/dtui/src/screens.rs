@@ -39,6 +39,17 @@ static SIZE: AtomicI32 = AtomicI32::new(1);
 pub fn size_now() -> i32 {
     SIZE.load(Ordering::Relaxed)
 }
+static WORDS: AtomicI32 = AtomicI32::new(0);
+/// How large words are to be: 0 as always, 1 larger, 2 larger still.
+pub fn words() -> i32 {
+    setting("words").and_then(|v| v.parse().ok()).unwrap_or(0).clamp(0, 2)
+}
+/// Kept for as long as the program runs.
+pub(crate) fn words_from_now() -> i32 {
+    let w = words();
+    WORDS.store(w, Ordering::Relaxed);
+    w
+}
 pub(crate) fn keep_size(k: i32) {
     SIZE.store(k, Ordering::Relaxed)
 }
@@ -173,7 +184,7 @@ impl Ui {
     }
     /// Should everything be of another size than it is now?
     pub fn other_size(&self) -> bool {
-        self.conn.best(size_for) != self.conn.size()
+        self.conn.best(size_for) != self.conn.size() || words() != WORDS.load(Ordering::Relaxed)
     }
 }
 

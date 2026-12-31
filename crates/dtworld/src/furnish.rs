@@ -40,6 +40,8 @@ pub struct Furnish {
     tab: Tab,
     sel: usize,
     note: String,
+    /// a price being typed, and for what
+    price: Option<(String, String)>,
     pub carry: Option<Carry>,
     pub mouse: (i32, i32),
 }
@@ -53,7 +55,7 @@ impl Furnish {
     pub fn new(ui: &Ui, win: Window) -> Res<Furnish> {
         let stamp_gc = ui.conn.generate_id()?;
         ui.conn.create_gc(stamp_gc, win, &CreateGCAux::new().graphics_exposures(0))?;
-        Ok(Furnish { stamps: HashMap::new(), stamp_gc, made: HashMap::new(), asked: HashSet::new(), catalogue: vec![], mine: vec![], tab: Tab::Standard, sel: 0, note: String::new(), carry: None, mouse: (0, 0) })
+        Ok(Furnish { stamps: HashMap::new(), stamp_gc, made: HashMap::new(), asked: HashSet::new(), catalogue: vec![], mine: vec![], tab: Tab::Standard, sel: 0, note: String::new(), price: None, carry: None, mouse: (0, 0) })
     }
 
     pub fn def(&self, kind: &str) -> Option<FurnDef> {
@@ -117,6 +119,16 @@ impl App {
         }
     }
 
+    pub fn stamp_size(&self, kind: &str) -> Option<(i32, i32)> {
+        self.furnish.stamps.get(&(kind.to_string(), false, false)).map(|s| (s.w, s.h))
+    }
+    pub fn fetch_goods(&mut self, kinds: Vec<String>) {
+        self.fetch(kinds);
+    }
+    /// What it costs, if we would have to buy it.
+    fn price_of(&self, kind: &str) -> Option<&proto::shop::Good> {
+        self.shop.all.iter().find(|g| g.kind == kind)
+    }
     pub fn stamp(&self, kind: &str, flip: bool, small: bool, x: i32, y: i32) {
         let Some(s) = self.furnish.stamps.get(&(kind.to_string(), flip, small)) else { return };
         let c = &self.ui.conn;
@@ -132,6 +144,7 @@ impl App {
         }
         want.extend(self.furnish.carry.iter().map(|c| (c.kind.clone(), c.flip, false)));
         want.extend(self.clip.iter().flat_map(|c| &c.furniture).map(|f| (f.0.clone(), f.3, false)));
+        want.extend(self.shop_sees().map(|k| (k, false, false)));
         if self.overlay == Overlay::Furnish {
             let (top, n) = self.shown_cells();
             want.extend(self.cells().into_iter().skip(top).take(n).map(|(k, _, _)| (k, false, true)));
@@ -309,6 +322,7 @@ impl App {
         self.overlay = Overlay::Furnish;
         self.look_at_mine();
         self.send(C2S::Catalogue);
+        self.shop_ask(proto::shop::Ask::Goods { piece: None });
     }
 
     fn look_at_mine(&mut self) {
@@ -356,7 +370,7 @@ impl App {
         let (ui, b) = (&self.ui, self.buf);
         let ch = ui.ch as i32;
         let (x, y, w, h, rows) = self.picker();
-        self.dialog(w, h, "Furniture");
+        self.dialog(w, h, &if self.shop.coins > 0 { format!("Furniture. You have {}", shop::coins(self.shop.coins)) } else { "Furniture".into() });
         let ty = y + ch + 14;
         for (i, t) in TABS.iter().enumerate() {
             let (tx, tw) = self.tab_x(i);
@@ -381,6 +395,10 @@ impl App {
             if let Some(s) = self.furnish.stamps.get(&(kind.clone(), false, true)) {
                 self.stamp(kind, false, true, cx + (CW - s.w) / 2, cy + 2 + (64 - s.h) / 2);
             }
+            if let Some(g) = self.price_of(kind).filter(|_| self.furnish.tab == Tab::World) {
+                let t = if g.mine { format!("({})", g.price) } else if g.have { "bought".into() } else { g.price.to_string() };
+                ui.text(b, cx + CW - 6 - ui.text_w(&t), cy + 3, pal::BLACK, if g.mine || g.have { 0xcaa46c } else { pal::ACCENT }, &t);
+            }
             // a long name takes two lines, under a picture that leaves room
             let mut lines = dtui::wrap(name, ((CW - 4) / ui.cw as i32) as usize);
             lines.truncate(2);
@@ -398,10 +416,17 @@ impl App {
             let of = proto::furniture::season(k).map_or(String::new(), |s| format!(", for {s}"));
             format!("{n}{of}{is}{}", if by.is_empty() { String::new() } else { format!(" - by {by}") })
         });
+        let what = match cells.get(self.furnish.sel).and_then(|c| self.price_of(&c.0)).filter(|_| self.furnish.tab == Tab::World) {
+            Some(g) if g.mine => what.map(|w| format!("{w} - you ask {}, sold {}x", shop::coins(g.price as u64), g.sold)),
+            Some(g) if !g.have => what.map(|w| format!("{w} - {}", shop::coins(g.price as u64))),
+            _ => what,
+        };
+        let what = self.furnish.price.as_ref().map(|(_, d)| format!("What does it cost? {d}_ coins   (0: free)")).or(what);
         let line = if self.furnish.note.is_empty() { what.unwrap_or_default() } else { self.furnish.note.clone() };
         ui.text(b, x + 14, fy, pal::BLACK, pal::FACE, &dtui::Ui::cut(&line, ((w - 28) / ui.cw as i32) as usize));
         let hint = match self.furnish.tab {
-            Tab::World => dtui::hints(&["Enter: take it", "Tab: next page", "X: remove from world", "Esc: close"], ((w - 28) / ui.cw as i32) as usize),
+            _ if self.furnish.price.is_some() => "Enter: that much   Esc: leave it as it is".into(),
+            Tab::World => dtui::hints(&[if cells.get(self.furnish.sel).and_then(|c| self.price_of(&c.0)).is_some_and(|g| !g.mine && !g.have) { "Enter: buy it" } else { "Enter: take it" }, "P: ask coins for yours", "Tab: next page", "X: remove from world", "Esc: close"], ((w - 28) / ui.cw as i32) as usize),
             _ => "Click or Enter: take it   Tab: next page   Esc: close".into(),
         };
         ui.text(b, x + 14, fy + ch + 2, pal::SHADE, pal::FACE, &hint);
@@ -409,6 +434,7 @@ impl App {
 
     fn turn_to(&mut self, i: usize) {
         self.furnish.note.clear();
+        self.furnish.price = None;
         match i {
             0 => self.furnish.tab = Tab::Standard,
             1 => self.furnish.tab = Tab::Seasons,
@@ -433,6 +459,9 @@ impl App {
             self.furnish.note = "Bringing it into this world...".into();
             return self.send(C2S::Upload { made });
         }
+        if self.furnish.tab == Tab::World && self.price_of(&kind).is_some_and(|g| !g.mine && !g.have) {
+            return self.shop_ask(proto::shop::Ask::Buy { kind });
+        }
         if self.furnish.def(&kind).is_some() {
             self.overlay = Overlay::None;
             self.furnish.carry = Some(Carry { kind, flip: false });
@@ -440,6 +469,20 @@ impl App {
     }
 
     pub fn furnish_key(&mut self, k: Key) {
+        if let Some((kind, digits)) = &mut self.furnish.price {
+            match k {
+                Key::Char(c) if c.is_ascii_digit() && digits.len() < 4 => digits.push(c),
+                Key::Backspace => { digits.pop(); }
+                Key::Escape => self.furnish.price = None,
+                Key::Enter => {
+                    let ask = proto::shop::Ask::Price { kind: kind.clone(), coins: digits.parse().unwrap_or(0) };
+                    self.furnish.price = None;
+                    self.shop_ask(ask);
+                }
+                _ => {}
+            }
+            return;
+        }
         let n = self.cells().len();
         let sel = self.furnish.sel;
         let go = |d: i32| (sel as i32 + d).clamp(0, n.saturating_sub(1) as i32) as usize;
@@ -448,9 +491,14 @@ impl App {
             Key::Right => self.furnish.sel = go(1),
             Key::Up if sel >= COLS => self.furnish.sel = go(-(COLS as i32)),
             Key::Down => self.furnish.sel = go(COLS as i32),
-            Key::Tab => self.turn_to((self.furnish.tab as usize + 1) % 3),
+            Key::Tab => self.turn_to((self.furnish.tab as usize + 1) % 4),
             Key::Enter => self.take_piece(),
             Key::Escape => self.overlay = Overlay::None,
+            Key::Char('p' | 'P') if self.furnish.tab == Tab::World => {
+                if let Some((kind, _, _)) = self.cells().get(sel).cloned() {
+                    self.furnish.price = Some((kind, String::new()));
+                }
+            }
             Key::Char('x') | Key::Char('X') if self.furnish.tab == Tab::World => {
                 if let Some((kind, _, _)) = self.cells().get(sel).cloned() {
                     self.send(C2S::Discard { kind });

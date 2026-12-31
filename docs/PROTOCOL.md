@@ -30,7 +30,8 @@ together:
 - 5 added boards, guestbooks and doorbells.
 - 6 added pets, fishing, digging and growing, swap shelves, picture frames and home pages.
 - 7 to 10 added undo and ranks, chat only, building many tiles at once, and storage.
-- 11 added pieces that react, channels, big screens and areas.
+- 11 added pieces that react, channels, big screens and areas, and 12 clubs.
+- 13 added emotes, marks in channels, coins and shops, and pictures on pages.
 - A saved world has a `format`. A server refuses to open one newer than it
   knows, rather than lose part of it.
 
@@ -68,7 +69,8 @@ size and the first bytes, and clients read each file as untrusted. See
 [`shelf.rs`](../crates/proto/src/shelf.rs).
 
 `Page { home, act }` reads or writes the page of a home. It is plain text with a few marks,
-and holds no scripts, pictures or links outside the world. See
+and holds no scripts or links outside the world. `Photo` adds a picture, which the page names as `!photo N`; `View`
+has its SHA-256, and `Get` brings it as `ShelfThing`. See
 [`page.rs`](../crates/proto/src/page.rs).
 
 ## Reaching a world behind a router
@@ -109,6 +111,19 @@ Files that people keep on a server travel on a connection of their own: `Login` 
 - The server checks who may have a file each time it is asked for. That it is locked as well means
   that a mistake there, or a stolen disk, gives away nothing.
 
+## Emotes
+
+`Emote { what }` waves, dances, sits: 1 more than the place in `EMOTES`, or 0 to stop. All in the room get it. Those that last are
+also in `Player.pose` for whoever comes later, and end with the next `Move`.
+
+## Coins and shops
+
+`Shop { ask }` asks how much one has, what is for sale, buys, pays, sells a find, and sets the price of a piece one made. The server
+keeps every purse. A piece with a price can only be placed by its maker and those who bought it. See
+[`shop.rs`](../crates/proto/src/shop.rs).
+
+The daily letter is ordinary `Mail`, sealed by the world's key for its owner.
+
 ## Pieces that react
 
 `Wires` asks what is connected, `Link` connects two pieces or parts them, `How` sets one's behaviour and
@@ -120,6 +135,8 @@ Files that people keep on a server travel on a connection of their own: `Login` 
 `Channels` lists those someone can see, with the number of the last line in each. `Read` brings the lines
 (`Heard`), `Say` adds one (`Word`), and `Unsay` takes one back (`Unsaid`). Lines are numbered through the
 whole world, so a client only has to remember the last number it has shown.
+
+`Mark` puts one of `MARKS` under a line, or takes it away if it was there; `Marked` has all marks of a line as they are now.
 
 After a quiet login, `News` tells what waits for someone, without using it up.
 

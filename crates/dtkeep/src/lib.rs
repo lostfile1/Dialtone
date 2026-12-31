@@ -2,6 +2,8 @@
 //! Several programs may change one at the same moment, so whoever does holds
 //! a lock from reading it until it is written, and nobody ever sees a half.
 
+pub mod trouble;
+
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;

@@ -83,6 +83,9 @@ struct Wm {
     keys: Vec<(u8, u16, Action)>,
     /// how terminals look
     term: dtui::Term,
+    /// the Windows keys, and whether one is down with nothing else since
+    supers: Vec<u8>,
+    alone: bool,
     map: dtui::Keymap,
     desks: usize,
     desk: usize,
@@ -163,6 +166,12 @@ fn main() -> Res<()> {
         (0xff52, ModMask::M4, Action::Arrow(Way::Up)),
         (0xff54, ModMask::M4, Action::Arrow(Way::Down)),
         (0x76, ModMask::M4, Action::Run("dtclip")),
+        (0x3d, ModMask::M4, Action::Run("dtlens --more")),
+        (0x2b, ModMask::M4, Action::Run("dtlens --more")),
+        (0xffab, ModMask::M4, Action::Run("dtlens --more")),
+        (0x2d, ModMask::M4, Action::Run("dtlens --less")),
+        (0xffad, ModMask::M4, Action::Run("dtlens --less")),
+        (0x72, ModMask::M4, Action::Run("dtrec --flip")),
         (0xff1b, ModMask::CONTROL | ModMask::SHIFT, Action::Run("dttop")),
     ]) {
         let Some(code) = km.keycode_for(sym) else { continue };
@@ -173,6 +182,14 @@ fn main() -> Res<()> {
         keys.push((code, u16::from(with), action));
     }
 
+    // the Windows key by itself: what is pressed with it comes here too, so
+    // that we know whether it was
+    let supers: Vec<u8> = [0xffeb, 0xffec].iter().filter_map(|k| km.keycode_for(*k)).collect();
+    for code in &supers {
+        for extra in [ModMask::from(0u16), ModMask::LOCK, ModMask::M2, ModMask::LOCK | ModMask::M2] {
+            ui.conn.grab_key(true, ui.root, extra, *code, GrabMode::ASYNC, GrabMode::ASYNC)?;
+        }
+    }
     let term = dtui::Term::load(&ui.theme);
     let desks = desks::how_many();
     let a_desk = ui.atom("_NET_CURRENT_DESKTOP");
@@ -183,6 +200,8 @@ fn main() -> Res<()> {
         a_desk,
         a_wm_desk: ui.atom("_NET_WM_DESKTOP"),
         map: km,
+        supers,
+        alone: false,
         desks,
         desk,
         last: vec![None; desks::DESKS_MAX],
@@ -402,7 +421,13 @@ impl Wm {
                     }
                 }
             }
+            Event::KeyRelease(e) if self.supers.contains(&e.detail) => {
+                if std::mem::take(&mut self.alone) {
+                    dtui::spawn("dtsearch");
+                }
+            }
             Event::KeyPress(e) => {
+                self.alone = self.supers.contains(&e.detail);
                 let with = u16::from(e.state) & u16::from(ModMask::M1 | ModMask::CONTROL | ModMask::SHIFT | ModMask::M4);
                 if let Some(&(_, _, action)) = self.keys.iter().find(|k| k.0 == e.detail && k.1 == with) {
                     self.action(action);
@@ -422,7 +447,10 @@ impl Wm {
                     }
                 }
             }
-            Event::ButtonPress(e) => self.press(e),
+            Event::ButtonPress(e) => {
+                self.alone = false;
+                self.press(e)
+            }
             Event::MotionNotify(e) => self.motion(e.root_x as i32, e.root_y as i32),
             Event::ButtonRelease(_) => self.let_go(),
             Event::ClientMessage(e) if e.type_ == self.a_desk => self.go_to(e.data.as_data32()[0] as usize),

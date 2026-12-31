@@ -12,7 +12,15 @@ use std::path::PathBuf;
 #[derive(Serialize, Deserialize, Debug)]
 pub enum ToChat {
     /// We are in this world now; `win` is our window.
-    World { name: String, key: String, addr: String, win: u32 },
+    World {
+        name: String,
+        key: String,
+        addr: String,
+        win: u32,
+        /// what the world speaks; see `proto::PROTO`
+        #[serde(default)]
+        ver: u32,
+    },
     /// We have left it.
     Gone,
     /// and their keys, in the same order

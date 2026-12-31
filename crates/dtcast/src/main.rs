@@ -3,12 +3,11 @@
 //!
 //! The world browser starts it, with a pass for the screen.
 
-mod grab;
 mod line;
 
 use dtui::{Choose, Said};
 use dtui::{pal, Key, Res, Ui};
-use grab::What;
+use dtcast::grab::{self, What};
 use line::News;
 use proto::cast::Ask;
 use std::sync::atomic::{AtomicU8, Ordering};

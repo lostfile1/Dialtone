@@ -31,6 +31,10 @@ pub enum Overlay {
     Shelf(usize),
     ShelfPut(usize),
     Picture,
+    /// what to do with one's body; a picture that was taken; a shop
+    Emotes(usize),
+    Photo(usize),
+    Shop(usize),
     /// a filing cabinet; the earlier versions of a file in it; who shares
     /// it; and choosing whom to add
     Cabinet(usize),
@@ -233,6 +237,9 @@ impl App {
             Overlay::Finds(sel) => self.finds_list(*sel),
             Overlay::Shelf(sel) => self.shelf_list(*sel),
             Overlay::ShelfPut(sel) => self.put_list(*sel),
+            Overlay::Emotes(sel) => self.emote_list(*sel),
+            Overlay::Photo(sel) => self.photo_list(*sel),
+            Overlay::Shop(sel) => self.shop_list(*sel),
             Overlay::Cabinet(sel) => self.cabinet_list(*sel),
             Overlay::CabOld(path, sel) => self.cab_old_list(path, *sel),
             Overlay::CabPeople(sel) => self.cab_people_list(*sel),
@@ -327,7 +334,7 @@ impl App {
     fn set_sel(&mut self, i: usize) {
         match &mut self.overlay {
             Overlay::Bag => self.bag.sel = i,
-            Overlay::GiveTo(s) | Overlay::Person(_, s) | Overlay::Friends(s) | Overlay::Explore(s) | Overlay::Jukebox(s) | Overlay::Homes(s) | Overlay::Pin(s) | Overlay::House(s) | Overlay::Bell(s) | Overlay::Finds(s) | Overlay::Shelf(s) | Overlay::ShelfPut(s) | Overlay::Cabinet(s) | Overlay::CabOld(_, s) | Overlay::CabPeople(s) | Overlay::CabAdd(s) | Overlay::Ranks(s) | Overlay::Rank(_, s) => *s = i,
+            Overlay::GiveTo(s) | Overlay::Person(_, s) | Overlay::Friends(s) | Overlay::Explore(s) | Overlay::Jukebox(s) | Overlay::Homes(s) | Overlay::Pin(s) | Overlay::House(s) | Overlay::Bell(s) | Overlay::Finds(s) | Overlay::Shelf(s) | Overlay::ShelfPut(s) | Overlay::Emotes(s) | Overlay::Photo(s) | Overlay::Shop(s) | Overlay::Cabinet(s) | Overlay::CabOld(_, s) | Overlay::CabPeople(s) | Overlay::CabAdd(s) | Overlay::Ranks(s) | Overlay::Rank(_, s) => *s = i,
             Overlay::None | Overlay::Wardrobe(_) | Overlay::Furnish | Overlay::Welcome | Overlay::Map | Overlay::Picture | Overlay::Plan(_) => {}
         }
     }
@@ -360,7 +367,7 @@ impl App {
         if y >= g.y && y < g.y + g.rows * g.row_h && i < l.rows.len() {
             // first click selects, a click on the selection does it; short
             // menus of actions do it straight away
-            if i == l.sel || matches!(self.overlay, Overlay::Person(..) | Overlay::Bell(_) | Overlay::GiveTo(_) | Overlay::CabAdd(_)) {
+            if i == l.sel || matches!(self.overlay, Overlay::Person(..) | Overlay::Emotes(_) | Overlay::Photo(_) | Overlay::Bell(_) | Overlay::GiveTo(_) | Overlay::CabAdd(_)) {
                 self.set_sel(i);
                 self.choose();
             } else {
@@ -379,6 +386,7 @@ impl App {
             Key::Escape if self.overlay == Overlay::Picture || matches!(self.overlay, Overlay::Shelf(_)) => self.close_shelf(),
             Key::Escape if matches!(self.overlay, Overlay::ShelfPut(_)) && self.shelf_is_frame() => self.close_shelf(),
             Key::Escape if matches!(self.overlay, Overlay::Ranks(_)) => self.close_ranks(),
+            Key::Escape if matches!(self.overlay, Overlay::Shop(_)) => self.left_shop(),
             Key::Escape => {
                 self.overlay = match self.overlay {
                     Overlay::Rank(..) => Overlay::Ranks(0),
@@ -437,6 +445,9 @@ impl App {
             (Overlay::Jukebox(_), c) => self.jukebox_char(c, sel),
             (Overlay::Shelf(_) | Overlay::Picture, c) => self.shelf_char(c, sel),
             (Overlay::Finds(_), 'c') => self.overlay = Overlay::None,
+            (Overlay::Finds(_), 's' | 'a') => self.finds_sell(sel, c == 'a'),
+            (Overlay::Emotes(_), '1'..='8') => self.emote_choose(c as usize - '1' as usize),
+            (Overlay::Emotes(_), 'q') => self.overlay = Overlay::None,
             (Overlay::Cabinet(_) | Overlay::CabOld(..) | Overlay::CabPeople(_) | Overlay::CabAdd(_), c) => self.cabinet_char(c, sel),
             (Overlay::Friends(_), 's') => {
                 self.share = !self.share;
@@ -538,6 +549,9 @@ impl App {
             Overlay::Finds(sel) => self.finds_choose(sel),
             Overlay::Shelf(sel) => self.shelf_choose(sel),
             Overlay::ShelfPut(sel) => self.put_choose(sel),
+            Overlay::Emotes(sel) => self.emote_choose(sel),
+            Overlay::Photo(sel) => self.photo_choose(sel),
+            Overlay::Shop(sel) => self.shop_choose(sel),
             Overlay::Cabinet(_) | Overlay::CabOld(..) | Overlay::CabPeople(_) | Overlay::CabAdd(_) => self.cabinet_choose(),
             Overlay::Explore(sel) => {
                 if let Some(f) = self.found.get(sel).cloned() {

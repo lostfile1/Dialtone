@@ -30,6 +30,7 @@ pub mod page;
 pub mod pins;
 pub mod ranks;
 pub mod shelf;
+pub mod shop;
 pub mod store;
 pub mod wires;
 pub mod cast;
@@ -232,7 +233,21 @@ pub struct Word {
     pub text: String,
     #[serde(default)]
     pub badge: Option<ranks::Badge>,
+    /// what people thought of it: which of MARKS, and the names of who did
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub marks: Vec<(u8, Vec<String>)>,
 }
+/// What one can put under what somebody said.
+pub const MARKS: [&str; 6] = ["yes", "no", "love", "laugh", "wow", "sad"];
+/// names under one line for one mark
+pub const MARKED_MAX: usize = 40;
+
+/// What one can do with one's body. Those that last go on until one walks.
+pub const EMOTES: [&str; 8] = ["wave", "dance", "sit", "cheer", "laugh", "love", "wonder", "sleep"];
+pub fn lasts(emote: u8) -> bool {
+    matches!(emote, 2 | 3 | 8)
+}
+
 /// A channel as someone sees it.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Chan {
@@ -274,6 +289,12 @@ pub struct Player {
     /// they chat from a phone, and nothing proves who they are
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub phone: bool,
+    /// dancing, sitting or asleep: 1 more than its place in EMOTES
+    #[serde(default, skip_serializing_if = "nothing")]
+    pub pose: u8,
+}
+fn nothing(n: &u8) -> bool {
+    *n == 0
 }
 
 pub const SPRITE_HEX: usize = 16 * 16 * 3 * 2;
@@ -334,7 +355,7 @@ pub struct Portal {
 /// 9: building many tiles at once, and what was said before we came.
 /// 10: storage.
 /// 11: pieces that react, channels, screens and building areas.
-pub const PROTO: u32 = 12;
+pub const PROTO: u32 = 13;
 fn first() -> u32 {
     1
 }
@@ -386,6 +407,11 @@ pub enum C2S {
     Read { channel: String },
     Say { channel: String, text: String },
     Unsay { channel: String, n: u64 },
+    /// Put one of MARKS under a line, or take ours away again.
+    Mark { channel: String, n: u64, what: u8 },
+    /// 1 more than the place in EMOTES, or 0 to stop.
+    Emote { what: u8 },
+    Shop { ask: shop::Ask },
     /// Which clubs there are. After it, changes come by themselves.
     Clubs,
     /// After a quiet login: what there is for us, since a time.
@@ -701,6 +727,10 @@ pub enum S2C {
     Heard { channel: String, lines: Vec<Word> },
     Word { channel: String, line: Word },
     Unsaid { channel: String, ns: Vec<u64> },
+    /// All the marks under a line, as they are now.
+    Marked { channel: String, n: u64, marks: Vec<(u8, Vec<String>)> },
+    Emote { id: u32, what: u8 },
+    Shop { news: shop::News },
     /// `start`: we may start one
     Clubs { list: Vec<clubs::Card>, start: bool },
     News { inside: bool, given: Vec<String>, missed: Vec<(u64, String)>, soon: Vec<(u64, String)>, named: Vec<(String, Word)> },

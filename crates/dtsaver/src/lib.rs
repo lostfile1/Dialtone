@@ -1,6 +1,8 @@
 //! What Settings and the saver both need: which savers there are, and the
 //! passphrase of the lock.
 
+pub mod night;
+
 use std::path::PathBuf;
 
 pub const SAVERS: [(&str, &str); 11] = [("phones", "Phones"), ("stars", "Stars"), ("lines", "Lines"), ("world", "World"), ("clock", "Clock"), ("petals", "Petals"), ("fireflies", "Fireflies"), ("leaves", "Leaves"), ("snow", "Snow"), ("blank", "Blank"), ("off", "None")];

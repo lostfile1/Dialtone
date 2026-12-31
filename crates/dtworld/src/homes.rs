@@ -41,6 +41,13 @@ pub struct Homes {
     pub zoom: usize,
 }
 
+impl Homes {
+    /// The names of ours.
+    pub fn mine(&self) -> Vec<String> {
+        self.all.iter().filter(|c| c.mine).map(|c| c.name.clone()).collect()
+    }
+}
+
 impl Session {
     /// The tile at a place, or None where there is nothing, or nothing yet.
     pub fn tile(&self, x: i32, y: i32) -> Option<u8> {

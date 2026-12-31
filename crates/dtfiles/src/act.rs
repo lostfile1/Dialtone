@@ -154,6 +154,10 @@ impl Files {
                 return self.open_dir(e.path.clone());
             }
         }
+        // where nothing else opens them, a zip is unpacked
+        if !v.is_empty() && v.iter().all(|e| dtops::zip::is_zip(&e.path)) && apps::opens("application/zip", &apps::all()).is_none() {
+            return self.unpack(v.into_iter().map(|e| e.path).collect());
+        }
         if v.len() > 12 {
             self.note = "Those are too many to open at once.".into();
             return;
@@ -238,6 +242,19 @@ impl Files {
             }
             Err(e) => format!("No: {e}."),
         };
+    }
+    /// Into a zip beside them, with the name of the one or of the folder.
+    fn pack(&mut self) {
+        let v = self.chosen_paths();
+        let Some(d) = v.first().and_then(|p| p.parent()).map(Path::to_path_buf) else { return };
+        let of = if v.len() == 1 { &v[0] } else { &d };
+        let stem = if of.is_dir() { of.file_name() } else { of.file_stem() }.unwrap_or("Packed".as_ref()).to_string_lossy().into_owned();
+        self.start(Work::Pack(v, d.join(format!("{stem}.zip"))), "packed");
+    }
+    fn unpack(&mut self, v: Vec<PathBuf>) {
+        if let Some(d) = v.first().and_then(|p| p.parent()).map(Path::to_path_buf) {
+            self.start(Work::Unpack(v, d), "unpacked");
+        }
     }
     fn to_desktop(&mut self) {
         let v = self.chosen_paths();
@@ -367,6 +384,8 @@ pub enum Do {
     Empty,
     Desktop,
     Background,
+    Pack,
+    Unpack,
     NewFolder,
     NewText,
     NewWindow,
@@ -467,6 +486,11 @@ impl Files {
             put("Move to Trash", "Del", Do::Trash);
             put("Delete for good...", "Shift+Del", Do::Delete);
             put("", "", Do::Line);
+            if v.iter().all(|e| dtops::zip::is_zip(&e.path)) {
+                put("Unpack here", "", Do::Unpack);
+            } else {
+                put("Pack into a zip", "", Do::Pack);
+            }
             put("Shortcut on desktop", "", Do::Desktop);
             if self.picture().is_some() {
                 put("Use as background", "", Do::Background);
@@ -606,6 +630,8 @@ impl Files {
             }
             Do::Desktop => self.to_desktop(),
             Do::Background => self.to_background(),
+            Do::Pack => self.pack(),
+            Do::Unpack => self.unpack(self.chosen_paths()),
             Do::NewFolder => self.new_folder(),
             Do::NewText => self.new_text(),
             Do::NewWindow => self.new_window(),

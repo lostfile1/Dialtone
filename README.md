@@ -79,6 +79,12 @@ your desktop to a room. **Chat channels**, also from a phone's browser.
 **Clubs** with a channel, files and a home of their own. **A terminal** with tabs and themes, **several desktops**,
 windows that snap, a **system monitor**, a **calculator** and a **clipboard that remembers**.
 
+**A search** on the Windows key, **pictures and music** in windows of their own, **night light**, a **magnifier** and **videos of the
+screen**.
+
+**Coins** from fishing, gardens and games, and **shops** for the furniture you make. **Wave, dance and sit down**, and take
+**pictures** in the world for your home or its page.
+
 Also: your real files as your inventory, sealed letters and private messages,
 talking out loud to those near you, daily backups, and tools to keep order.
 
@@ -116,6 +122,11 @@ talking out loud to those near you, daily backups, and tools to keep order.
 | `dttop`, `dtcalc` | System monitor and calculator |
 | `dtclip`     | What was copied lately |
 | `dtnote`, `dtpaint` | Notepad and Paint |
+| `dtview`, `dttunes` | Picture viewer and music player |
+| `dtsearch`   | Search, on the Windows key |
+| `dtlens`     | Magnifier |
+| `dtrec`      | Videos of the screen |
+| `dtreport`   | What is known when a program failed, to keep or send |
 | `dtwidgets`  | Sticky notes, weather, music, friends, and the pet |
 | `dtsaver`    | Screensavers and the lock |
 | `dtlink`     | Network window |
