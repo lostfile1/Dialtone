@@ -1,5 +1,10 @@
 # What's new
 
+## 0.17.2
+
+The light you carry in the dark, and the clearing around you in fog, go along smoothly when you walk. In 0.17.1 they
+jumped from tile to tile, and the dark flickered over you.
+
 ## 0.17.1
 
 **Walking looks like walking.** People glide from tile to tile where they used to jump, and the view goes along

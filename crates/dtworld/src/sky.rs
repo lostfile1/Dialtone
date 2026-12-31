@@ -49,6 +49,11 @@ impl Sky {
     }
 }
 
+/// Where someone at these pixels is in half tiles.
+fn middle(at: (i32, i32)) -> (f32, f32) {
+    (at.0 as f32 / HALF as f32 + 1.0, at.1 as f32 / HALF as f32 + 1.0)
+}
+
 impl App {
     pub fn sky_msg(&mut self, outdoors: bool, minute: u16, pace: u32, weather: Weather) {
         if let Some(n) = &self.sky.now {
@@ -83,8 +88,9 @@ impl App {
         }
     }
 
-    /// Everything that shines: middle in half tiles, and how far.
-    fn lights(&self, s: &Session, cx: i32, cy: i32) -> Vec<(i32, i32, i32)> {
+    /// Everything that shines: middle in half tiles, and how far. What
+    /// people carry goes with them between the tiles.
+    fn lights(&self, s: &Session, cx: i32, cy: i32) -> Vec<(f32, f32, f32)> {
         let near = |x: i32, y: i32| self.in_view(x * TS - cx, y * TS - cy, 5 * TS, 5 * TS);
         let mut v: Vec<(i32, i32, i32)> = s.furniture.iter().filter(|f| near(f.x, f.y)).filter_map(|f| {
             let r = match f.kind.as_str() {
@@ -109,7 +115,11 @@ impl App {
         v.extend(s.portals.iter().filter(|p| near(p.x, p.y)).map(|p| (p.x * 2 + 1, p.y * 2 + 1, 6)));
         v.extend(s.doors.iter().filter(|p| near(p.x, p.y)).map(|d| (d.x * 2 + 1, d.y * 2 + 2, 5)));
         // everyone carries a little light, so nobody gets lost in the dark
-        v.extend(s.players.values().filter(|p| near(p.x, p.y)).map(|p| (p.x * 2 + 1, p.y * 2 + 1, if p.id == s.you { 6 } else { 4 })));
+        let mut v: Vec<(f32, f32, f32)> = v.into_iter().map(|l| (l.0 as f32, l.1 as f32, l.2 as f32)).collect();
+        v.extend(s.players.values().filter(|p| near(p.x, p.y)).map(|p| {
+            let (x, y) = middle(s.at(p));
+            (x, y, if p.id == s.you { 6.0 } else { 4.0 })
+        }));
         v
     }
 
@@ -122,7 +132,7 @@ impl App {
             let lights = self.lights(s, cx, cy);
             self.sprinkle(&self.sky.night, cx, cy, |hx, hy| {
                 // how much of the dark the nearest light takes away
-                let lit = lights.iter().map(|l| { let (dx, dy) = (l.0 - hx, l.1 - hy); let d2 = dx * dx + dy * dy; if d2 >= l.2 * l.2 { 0 } else { 12 - 12 * d2 / (l.2 * l.2) } }).max().unwrap_or(0);
+                let lit = lights.iter().map(|l| { let (dx, dy) = (l.0 - hx as f32, l.1 - hy as f32); 12.0 - 12.0 * (dx * dx + dy * dy) / (l.2 * l.2) }).fold(0.0, f32::max).ceil() as i32;
                 (level - lit).max(0) as usize
             });
         }
@@ -154,13 +164,13 @@ impl App {
                 let _ = c.poly_fill_rectangle(b, self.ui.gc, &flakes);
             }
             Weather::Fog => {
-                let me = s.players.get(&s.you).map_or((0, 0), |p| (p.x * 2 + 1, p.y * 2 + 1));
+                let me = s.players.get(&s.you).map_or((0.0, 0.0), |p| middle(s.at(p)));
                 let drift = t as f32 / 1600.0;
                 self.sprinkle(&self.sky.fog, cx, cy, |hx, hy| {
                     let thick = 2.0 + 9.0 * bank(hx as f32 / 13.0 + drift / 5.0, hy as f32 / 7.0) * bank(hx as f32 / 5.0 - drift / 9.0, hy as f32 / 4.0 + 40.0).sqrt();
                     // it is thinner close by
-                    let d2 = (hx - me.0).pow(2) + (hy - me.1).pow(2);
-                    (thick * (d2 as f32 / 90.0).clamp(0.25, 1.0)) as usize
+                    let d2 = (hx as f32 - me.0).powi(2) + (hy as f32 - me.1).powi(2);
+                    (thick * (d2 / 90.0).clamp(0.25, 1.0)) as usize
                 });
             }
         }
