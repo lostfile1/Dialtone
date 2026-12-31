@@ -425,7 +425,9 @@ fn marks_emotes_coins_and_the_day() {
     a.told("Only whoever made it");
     b.say("/admin ann");
     a.told("");
-    a.send(C2S::Place { kind: kind.clone(), x: 320, y: 320, flip: false });
+    // on the paved square, where nothing grows
+    let (x, y) = late.iter().find(|p| p.name.starts_with("boss")).map(|p| (p.x + 3, p.y)).unwrap();
+    a.send(C2S::Place { kind: kind.clone(), x, y, flip: false });
     a.told("for sale here");
     a.send(C2S::Upload { made: Made { def: FurnDef { name: "Mine now".into(), ..made.def.clone() }, ..made.clone() } });
     a.told("looks just like it");
@@ -434,7 +436,7 @@ fn marks_emotes_coins_and_the_day() {
     b.told("bought your Gold chair for 30 coins");
     a.send(C2S::Shop { ask: Ask::Buy { kind: kind.clone() } });
     a.told("already");
-    a.send(C2S::Place { kind: kind.clone(), x: 320, y: 320, flip: false });
+    a.send(C2S::Place { kind: kind.clone(), x, y, flip: false });
     a.hear(|m| if let S2C::Placed { piece } = m { (piece.kind == kind).then_some(()) } else { None });
     b.send(C2S::Discard { kind: kind.clone() });
     a.hear(|m| matches!(m, S2C::Discarded { .. }).then_some(()));
