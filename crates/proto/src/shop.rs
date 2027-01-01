@@ -35,6 +35,9 @@ pub struct Good {
     pub mine: bool,
     /// we have bought it
     pub have: bool,
+    /// how many are still to be had, where the owner said so
+    #[serde(default)]
+    pub left: Option<u32>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -50,6 +53,8 @@ pub enum Ask {
     Pay { to: u32, coins: u32 },
     /// Sell so many of a find.
     Sell { what: u8, n: u32 },
+    /// Who has the most here.
+    Top,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -57,6 +62,10 @@ pub enum News {
     Purse { coins: u64 },
     /// `whose`: the counter's, or empty for all there is
     Goods { piece: Option<u32>, whose: String, goods: Vec<Good> },
+    /// What things to wear and ride cost here (wear), and which we have.
+    Wear { prices: Vec<(String, u32, Option<u32>)>, have: Vec<String> },
+    /// The most coins, the biggest fish (who, which, cm) and the most games won.
+    Top { coins: Vec<(String, u64)>, fish: Vec<(String, String, u32)>, wins: Vec<(String, u32)> },
 }
 
 #[cfg(test)]

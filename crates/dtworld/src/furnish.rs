@@ -395,8 +395,8 @@ impl App {
             if let Some(s) = self.furnish.stamps.get(&(kind.clone(), false, true)) {
                 self.stamp(kind, false, true, cx + (CW - s.w) / 2, cy + 2 + (64 - s.h) / 2);
             }
-            if let Some(g) = self.price_of(kind).filter(|_| self.furnish.tab == Tab::World) {
-                let t = if g.mine { format!("({})", g.price) } else if g.have { "bought".into() } else { g.price.to_string() };
+            if let Some(g) = self.price_of(kind).filter(|_| self.furnish.tab != Tab::Mine) {
+                let t = if g.mine { format!("({})", g.price) } else if g.have { "bought".into() } else if g.left == Some(0) { "sold out".into() } else { g.price.to_string() };
                 ui.text(b, cx + CW - 6 - ui.text_w(&t), cy + 3, pal::BLACK, if g.mine || g.have { 0xcaa46c } else { pal::ACCENT }, &t);
             }
             // a long name takes two lines, under a picture that leaves room
@@ -416,9 +416,9 @@ impl App {
             let of = proto::furniture::season(k).map_or(String::new(), |s| format!(", for {s}"));
             format!("{n}{of}{is}{}", if by.is_empty() { String::new() } else { format!(" - by {by}") })
         });
-        let what = match cells.get(self.furnish.sel).and_then(|c| self.price_of(&c.0)).filter(|_| self.furnish.tab == Tab::World) {
+        let what = match cells.get(self.furnish.sel).and_then(|c| self.price_of(&c.0)).filter(|_| self.furnish.tab != Tab::Mine) {
             Some(g) if g.mine => what.map(|w| format!("{w} - you ask {}, sold {}x", shop::coins(g.price as u64), g.sold)),
-            Some(g) if !g.have => what.map(|w| format!("{w} - {}", shop::coins(g.price as u64))),
+            Some(g) if !g.have => what.map(|w| format!("{w} - {}{}", shop::coins(g.price as u64), match g.left { Some(0) => ", sold out".into(), Some(n) => format!(", only {n} left"), None => String::new() })),
             _ => what,
         };
         let what = self.furnish.price.as_ref().map(|(_, d)| format!("What does it cost? {d}_ coins   (0: free)")).or(what);
@@ -459,7 +459,7 @@ impl App {
             self.furnish.note = "Bringing it into this world...".into();
             return self.send(C2S::Upload { made });
         }
-        if self.furnish.tab == Tab::World && self.price_of(&kind).is_some_and(|g| !g.mine && !g.have) {
+        if self.price_of(&kind).is_some_and(|g| !g.mine && !g.have) {
             return self.shop_ask(proto::shop::Ask::Buy { kind });
         }
         if self.furnish.def(&kind).is_some() {
@@ -494,7 +494,7 @@ impl App {
             Key::Tab => self.turn_to((self.furnish.tab as usize + 1) % 4),
             Key::Enter => self.take_piece(),
             Key::Escape => self.overlay = Overlay::None,
-            Key::Char('p' | 'P') if self.furnish.tab == Tab::World => {
+            Key::Char('p' | 'P') if self.furnish.tab == Tab::World || (self.furnish.tab != Tab::Mine && matches!(&self.screen, Screen::World(s) if s.owner && s.ver >= 14)) => {
                 if let Some((kind, _, _)) = self.cells().get(sel).cloned() {
                     self.furnish.price = Some((kind, String::new()));
                 }

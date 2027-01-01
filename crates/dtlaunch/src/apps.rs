@@ -157,17 +157,20 @@ pub struct Sort {
     /// one of ours, for when there is nothing else
     ours: &'static str,
 }
-pub const SORTS: [Sort; 7] = [
+pub const SORTS: [Sort; 8] = [
     Sort { name: "Web links", kinds: &["x-scheme-handler/https", "x-scheme-handler/http", "text/html"], ours: "" },
     Sort { name: "Mail links", kinds: &["x-scheme-handler/mailto"], ours: "" },
     Sort { name: "Pictures", kinds: &["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/svg+xml", "image/tiff", "image/avif"], ours: "dtview" },
-    Sort { name: "Videos", kinds: &["video/mp4", "video/x-matroska", "video/webm", "video/x-msvideo", "video/quicktime", "video/mpeg", "video/ogg"], ours: "" },
+    Sort { name: "Videos", kinds: &["video/mp4", "video/x-matroska", "video/webm", "video/x-msvideo", "video/quicktime", "video/mpeg", "video/ogg", "video/x-ms-wmv", "video/x-flv", "video/3gpp", "video/mp2t"], ours: "dtvideo" },
     Sort { name: "Music", kinds: &["audio/mpeg", "audio/ogg", "audio/flac", "audio/x-wav", "audio/mp4", "audio/x-opus+ogg"], ours: "dttunes" },
-    Sort { name: "PDF files", kinds: &["application/pdf"], ours: "" },
+    Sort { name: "PDF files", kinds: &["application/pdf"], ours: "dtdoc" },
+    Sort { name: "Documents", kinds: &[DOCX, ODT], ours: "dtdoc" },
     Sort { name: "Text", kinds: &["text/plain", "text/markdown", "text/x-log"], ours: "dtnote" },
 ];
 /// Our own that open files, and what they are called.
-const OURS: [(&str, &str, &str); 5] = [("dtview", "Picture Viewer", "@picture"), ("dttunes", "Music", "@music"), ("dtnote", "Notepad", "@file"), ("dtpaint", "Paint", "@paint"), ("dtfiles", "Files", "@folder")];
+const DOCX: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+const ODT: &str = "application/vnd.oasis.opendocument.text";
+const OURS: [(&str, &str, &str); 7] = [("dtview", "Picture Viewer", "@picture"), ("dttunes", "Music", "@music"), ("dtvideo", "Video Player", "@film"), ("dtdoc", "Document Viewer", "@book"), ("dtnote", "Notepad", "@file"), ("dtpaint", "Paint", "@paint"), ("dtfiles", "Files", "@folder")];
 
 /// The kind of a file by the end of its name, for those we know.
 pub fn kind_of(p: &Path) -> Option<&'static str> {
@@ -194,6 +197,10 @@ pub fn kind_of(p: &Path) -> Option<&'static str> {
         "mov" => "video/quicktime",
         "mpg" | "mpeg" => "video/mpeg",
         "ogv" => "video/ogg",
+        "wmv" => "video/x-ms-wmv",
+        "flv" => "video/x-flv",
+        "3gp" => "video/3gpp",
+        "ts" | "m2ts" => "video/mp2t",
         "mp3" => "audio/mpeg",
         "ogg" | "oga" => "audio/ogg",
         "flac" => "audio/flac",
@@ -201,6 +208,8 @@ pub fn kind_of(p: &Path) -> Option<&'static str> {
         "m4a" => "audio/mp4",
         "opus" => "audio/x-opus+ogg",
         "pdf" => "application/pdf",
+        "docx" => DOCX,
+        "odt" => ODT,
         _ => return None,
     })
 }

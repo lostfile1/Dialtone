@@ -252,6 +252,9 @@ impl State {
         (f.0, f.1, f.2) = (f.0.saturating_add(1), f.1.saturating_add(1), f.2.max(size));
         self.field_dirty();
         self.tell(id, &S2C::Field { news: News::Got { what, size, first, best } });
+        if THINGS[what as usize].1 == Group::Fish && what != 11 {
+            self.contest_fish(id, size);
+        }
         // something that rare is worth telling the others
         let rare = THINGS[what as usize].2 <= 3 && THINGS[what as usize].1 != Group::Crop && THINGS[what as usize].1 != Group::Seed;
         if first && rare {
@@ -262,6 +265,19 @@ impl State {
     fn has(&mut self, key: &str, what: u8) -> Option<&mut (u32, u32, u32)> {
         self.field.kept.books.get_mut(key)?.get_mut(&what).filter(|f| f.0 > 0)
     }
+    /// How many of a find they have.
+    pub fn field_has(&self, key: &str, what: u8) -> u32 {
+        self.field.kept.books.get(key).and_then(|b| b.get(&what)).map_or(0, |f| f.0)
+    }
+    /// Some that came from someone else.
+    pub fn field_add(&mut self, key: &str, what: u8, n: u32) {
+        if n == 0 || what as usize >= THINGS.len() {
+            return;
+        }
+        let f = self.field.kept.books.entry(key.into()).or_default().entry(what).or_default();
+        (f.0, f.1) = (f.0.saturating_add(n), f.1.max(1));
+        self.field_dirty();
+    }
     /// Take so many of a find away, or as many as there are. Says how many.
     pub fn give_up(&mut self, key: &str, what: u8, n: u32) -> u32 {
         let Some(f) = self.has(key, what) else { return 0 };
@@ -269,6 +285,10 @@ impl State {
         f.0 -= n;
         self.field_dirty();
         n
+    }
+    /// Everyone's biggest fish: whose, which, and how long.
+    pub fn biggest_fish(&self) -> Vec<(String, String, u32)> {
+        self.field.kept.books.iter().filter_map(|(k, b)| b.iter().filter(|(w, f)| THINGS[**w as usize].1 == Group::Fish && **w != 11 && f.2 > 0).max_by_key(|(_, f)| f.2).map(|(w, f)| (k.clone(), THINGS[*w as usize].0.to_string(), f.2))).collect()
     }
     pub fn show_book(&self, id: u32) {
         let none = Book::new();

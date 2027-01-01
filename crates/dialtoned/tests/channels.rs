@@ -491,3 +491,117 @@ fn marks_emotes_coins_and_the_day() {
     b.told("That makes 20");
     Me::new(&w, &ann, "ann", false).told("While you were out: The owner gave you 5 coins");
 }
+
+#[test]
+fn trades_wear_rides_and_contests() {
+    use proto::shop::{Ask, News};
+    use proto::trade;
+    let (boss, ann) = (someone(), someone());
+    let mut w = World::new(&boss);
+    w.changed(&boss, |v| {
+        v["purses"][ann.public_hex()] = serde_json::json!({ "coins": 500 });
+        v["purses"][boss.public_hex()] = serde_json::json!({ "coins": 40 });
+    });
+    let (mut b, mut a) = (Me::new(&w, &boss, "boss", false), Me::new(&w, &ann, "ann", false));
+    let purse = |m: &S2C| if let S2C::Shop { news: News::Purse { coins } } = m { Some(*coins) } else { None };
+    let table = |m: &S2C| if let S2C::Trade { news: trade::News::Table { rev, mine, theirs, .. } } = m { Some((*rev, mine.clone(), theirs.clone())) } else { None };
+    let over = |m: &S2C| if let S2C::Trade { news: trade::News::Over { done, .. } } = m { Some(*done) } else { None };
+    let put = |coins: u32| C2S::Trade { ask: trade::Ask::Put { coins, finds: vec![(0, 5)], items: vec![] } };
+
+    // one asks, the other says yes, and then there is a table
+    a.say("/trade boss");
+    b.told("would like to trade");
+    b.say("/trade ann");
+    assert_eq!((a.hear(table).0, b.hear(table).0), (1, 1));
+    // never more than one has, and nothing one hasn't
+    a.send(put(9_999));
+    let (_, mine, _) = a.hear(table);
+    assert_eq!((mine.coins, mine.finds.len()), (500, 0));
+    a.send(put(120));
+    b.send(put(10));
+    let rev = loop {
+        let (rev, mine, theirs) = a.hear(table);
+        if (mine.coins, theirs.coins) == (120, 10) {
+            break rev;
+        }
+    };
+    // yes to an older table is no yes
+    a.send(C2S::Trade { ask: trade::Ask::Agree { rev: rev - 1 } });
+    a.send(C2S::Trade { ask: trade::Ask::Agree { rev } });
+    b.send(C2S::Trade { ask: trade::Ask::Agree { rev } });
+    assert!(a.hear(over) && b.hear(over));
+    a.send(C2S::Shop { ask: Ask::Purse });
+    b.send(C2S::Shop { ask: Ask::Purse });
+    assert_eq!((a.hear(purse), b.hear(purse)), (390, 150));
+    // whoever walks off ends it
+    a.say("/trade boss");
+    b.say("/trade ann");
+    a.hear(table);
+    a.send(C2S::Trade { ask: trade::Ask::Leave });
+    assert!(!a.hear(over) && !b.hear(over));
+
+    // what costs coins is not worn before it is bought; the owner has it all
+    // one hears one's own too
+    let sees = |c: &mut Me, fancy: u8, outfit: u8| c.hear(|m| matches!(m, S2C::Look { look, .. } if (look.fancy, look.outfit) == (fancy, outfit)).then_some(()));
+    let wear = |fancy: u8, outfit: u8| C2S::SetLook { look: Look { fancy, outfit, ..Look::default() }, sprite: None };
+    std::thread::sleep(Duration::from_secs(3));
+    a.send(wear(1, 2));
+    sees(&mut b, 0, 0);
+    a.say("/buy crown");
+    a.told("crown is yours");
+    a.send(wear(1, 2));
+    sees(&mut b, 1, 0);
+    b.send(wear(2, 3));
+    sees(&mut a, 2, 3);
+    // the owner says what things cost, and how many there are
+    b.say("/price armour 0");
+    b.told("is free now");
+    a.send(wear(1, 2));
+    sees(&mut b, 1, 2);
+    b.say("/price armour 900");
+    sees(&mut b, 1, 0);
+    a.say("/price armour 1");
+    a.told("Only the world's owner");
+    b.say("/price bike 50 1");
+    b.told("only 1 can be had");
+    a.send(C2S::Ride { on: true });
+    a.told("A bike costs 50 coins");
+    a.say("/buy bike");
+    a.told("G gets on");
+    a.send(C2S::Shop { ask: Ask::Purse });
+    assert_eq!(a.hear(purse), 390 - 200 - 50);
+    a.send(C2S::Ride { on: true });
+    assert!(b.hear(|m| if let S2C::Ride { on, .. } = m { Some(*on) } else { None }));
+    let late = someone();
+    let mut l = Me::new(&w, &late, "late", false);
+    l.say("/buy bike");
+    l.told("sold out");
+    // furniture that comes with Dialtone can cost something too
+    let (kind, name) = (proto::furniture::BUILTIN[0].0, proto::furniture::BUILTIN[0].1);
+    std::thread::sleep(Duration::from_secs(3));
+    b.say(&format!("/price {name} 30"));
+    b.told("costs 30 coins now");
+    l.send(C2S::Shop { ask: Ask::Goods { piece: None } });
+    let g = l.hear(|m| if let S2C::Shop { news: News::Goods { goods, .. } } = m { goods.iter().find(|g| g.kind == kind).cloned() } else { None });
+    assert_eq!((g.price, g.have, g.mine), (30, false, false));
+
+    // a contest is announced to everyone, and can be called off
+    let contest = |m: &S2C| if let S2C::Contest { now } = m { Some(now.clone()) } else { None };
+    a.say("/contest fish 5 100");
+    a.told("Only the world's owner");
+    b.say("/contest fish 5 100");
+    a.told("A fishing contest!");
+    let now = a.hear(contest).unwrap();
+    assert_eq!((now.kind, now.prize, now.going, now.left > 290), (proto::contest::Kind::Fish, 100, true, true));
+    b.say("/contest stop");
+    a.told("called off");
+    assert!(a.hear(contest).is_none());
+    std::thread::sleep(Duration::from_secs(3));
+    b.say("/contest race 60");
+    b.told("The flag is here");
+    b.say("/contest go");
+    b.told("Start further");
+    b.say("/contest stop");
+    a.say("/top");
+    a.told("Most coins: boss");
+}

@@ -1,0 +1,5 @@
+[Desktop Entry]
+Name=Dialtone
+Comment=The login screen of the Dialtone desktop
+Exec=dtgreet
+Type=Application

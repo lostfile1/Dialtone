@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=Dialtone Document Viewer
+Exec=dtdoc %f
+Icon=x-office-document
+Type=Application
+NoDisplay=true
+MimeType=application/pdf;application/vnd.openxmlformats-officedocument.wordprocessingml.document;application/vnd.oasis.opendocument.text;

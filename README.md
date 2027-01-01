@@ -83,7 +83,8 @@ windows that snap, a **system monitor**, a **calculator** and a **clipboard that
 screen**.
 
 **Coins** from fishing, gardens and games, and **shops** for the furniture you make. **Wave, dance and sit down**, and take
-**pictures** in the world for your home or its page.
+**pictures** in the world for your home or its page. **Trade** with others, buy **hats, a bike and a boat**, and hold
+**contests**.
 
 Also: your real files as your inventory, sealed letters and private messages,
 talking out loud to those near you, daily backups, and tools to keep order.
@@ -123,6 +124,8 @@ talking out loud to those near you, daily backups, and tools to keep order.
 | `dtclip`     | What was copied lately |
 | `dtnote`, `dtpaint` | Notepad and Paint |
 | `dtview`, `dttunes` | Picture viewer and music player |
+| `dtvideo`, `dtdoc` | Video player and PDF viewer |
+| `dtgreet`    | Login screen, for LightDM |
 | `dtsearch`   | Search, on the Windows key |
 | `dtlens`     | Magnifier |
 | `dtrec`      | Videos of the screen |

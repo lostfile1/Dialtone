@@ -35,6 +35,9 @@ struct Spot {
     y: i32,
     #[serde(default)]
     paper: u8,
+    /// when a note is to remind of itself, in seconds since 1970; 0 is never
+    #[serde(default)]
+    remind: u64,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -57,6 +60,9 @@ struct Widget {
     w: i32,
     h: i32,
     paper: u8,
+    remind: u64,
+    /// it has reminded, and nobody has looked yet
+    rang: bool,
     note: Text,
     /// when a note was last typed on, if that isn't written yet
     typed: Option<Instant>,
@@ -107,9 +113,17 @@ struct App {
     player: Player,
     about: Vec<(String, String)>,
     looked: Option<Instant>,
+    /// when the notes with a bell were last drawn
+    ticked: Option<Instant>,
     pet: Option<Pet>,
     dirty: bool,
     rng: u32,
+}
+
+/// A bell rings so long after it was set: each click on it is the next.
+const AFTER: [u64; 6] = [600, 1_800, 3_600, 3 * 3_600, 8 * 3_600, 86_400];
+fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
 fn notes_dir() -> PathBuf {
@@ -147,7 +161,7 @@ fn main() -> Res<()> {
     let mut a = App {
         ui, all: vec![], spots, drag: None, clip: Clip::default(), weather: State::None, asked: None, place: String::new(), typing: String::new(), tx, rx,
         player: Player { songs: vec![], i: 0, engine: None, data: None, since: None, at: Duration::ZERO, len: Duration::ZERO, volume, said: String::new() },
-        about: vec![], looked: None, pet: None, dirty: true, rng: seed,
+        about: vec![], looked: None, ticked: None, pet: None, dirty: true, rng: seed,
     };
     a.settings();
     a.read_notes();
@@ -350,7 +364,7 @@ impl App {
                     break;
                 }
             }
-            Spot { x, y, paper: (self.all.iter().filter(|o| o.kind == Kind::Note).count() % PAPERS.len()) as u8 }
+            Spot { x, y, paper: (self.all.iter().filter(|o| o.kind == Kind::Note).count() % PAPERS.len()) as u8, remind: 0 }
         });
         // reachable, if the screen got smaller
         let (x, y) = self.ui.free(self.ui.screen_at(spot.x + w / 2, spot.y + h / 2)).hold(spot.x, spot.y, w, h);
@@ -362,7 +376,7 @@ impl App {
         let _ = c.configure_window(win, &ConfigureWindowAux::new().stack_mode(StackMode::BELOW));
         let _ = c.map_window(win);
         let note = if kind == Kind::Note { Text::new(&std::fs::read_to_string(notes_dir().join(&name)).unwrap_or_default()) } else { Text::default() };
-        self.all.push(Widget { kind, name: key, win, buf, x, y, w, h, paper: spot.paper % PAPERS.len() as u8, note, typed: None, focus: false });
+        self.all.push(Widget { kind, name: key, win, buf, x, y, w, h, paper: spot.paper % PAPERS.len() as u8, remind: spot.remind, rang: false, note, typed: None, focus: false });
         self.dirty = true;
     }
     fn remove(&mut self, i: usize) {
@@ -372,7 +386,7 @@ impl App {
     }
     fn keep_spots(&mut self) {
         for w in &self.all {
-            self.spots.insert(w.name.clone(), Spot { x: w.x, y: w.y, paper: w.paper });
+            self.spots.insert(w.name.clone(), Spot { x: w.x, y: w.y, paper: w.paper, remind: w.remind });
         }
         let _ = std::fs::create_dir_all(dtui::config_dir());
         if let Ok(s) = serde_json::to_string_pretty(&self.spots) {
@@ -438,6 +452,23 @@ impl App {
 
     // ---- what goes on by itself ----
     fn mind(&mut self) {
+        // a note whose time has come says so, until someone clicks it
+        let t = now();
+        for i in 0..self.all.len() {
+            let a = &mut self.all[i];
+            if a.remind > 0 && a.remind <= t && !a.rang {
+                (a.rang, a.remind) = (true, 0);
+                let line: String = a.note.text.iter().collect::<String>().lines().find(|l| !l.trim().is_empty()).unwrap_or("A sticky note").chars().take(80).collect();
+                let win = a.win;
+                self.ui.notify("Reminder", &line, dtui::Go::Nowhere);
+                let _ = self.ui.conn.configure_window(win, &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE));
+                self.keep_spots();
+                self.dirty = true;
+            }
+        }
+        if self.all.iter().any(|a| a.rang || a.remind > 0) && self.ticked.is_none_or(|t| t.elapsed() > Duration::from_millis(500)) {
+            (self.ticked, self.dirty) = (Some(Instant::now()), true);
+        }
         for i in 0..self.all.len() {
             if self.all[i].typed.is_some_and(|t| t.elapsed() > Duration::from_secs(1)) {
                 self.write_note(i);
@@ -509,6 +540,10 @@ impl App {
         let Some(i) = self.at(e.event) else { return };
         self.dirty = true;
         let (kind, w, h) = (self.all[i].kind, self.all[i].w, self.all[i].h);
+        // it has been seen
+        if std::mem::take(&mut self.all[i].rang) && y < HEAD && x > w - 58 && x <= w - 40 {
+            return;
+        }
         if kind == Kind::Music && matches!(e.detail, 4 | 5) {
             let p = &mut self.player;
             p.volume = (p.volume + if e.detail == 4 { 5 } else { -5 }).clamp(0, 100);
@@ -526,6 +561,14 @@ impl App {
             }
             if kind == Kind::Note && x > w - 40 {
                 self.all[i].paper = (self.all[i].paper + 1) % PAPERS.len() as u8;
+                return self.keep_spots();
+            }
+            // the bell: each click is a later time, and then none
+            if kind == Kind::Note && x > w - 58 {
+                let a = &mut self.all[i];
+                let left = a.remind.saturating_sub(now());
+                let next = if a.rang { None } else { AFTER.iter().find(|s| **s > left + 30) };
+                (a.remind, a.rang) = (next.map_or(0, |s| now() + s), false);
                 return self.keep_spots();
             }
             self.drag = Some((i, x, y, false));
@@ -699,6 +742,21 @@ impl App {
                 ui.fill(b, c.1, w - 34 + k as i32 % 2 * 5, 5 + k as i32 / 2 * 5, 4, 4);
             }
             ui.fill(b, 0x4a4430, w - 38, 4, 1, 11);
+            // a bell, dark when it is set, and how long until then
+            let on = a.remind > 0 || a.rang;
+            let blink = a.rang && std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() / 500) % 2 == 0;
+            let ink = if blink { 0xd02020 } else if on { 0x4a4430 } else { 0xa89c70 };
+            for (dx, dy, bw, bh) in [(4, 0, 2, 1), (3, 1, 4, 2), (2, 3, 6, 4), (1, 7, 8, 1), (4, 9, 2, 1)] {
+                ui.fill(b, ink, w - 54 + dx, 4 + dy, bw, bh);
+            }
+            ui.fill(b, 0x4a4430, w - 57, 4, 1, 11);
+            if a.rang {
+                ui.text(b, 6, (HEAD - ch) / 2, if blink { 0xd02020 } else { 0x2a2410 }, strip, &fit("Reminder!", w - 70));
+            } else if a.remind > 0 {
+                let s = a.remind.saturating_sub(now());
+                let t = if s >= 86_400 { format!("in {} d", s.div_ceil(86_400)) } else if s >= 3_600 { format!("in {} h", s.div_ceil(3_600)) } else { format!("in {} min", s.div_ceil(60).max(1)) };
+                ui.text(b, 6, (HEAD - ch) / 2, 0x2a2410, strip, &fit(&t, w - 70));
+            }
             for k in 0..8 {
                 ui.fill(b, 0x4a4430, w - 14 + k, 5 + k, 2, 1);
                 ui.fill(b, 0x4a4430, w - 7 - k, 5 + k, 2, 1);

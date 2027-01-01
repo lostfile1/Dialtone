@@ -24,6 +24,7 @@ mod ranks;
 mod poses;
 mod shelves;
 mod shop;
+mod fair;
 mod wires;
 mod stored;
 mod sky;
@@ -81,6 +82,8 @@ struct Session {
     bans: bool,
     /// this world is ours
     owner: bool,
+    /// we have a boat here, and water is no wall
+    boat: bool,
     ranks: bool,
     /// may keep files on the server
     storage: bool,
@@ -151,6 +154,7 @@ struct App {
     shelves: shelves::Shelves,
     poses: poses::Poses,
     shop: shop::Shop,
+    fair: fair::Fair,
     pages: pages::Pages,
     /// the version that is out, if it is newer than this
     newer: Option<String>,
@@ -275,7 +279,7 @@ fn connect(addr: &str, expect: Option<&str>, ident: &Identity, me: &Me) -> Resul
     });
     let name = clean_text(&name, 40);
     let s = Session {
-        link: Outbox { out: stream, sealer }, rx, you, ver, tool: tools::Tool::Brush, drag: None, can_build, staff: false, bans: false, owner, ranks: false, storage: false, items, motion: HashMap::new(), name, world_key, room, doors, tile_hash: tileset, w, h, tiles,
+        link: Outbox { out: stream, sealer }, rx, you, ver, tool: tools::Tool::Brush, drag: None, can_build, staff: false, bans: false, owner, boat: false, ranks: false, storage: false, items, motion: HashMap::new(), name, world_key, room, doors, tile_hash: tileset, w, h, tiles,
         players: people(players), portals, furniture, blocked: Default::default(), build: false, brush: T_WALL, path: VecDeque::new(), land: None, houses: vec![], last_step: Instant::now(), moment: Instant::now(),
     };
     Ok((s, owner))
@@ -381,7 +385,7 @@ fn main() -> Res<()> {
     let mut app = App {
         view: None,
         wired: Default::default(),
-        voice: voice::Voice::new(&keys), sky: sky::Sky::new(&ui, win)?, homes: Default::default(), boards: Default::default(), out: Default::default(), shelves: Default::default(), poses: Default::default(), shop: Default::default(), pages, newer: None, bye: None, leaving: None, tour: tour::Tour::default(), cab: cabinet::Cab::default(), addr: String::new(),
+        voice: voice::Voice::new(&keys), sky: sky::Sky::new(&ui, win)?, homes: Default::default(), boards: Default::default(), out: Default::default(), shelves: Default::default(), poses: Default::default(), shop: Default::default(), fair: Default::default(), pages, newer: None, bye: None, leaving: None, tour: tour::Tour::default(), cab: cabinet::Cab::default(), addr: String::new(),
         games: games::Games::new(&ui, &keys)?, sound: music::Sound::new(), a_reload: ui.atom("_DT_RELOAD"), talk: Default::default(), taker, for_shelf: None, clip: None, shift: false, desk, furnish, ranks: Default::default(), log: vec![], alerts: vec![], lists: (Instant::now(), dtnet::lists_changed()), heard: (0, Instant::now()), pos: (44, 58),
         ui, win, buf, w, h, ident, me, nick: dtnet::nick(), screen: Screen::Menu, bookmarks: dtnet::bookmarks(), friends: dtnet::friends(), whereabouts: vec![],
         share: dtui::setting("share").as_deref() == Some("on"), sel: 0, input: String::new(), msg: String::new(), frame: 0, look: Look::default(), sprite: None,
@@ -523,7 +527,7 @@ fn main() -> Res<()> {
         dirty |= app.hear();
         if !app.on_foot() {
             held.clear();
-        } else if let Some(k) = held.step(Instant::now()) {
+        } else if let Some(k) = held.step(Instant::now(), if app.riding() { walk::PACE / 2 } else { walk::PACE }) {
             app.key(k, false);
         }
         app.walk();
@@ -636,6 +640,7 @@ impl App {
                 self.voice_arrived();
                 self.furniture_moved_on();
                 self.shop_moved_on();
+                self.fair_moved_on();
                 self.homes_arrived(place);
                 self.boards_moved_on();
                 self.outside_moved_on();
@@ -1144,6 +1149,9 @@ impl App {
             S2C::Page { view } => self.page_msg(view),
             S2C::Emote { id, what } => self.emote_msg(id, what),
             S2C::Shop { news } => self.shop_msg(news),
+            S2C::Trade { news } => self.trade_msg(news),
+            S2C::Ride { id, on } => self.ride_msg(id, on),
+            S2C::Contest { now } => self.contest_msg(now),
             S2C::Sky { outdoors, minute, pace, weather } => self.sky_msg(outdoors, minute, pace, weather),
             m @ (S2C::Club { .. } | S2C::Table { .. } | S2C::TableGone | S2C::Coin { .. } | S2C::Scores { .. }) => self.game_msg(m),
             m @ (S2C::Cabinet { .. } | S2C::CabinetMore { .. } | S2C::CabinetOld { .. }) => self.cabinet_msg(m),
@@ -1496,6 +1504,8 @@ impl App {
                         'q' => self.overlay = Overlay::Emotes(0),
                         's' => self.emote(3),
                         'k' => self.photo_mode(),
+                        'r' => self.ride_key(),
+                        't' => self.open_top(),
                         _ => {}
                     },
                     _ => {}
@@ -1555,7 +1565,8 @@ impl App {
     fn wardrobe_key(&mut self, row: usize, k: Key) {
         match k {
             Key::Up => self.overlay = Overlay::Wardrobe(row.saturating_sub(1)),
-            Key::Down => self.overlay = Overlay::Wardrobe((row + 1).min(8)),
+            Key::Down => self.overlay = Overlay::Wardrobe((row + 1).min(11)),
+            Key::Enter if (9..12).contains(&row) => self.worn_buy(row - 9),
             Key::Left | Key::Right => {
                 let d = if k == Key::Left { -1 } else { 1 };
                 let step = |v: &mut u8, n: u8| *v = (*v as i32 + d).rem_euclid(n as i32) as u8;
@@ -1569,6 +1580,9 @@ impl App {
                     5 => step(&mut l.hat, HATS),
                     6 => step(&mut l.pet, PET_KINDS + 1),
                     7 => step(&mut l.coat, COAT_COLORS),
+                    9 => step(&mut l.fancy, proto::wear::FANCY.len() as u8),
+                    10 => step(&mut l.outfit, proto::wear::OUTFITS.len() as u8),
+                    11 => step(&mut l.shine, proto::wear::SHINES.len() as u8),
                     _ => {
                         let on = self.sprite.is_none();
                         self.set_picture(on);
@@ -1581,13 +1595,18 @@ impl App {
                     dtui::set_setting("petcoat", dtui::COATS[self.look.coat as usize].0);
                     self.ui.announce_settings();
                 }
-                if let Ok(s) = serde_json::to_string(&self.look) {
+                // what isn't ours here is only tried on
+                let worn = self.worn();
+                if let Ok(s) = serde_json::to_string(&worn) {
                     let _ = dtnet::write_file(&look_path(), &s);
                 }
-                let m = C2S::SetLook { look: self.look, sprite: self.sprite.clone() };
+                let m = C2S::SetLook { look: worn, sprite: self.sprite.clone() };
                 self.send(m);
             }
-            Key::Escape | Key::Enter | Key::Tab => self.overlay = Overlay::None,
+            Key::Escape | Key::Enter | Key::Tab => {
+                self.look = self.worn();
+                self.overlay = Overlay::None;
+            }
             _ => {}
         }
     }
@@ -1773,7 +1792,8 @@ impl App {
     fn walk(&mut self) {
         self.at_lever();
         let Screen::World(s) = &mut self.screen else { return };
-        if s.path.is_empty() || s.last_step.elapsed() < Duration::from_millis(90) {
+        let riding = s.players.get(&s.you).is_some_and(|p| p.ride);
+        if s.path.is_empty() || s.last_step.elapsed() < Duration::from_millis(if riding { 50 } else { 90 }) {
             return;
         }
         let Some((x, y)) = s.players.get(&s.you).map(|p| (p.x, p.y)) else { return };
@@ -1781,7 +1801,7 @@ impl App {
             s.path.drain(..=i);
         }
         let Some(&(nx, ny)) = s.path.front() else { return };
-        if (nx - x).abs() + (ny - y).abs() != 1 || !s.tile(nx, ny).is_some_and(walkable) || s.blocked.contains(&(nx, ny)) {
+        if (nx - x).abs() + (ny - y).abs() != 1 || !s.tile(nx, ny).is_some_and(|t| s.goes(t)) || s.blocked.contains(&(nx, ny)) {
             s.path.clear();
             return;
         }
@@ -1824,7 +1844,7 @@ fn route(s: &Session, tx: i32, ty: i32) -> Vec<(i32, i32)> {
             continue;
         }
         for (nx, ny) in [(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)] {
-            if known(nx, ny) && from[at(nx, ny)].is_none() && s.tile(nx, ny).is_some_and(walkable) && !s.blocked.contains(&(nx, ny)) {
+            if known(nx, ny) && from[at(nx, ny)].is_none() && s.tile(nx, ny).is_some_and(|t| s.goes(t)) && !s.blocked.contains(&(nx, ny)) {
                 from[at(nx, ny)] = Some((x, y));
                 queue.push_back((nx, ny));
             }

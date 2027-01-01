@@ -111,6 +111,11 @@ well under a second, 47 MB on disk, and about 4 seconds for a backup of the same
 size. Around a dozen backups are kept, so that is what fills a disk first. Dropped
 files, songs and cabinets come on top, and what people keep in storage.
 
+### Coins, prices and contests
+
+`sudo dialtone-world tell main coins give NAME 50` hands out coins, `price crown 300` says what a thing costs (`price`
+lists them), and `contest fish 10 100` holds a fishing contest of ten minutes for 100 coins. `top` shows who is best.
+
 ### A letter each day
 
 If somebody came or something went wrong, the owner gets a letter in the game each morning about the day before. `sudo dialtone-world

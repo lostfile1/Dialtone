@@ -50,6 +50,8 @@ That takes away the house such worlds began with.
 | F4, in that list | read a home's page |
 | C | your finds: fish, things dug up, seeds, and selling them |
 | Q, or S | wave, dance, cheer and so on; S sits down |
+| R | on your bike, and off it |
+| T | the best of this world: coins, fish, games won |
 | K | the camera |
 | P | the ranks here |
 | N | a map; outdoors `+` and `-` go nearer and further |
@@ -62,7 +64,7 @@ Anyone: `/who`, `/msg NAME TEXT`, `/r TEXT` (answer the last message),
 `/mail NAME TEXT`, `/friend NAME`, `/send NAME FILE`, `/accept`, `/decline`,
 `/ranks`, `/storage` (how much you use), `/pickup` (clear away something you put down), `/invite` (copy this world's
 address), `/home`, `/start`, `/go HOME`,
-`/knock HOME`, `/letin NAME`, `/pay NAME COINS`, `/photo`, `/wave`, `/dance`, `/sit`, `/cheer`, `/laugh`, `/love`, `/wonder`, `/sleep`, `/page HOME` (read its page), `/wear` (put on the theme or
+`/knock HOME`, `/letin NAME`, `/pay NAME COINS`, `/trade NAME`, `/buy THING`, `/top`, `/contest`, `/photo`, `/wave`, `/dance`, `/sit`, `/cheer`, `/laugh`, `/love`, `/wonder`, `/sleep`, `/page HOME` (read its page), `/wear` (put on the theme or
 cursor you just took).
 
 At home: `/room NAME`, `/stairs up` or `down`, `/undoor`, `/guest NAME`,
@@ -76,7 +78,7 @@ Admins: `/door ROOM`, `/undoor`, `/rooms`, `/portal ADDRESS LABEL`, `/unportal`,
 `/helper NAME`, `/kick NAME`, `/ban NAME`, `/unban KEY`, `/bans`.
 
 Owner: all of these, and `/admin NAME`, `/rank`, `/name NAME`, `/homes`, `/homelist`,
-`/unhome NAME`, `/endless`, `/storage` (who may keep files, and how much), `/recent`, `/daily`, `/coins`, `/update`, `/drops` (let everyone drop files, not just where they may
+`/unhome NAME`, `/endless`, `/storage` (who may keep files, and how much), `/recent`, `/daily`, `/coins`, `/price`, `/contest`, `/update`, `/drops` (let everyone drop files, not just where they may
 build). Item kinds: key, flower, gem, star, cup,
 book, disk, coin.
 
@@ -384,6 +386,37 @@ window, with what came or went beside it for a moment. `/coins` says it too, als
 | `/coins NAME`, `/coins list` | what someone has, and who has the most |
 
 It is written down in `/log`. At the server it works without the `/`.
+
+**Trading.** Click someone and choose "Trade...", or `/trade NAME`. When they say yes the same way, a table opens for
+both: put up coins, what you caught, dug up and grew, and items from this world. Left and Right change how many.
+Nothing changes hands until both have pressed Enter on "Agree" for the same table; any change takes both agreements
+back. Esc, walking into another room or leaving ends it with nothing lost.
+
+**Things to wear and ride.** The wardrobe (Tab) has three more rows: special hats, outfits, and coats for your pet.
+You can try each on; Enter buys it, for this world. A **bike** (`/buy bike`, then **R**) is twice as fast outdoors, and
+with a **boat** (`/buy boat`) you just walk onto water. What you bought in one world you have there only: each
+world counts its own coins.
+
+**The owner's own shop.** `/price` lists what the world itself sells. The owner says what each costs, and can make
+a thing rare:
+
+| | |
+|---|---|
+| `/price crown 300` | what a hat, an outfit, a coat, the bike or the boat costs; 0 makes it free |
+| `/price Sofa 40` | furniture that comes with Dialtone can cost coins too; **P** in the furniture window does the same |
+| `/price halo 500 3` | only 3 can ever be bought |
+
+What the world sells is paid to nobody: those coins are gone. The owner has everything without paying.
+
+**Contests.** The owner can hold one at a time. The first gets the prize, the second half of it, the third a quarter.
+
+| | |
+|---|---|
+| `/contest fish 10 100` | for 10 minutes: whoever catches the biggest fish wins 100 coins |
+| `/contest race 100` | typed where the finish is: a flag stands there. Then walk to the start, wait for the others to stand by you, and type `/contest go`. A race is run on foot |
+| `/contest stop` | call it off; nobody is paid |
+
+**T**, or `/top`, shows who has the most coins, caught the biggest fish and won the most games.
 
 **To sell furniture you made**, bring it into the world (U, "My own"), then choose it under "This world" and press **P**
 for its price. From then on others have to buy it once before they can put it down, as often as they like. 0 makes it
@@ -799,7 +832,10 @@ saves PNG in Pictures. "Background" puts the picture on your desktop.
 In Look & Settings > Extras. Drag one by its title.
 
 - **Sticky notes:** right-click the desktop > New sticky note. Each is a text file in
-  `Dialtone/Notes`; one you take off moves to `Old` in there.
+  `Dialtone/Notes`; one you take off moves to `Old` in there. The **bell** at its top makes it
+  remind you: each click is a later time (10 and 30 minutes, 1, 3 and 8 hours, a day), and once more turns
+  it off. When the time comes a notice pops up with the note's first line, and the note says "Reminder!"
+  until you click it.
 - **Weather** for a town you type. It asks [Open-Meteo](https://open-meteo.com), which then
   sees that town and your internet address. Until you type one, nothing is sent.
 - **Music:** plays what is in your Music folder.
@@ -836,6 +872,22 @@ Look & Settings > Screen > Seeing.
 - **Night light:** warmer colours, always or only in the evening, from and until when you say. It can't change the
   colours in a window for testing.
 - **Magnifier:** goes with the pointer. Windows and `+` makes it larger, Windows and `-` smaller and then away.
+
+### The login screen
+
+Dialtone has a login screen of its own, for computers that use **LightDM** to log in. It shows who can log in,
+asks for the password, and lets you choose the desktop with F1. LightDM checks the password; the screen never keeps it.
+
+`dtgreet --try` shows it in a window, to look at. To use it:
+
+```
+sudo dtgreet --on
+```
+
+and it is there from the next start. `sudo dtgreet --off` gives back the one you had. If your computer logs in
+with something else (GDM, SDDM), `--on` says so and changes nothing.
+
+If it should ever not come up: press Ctrl+Alt+F3, log in there, and type `sudo dtgreet --off`.
 
 ### Screensaver and lock
 
@@ -1001,6 +1053,28 @@ What the panel does already, such as other programs' network icons, is off to be
 **Print Screen** takes all of it, **Alt+Print Screen** the window you are in, and
 **Shift+Print Screen** lets you draw round a part (Esc for nothing). They go to
 `Pictures/Screenshots`, and can be pasted right away. Click the notice to open the folder.
+
+### Videos
+
+Videos open in Dialtone's own player, unless you choose another in Look & Settings > Apps. It needs `ffmpeg`,
+which most systems have; without it the window says so.
+
+Space pauses, Left and Right go 5 seconds back and on (with Shift, a minute), Up and Down or the wheel change the
+sound, M silences it, F or a double click fills the screen, N and P go to the next and the one before of the
+same folder.
+
+It is a simple player: no subtitles, and a very large video can stutter on a slow machine. For those, a program
+like mpv or VLC does more.
+
+### PDFs and documents
+
+PDFs open in Dialtone's own viewer, unless you choose another in Look & Settings > Apps. Its pages are drawn by `poppler`
+(`pdftoppm`), or `mutool` if that is there instead.
+
+Space and PgDn go on, the arrows and the wheel move, + and - change the size, Ctrl+F finds words, G goes to a
+page, Ctrl+C copies the words of the page.
+
+It also shows the words of `.docx` and `.odt` files, without their looks: no fonts, tables or pictures.
 
 ### Videos of the screen
 

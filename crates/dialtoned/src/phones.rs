@@ -223,7 +223,7 @@ impl State {
         let id = self.next_id;
         self.next_id += 1;
         let (x, y) = NOWHERE;
-        let player = Player { id, name: name.clone(), key: key.clone(), x, y, look: Look::default(), held: None, sprite: None, bot: 0, badge: self.badge(&key), away: true, phone: true, pose: 0 };
+        let player = Player { id, name: name.clone(), key: key.clone(), x, y, look: Look::default(), held: None, sprite: None, bot: 0, badge: self.badge(&key), away: true, phone: true, pose: 0, ride: false };
         let (raw, rx) = channel::<String>();
         let waiting = Arc::new(AtomicUsize::new(0));
         let tx = Queue { tx: raw, waiting: waiting.clone() };

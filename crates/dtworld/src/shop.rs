@@ -42,6 +42,8 @@ impl App {
                 }
                 (self.shop.coins, self.shop.known) = (coins, true);
             }
+            News::Wear { prices, have } => self.wear_msg(prices, have),
+            News::Top { coins, fish, wins } => self.top_msg(coins, fish, wins),
             News::Goods { piece, whose, mut goods } => {
                 goods.truncate(proto::furniture::MADE_MAX);
                 for g in &mut goods {

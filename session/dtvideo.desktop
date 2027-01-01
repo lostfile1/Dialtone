@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=Dialtone Video Player
+Exec=dtvideo %f
+Icon=video-x-generic
+Type=Application
+NoDisplay=true
+MimeType=video/mp4;video/x-matroska;video/webm;video/x-msvideo;video/quicktime;video/mpeg;video/ogg;

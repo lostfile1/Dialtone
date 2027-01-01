@@ -49,6 +49,10 @@ impl Homes {
 }
 
 impl Session {
+    /// Can we go onto such a tile? Water takes a boat.
+    pub fn goes(&self, t: u8) -> bool {
+        walkable(t) || (t == T_WATER && self.boat)
+    }
     /// The tile at a place, or None where there is nothing, or nothing yet.
     pub fn tile(&self, x: i32, y: i32) -> Option<u8> {
         if let Some(l) = &self.land {

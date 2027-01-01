@@ -12,7 +12,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 pub const CONSOLE: &str = "console";
 
 /// What makes sense without standing anywhere.
-pub const WORKS: [&str; 41] = ["coins", "daily", "club", "storage", "phones", "channel", "rollback", "recent", "update", "rank", "ranks", "admin", "admins", "homelist", "unhome", "who", "say", "rooms", "name", "homes", "drops", "builder", "builders", "helper", "helpers", "voices", "backup", "backups", "mute", "unmute", "mutes", "kick", "ban", "unban", "bans", "newcomers", "log", "time", "weather", "bots", "help"];
+pub const WORKS: [&str; 44] = ["coins", "price", "contest", "top", "daily", "club", "storage", "phones", "channel", "rollback", "recent", "update", "rank", "ranks", "admin", "admins", "homelist", "unhome", "who", "say", "rooms", "name", "homes", "drops", "builder", "builders", "helper", "helpers", "voices", "backup", "backups", "mute", "unmute", "mutes", "kick", "ban", "unban", "bans", "newcomers", "log", "time", "weather", "bots", "help"];
 
 impl State {
     /// Do what a line says and give back what a person would have read.
@@ -44,6 +44,8 @@ impl State {
                     "storage                  who may keep files here, and how much",
                     "daily on, off, now       a letter to the owner about each day; daily shows today so far",
                     "coins give NAME 50       hand out coins; also take, list, or a NAME to see what they have",
+                    "price THING COINS        what furniture, hats, the bike and the boat cost; price lists them",
+                    "contest fish 10 100      a fishing contest of 10 minutes for 100 coins; contest stop; top",
                     "recent                   show people who come in what was said lately, or not",
                     "update                   look for a newer version and put it in",
                     "name TEXT                call the world something else",
@@ -70,7 +72,7 @@ impl State {
         let (raw, rx) = channel();
         let id = self.next_id;
         self.next_id += 1;
-        let player = Player { id, name: "The console".into(), key: CONSOLE.into(), x: 0, y: 0, look: Look::default(), held: None, sprite: None, bot: 0, badge: None, away: false, phone: false, pose: 0 };
+        let player = Player { id, name: "The console".into(), key: CONSOLE.into(), x: 0, y: 0, look: Look::default(), held: None, sprite: None, bot: 0, badge: None, away: false, phone: false, pose: 0, ride: false };
         self.clients.insert(id, Client { ver: PROTO, ..Client::unseen(Queue { tx: raw, waiting: Arc::default() }, player) });
         command(self, id, true, &format!("{verb} {rest}"));
         self.clients.remove(&id);

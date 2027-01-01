@@ -3,13 +3,17 @@
 
 use super::*;
 use proto::shop::{worth, Ask, Good, News, DAILY, PRICE_MAX};
+use proto::wear;
 
 /// purses kept; an empty one needs no place
 const PURSES_MAX: usize = 20_000;
 
 #[derive(Serialize, Deserialize, Clone, Default)]
 pub struct Purse {
-    coins: u64,
+    pub(super) coins: u64,
+    /// games won, for the best of the world
+    #[serde(default)]
+    wins: u32,
     /// what games brought, and on which day
     #[serde(default)]
     played: (u64, u32),
@@ -118,7 +122,7 @@ impl State {
         }
     }
     /// Now, or when they come back.
-    fn tell_of_coins(&mut self, key: &str, text: String) {
+    pub fn tell_of_coins(&mut self, key: &str, text: String) {
         let there = self.here_as(key);
         if there.is_empty() {
             let p = self.purse(key);
@@ -130,13 +134,13 @@ impl State {
             self.info(t, &text);
         }
     }
-    fn show_purse(&self, id: u32) {
+    pub fn show_purse(&self, id: u32) {
         let c = &self.clients[&id];
         if c.ver >= 13 {
             self.tell(id, &S2C::Shop { news: News::Purse { coins: self.world.purses.get(&c.player.key).map_or(0, |p| p.coins) } });
         }
     }
-    fn purse(&mut self, key: &str) -> &mut Purse {
+    pub fn purse(&mut self, key: &str) -> &mut Purse {
         self.dirty = true;
         let all = &mut self.world.purses;
         if !all.contains_key(key) && all.len() >= PURSES_MAX {
@@ -150,7 +154,7 @@ impl State {
     fn here_as(&self, key: &str) -> Vec<u32> {
         self.clients.values().filter(|c| c.player.key == key && c.phone.is_none()).map(|c| c.player.id).collect()
     }
-    fn paid(&mut self, key: &str, n: u64) {
+    pub fn paid(&mut self, key: &str, n: u64) {
         let p = self.purse(key);
         p.coins = p.coins.saturating_add(n);
         for id in self.here_as(key) {
@@ -165,6 +169,7 @@ impl State {
         if p.played.0 != day {
             p.played = (day, 0);
         }
+        p.wins = p.wins.saturating_add(1);
         let n = n.min(DAILY.saturating_sub(p.played.1));
         p.played.1 += n;
         if n > 0 {
@@ -183,18 +188,142 @@ impl State {
             self.info(id, &format!("While you were out: {t}"));
         }
         self.show_purse(id);
+        self.show_wear(Some(id));
+        self.show_contest(Some(id));
     }
 
     /// May they put this piece down? What is for sale has to be bought.
     pub fn has_piece(&self, key: &str, kind: &str) -> bool {
-        self.made.get(kind).is_none_or(|m| m.price == 0 || m.by == key || self.world.purses.get(key).is_some_and(|p| p.bought.iter().any(|b| b == kind)))
+        let bought = || self.world.purses.get(key).is_some_and(|p| p.bought.iter().any(|b| b == kind));
+        match self.made.get(kind) {
+            Some(m) => m.price == 0 || m.by == key || bought(),
+            // what the world itself sells
+            None => self.price_of(kind) == 0 || self.is_owner(key) || bought(),
+        }
+    }
+    /// The same for what is worn and ridden.
+    pub fn has_wear(&self, key: &str, kind: &str) -> bool {
+        self.has_piece(key, kind)
+    }
+    /// What something costs here; nothing if it is free.
+    pub fn price_of(&self, kind: &str) -> u32 {
+        match self.made.get(kind) {
+            Some(m) => m.price,
+            None => self.world.prices.get(kind).copied().unwrap_or_else(|| wear::all().iter().find(|w| w.0 == kind).map_or(0, |w| w.2)),
+        }
+    }
+    /// A look without what they haven't got here.
+    pub fn fit_look(&self, key: &str, mut l: Look) -> Look {
+        for (what, n) in [("hat", &mut l.fancy), ("outfit", &mut l.outfit), ("shine", &mut l.shine)] {
+            if *n > 0 && !self.has_wear(key, &wear::kind(what, *n)) {
+                *n = 0;
+            }
+        }
+        l
+    }
+    /// What there is to wear and ride, to one or to everyone.
+    pub fn show_wear(&self, id: Option<u32>) {
+        let all = wear::all();
+        for c in self.clients.values().filter(|c| c.ver >= 14 && id.is_none_or(|i| i == c.player.id) && c.phone.is_none() && c.player.key != console::CONSOLE) {
+            let prices = all.iter().map(|w| (w.0.clone(), self.price_of(&w.0), self.world.stock.get(&w.0).copied())).collect();
+            let have = all.iter().filter(|w| self.has_wear(&c.player.key, &w.0)).map(|w| w.0.clone()).collect();
+            self.tell(c.player.id, &S2C::Shop { news: News::Wear { prices, have } });
+        }
+    }
+    /// What a word names that the world sells: a piece, or something to wear.
+    fn sold_kind(&self, text: &str) -> Option<(String, String)> {
+        let t = text.trim().to_lowercase();
+        if let Some(w) = wear::all().into_iter().find(|w| w.0 == t || w.1 == t) {
+            return Some((w.0, w.1));
+        }
+        proto::furniture::BUILTIN.iter().find(|b| b.0 == t || b.1.to_lowercase() == t).map(|b| (b.0.to_string(), b.1.to_string()))
+            .or_else(|| self.made.iter().find(|(k, m)| **k == t || m.made.def.name.to_lowercase() == t).map(|(k, m)| (k.clone(), m.made.def.name.clone())))
+    }
+    /// `/price`: what the world itself sells, and for how much.
+    pub fn price_command(&mut self, id: u32, rest: &str) {
+        const HOW: &str = "/price THING COINS (0 makes it free)  /price THING COINS 5 (only 5 to be had; a thing is a piece of furniture, crown, halo, suit, bike, boat and so on)  /price (what costs something)";
+        if rest.is_empty() {
+            let mut l: Vec<String> = wear::all().iter().map(|w| (w.1.clone(), w.0.clone())).chain(self.world.prices.keys().filter(|k| !k.contains(':')).filter_map(|k| Some((builtin(k)?.name, k.clone())))).map(|(n, k)| {
+                let left = self.world.stock.get(&k).map(|n| format!(", {n} left")).unwrap_or_default();
+                match self.price_of(&k) { 0 => format!("{n}: free{left}"), p => format!("{n}: {p}{left}") }
+            }).collect();
+            l.sort();
+            self.info(id, &l.join(", "));
+            return self.info(id, HOW);
+        }
+        // the name may be several words; the numbers come last
+        let words: Vec<&str> = rest.split_whitespace().collect();
+        let nums: Vec<u32> = words.iter().rev().map_while(|w| w.parse::<u32>().ok()).collect();
+        let name = words[..words.len() - nums.len()].join(" ");
+        let (coins_n, left) = match nums[..] { [c] => (c, None), [l, c] => (c, Some(l)), _ => return self.info(id, HOW) };
+        let Some((kind, what)) = self.sold_kind(&name) else { return self.info(id, &format!("Nothing here is called {name}. {HOW}")) };
+        self.price_set(id, kind, what, coins_n, left);
+    }
+    fn price_set(&mut self, id: u32, kind: String, what: String, coins_n: u32, left: Option<u32>) {
+        if let Some(m) = self.made.get(&kind) {
+            if !self.is_owner(&m.by) {
+                return self.info(id, "Someone else made that; what it costs is up to them.");
+            }
+            self.made.get_mut(&kind).unwrap().price = coins_n.min(PRICE_MAX);
+            let _ = self.keep_made(&kind);
+        } else {
+            self.world.prices.insert(kind.clone(), coins_n.min(PRICE_MAX));
+        }
+        match left {
+            Some(n) => { self.world.stock.insert(kind.clone(), n); }
+            None => { self.world.stock.remove(&kind); }
+        }
+        self.save();
+        let me = self.clients[&id].player.name.clone();
+        let cost = if coins_n == 0 { "is free".to_string() } else { format!("costs {}", coins(coins_n.min(PRICE_MAX) as u64)) };
+        let rare = left.map(|n| format!(", and only {n} can be had")).unwrap_or_default();
+        self.note(&me, format!("set a price: {what} {cost}{rare}"));
+        self.info(id, &format!("The {what} {cost} now{rare}. The owner has everything without paying."));
+        self.show_goods();
+        self.show_wear(None);
+        self.refit_looks();
+    }
+    /// After prices changed: nobody wears what they would have to buy.
+    fn refit_looks(&mut self) {
+        let off: Vec<(u32, Look)> = self.clients.values().filter_map(|c| { let l = self.fit_look(&c.player.key, c.player.look); (l != c.player.look).then_some((c.player.id, l)) }).collect();
+        for (id, look) in off {
+            let c = self.clients.get_mut(&id).unwrap();
+            c.player.look = look;
+            let (room, sprite) = (c.room.clone(), c.player.sprite.clone());
+            self.cast(&room, &S2C::Look { id, look, sprite });
+        }
+    }
+    /// The best of this world, in words and as a list.
+    pub fn top(&self) -> (Vec<(String, u64)>, Vec<(String, String, u32)>, Vec<(String, u32)>) {
+        let name = |k: &str| self.whom(&format!("#{k}")).map_or_else(|_| format!("#{}", tag(k)), |w| w.1);
+        let mut c: Vec<(&String, u64)> = self.world.purses.iter().filter(|p| p.1.coins > 0).map(|p| (p.0, p.1.coins)).collect();
+        c.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+        let mut w: Vec<(&String, u32)> = self.world.purses.iter().filter(|p| p.1.wins > 0).map(|p| (p.0, p.1.wins)).collect();
+        w.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+        let mut f = self.biggest_fish();
+        f.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
+        (c.iter().take(5).map(|x| (name(x.0), x.1)).collect(), f.iter().take(5).map(|x| (name(&x.0), x.1.clone(), x.2)).collect(), w.iter().take(5).map(|x| (name(x.0), x.1)).collect())
+    }
+    pub fn top_command(&self, id: u32) {
+        let (c, f, w) = self.top();
+        let or = |v: Vec<String>| if v.is_empty() { "nobody yet".to_string() } else { v.join(", ") };
+        self.info(id, &format!("Most coins: {}", or(c.iter().map(|x| format!("{} {}", x.0, x.1)).collect())));
+        self.info(id, &format!("Biggest fish: {}", or(f.iter().map(|x| format!("{} ({}, {} cm)", x.0, x.1.to_lowercase(), x.2)).collect())));
+        self.info(id, &format!("Most games won: {}", or(w.iter().map(|x| format!("{} {}", x.0, x.1)).collect())));
     }
     /// The same picture under another name would get round the price.
     pub fn copies(&self, key: &str, made: &Made) -> bool {
         self.made.values().any(|m| m.price > 0 && m.by != key && m.made.pixels == made.pixels)
     }
     fn goods(&self, key: &str, by: Option<&str>) -> Vec<Good> {
-        let mut v: Vec<Good> = self.made.iter().filter(|(_, m)| m.price > 0 && by.is_none_or(|b| b == m.by)).map(|(k, m)| Good { kind: k.clone(), name: m.made.def.name.clone(), by: m.by_name.clone(), price: m.price, sold: m.sold, mine: m.by == key, have: m.by != key && self.has_piece(key, k) }).collect();
+        let stock = |k: &str| self.world.stock.get(k).copied();
+        let mut v: Vec<Good> = self.made.iter().filter(|(_, m)| m.price > 0 && by.is_none_or(|b| b == m.by)).map(|(k, m)| Good { kind: k.clone(), name: m.made.def.name.clone(), by: m.by_name.clone(), price: m.price, sold: m.sold, mine: m.by == key, have: m.by != key && self.has_piece(key, k), left: stock(k) }).collect();
+        // and what the world itself asks coins for, at any counter of its owner's and outside
+        if by.is_none_or(|b| self.is_owner(b)) {
+            let world = clean_nick(&self.world.name);
+            let mine = self.is_owner(key);
+            v.extend(self.world.prices.iter().filter(|p| *p.1 > 0 && !p.0.contains(':')).filter_map(|(k, p)| Some(Good { kind: k.clone(), name: builtin(k)?.name, by: world.clone(), price: *p, sold: 0, mine, have: !mine && self.has_piece(key, k), left: stock(k) })));
+        }
         v.sort_by(|a, b| (a.name.to_lowercase(), &a.kind).cmp(&(b.name.to_lowercase(), &b.kind)));
         v
     }
@@ -224,6 +353,15 @@ impl State {
                 self.tell(id, &S2C::Shop { news: News::Goods { piece, whose: whose.map_or(String::new(), |w| w.1), goods } });
             }
             Ask::Price { kind, coins: n } => {
+                if !self.made.contains_key(&kind) && (builtin(&kind).is_some() || wear::name(&kind).is_some()) {
+                    // what the world sells is up to its owner
+                    if !self.is_owner(&key) {
+                        return self.info(id, "Only the world's owner can say what that costs.");
+                    }
+                    let what = builtin(&kind).map(|d| d.name).or_else(|| wear::name(&kind)).unwrap_or_default();
+                    let left = self.world.stock.get(&kind).copied();
+                    return self.price_set(id, kind, what, n, left);
+                }
                 let Some(m) = self.made.get_mut(&kind) else { return };
                 if m.by != key {
                     return self.info(id, "Only whoever made it can say what it costs.");
@@ -237,10 +375,19 @@ impl State {
                 self.show_goods();
             }
             Ask::Buy { kind } => {
-                let Some(m) = self.made.get(&kind) else { return self.info(id, "That isn't for sale any more.") };
-                let (price, by, what) = (m.price as u64, m.by.clone(), m.made.def.name.clone());
+                let worn = wear::name(&kind);
+                let (price, by, what) = match self.made.get(&kind) {
+                    Some(m) => (m.price as u64, Some(m.by.clone()), m.made.def.name.clone()),
+                    None => match builtin(&kind).map(|d| d.name).or_else(|| worn.clone()) {
+                        Some(what) => (self.price_of(&kind) as u64, None, what),
+                        None => return self.info(id, "That isn't for sale any more."),
+                    },
+                };
                 if self.has_piece(&key, &kind) {
-                    return self.info(id, &format!("You can use {what} already: press U."));
+                    return self.info(id, &if worn.is_some() { format!("You have the {what} already.") } else { format!("You can use {what} already: press U.") });
+                }
+                if self.world.stock.get(&kind) == Some(&0) {
+                    return self.info(id, &format!("{what} is sold out."));
                 }
                 let p = self.purse(&key);
                 if p.coins < price {
@@ -250,11 +397,23 @@ impl State {
                 p.coins -= price;
                 p.bought.push(kind.clone());
                 self.show_purse(id);
-                self.made.get_mut(&kind).unwrap().sold += 1;
-                let _ = self.keep_made(&kind);
-                self.paid(&by, price);
-                self.tell_of_coins(&by, format!("{name} bought your {what} for {}.", coins(price)));
-                self.info(id, &format!("{what} is yours, to put down as often as you like: press U, then \"This world\"."));
+                if let Some(n) = self.world.stock.get_mut(&kind) {
+                    *n -= 1;
+                }
+                // what the world sells is paid to nobody
+                if let Some(by) = by {
+                    self.made.get_mut(&kind).unwrap().sold += 1;
+                    let _ = self.keep_made(&kind);
+                    self.paid(&by, price);
+                    self.tell_of_coins(&by, format!("{name} bought your {what} for {}.", coins(price)));
+                }
+                self.info(id, &match kind.as_str() {
+                    wear::BIKE => "The bike is yours. G gets on and off it, outdoors.".to_string(),
+                    wear::BOAT => "The boat is yours. Walk onto water and you are in it.".to_string(),
+                    _ if worn.is_some() => format!("The {what} is yours: Tab opens the wardrobe."),
+                    _ => format!("{what} is yours, to put down as often as you like: press U."),
+                });
+                self.show_wear(None);
                 self.show_goods();
             }
             Ask::Pay { to, coins: n } => {
@@ -270,6 +429,10 @@ impl State {
                 self.paid(&them.key, n);
                 self.info(id, &format!("You gave {} {}.", them.name, coins(n)));
                 self.info(to, &format!("{name} gave you {}.", coins(n)));
+            }
+            Ask::Top => {
+                let (coins, fish, wins) = self.top();
+                self.tell(id, &S2C::Shop { news: News::Top { coins, fish, wins } });
             }
             Ask::Sell { what, n } => {
                 let Some(each) = worth(what) else { return self.info(id, "Seeds are for planting.") };

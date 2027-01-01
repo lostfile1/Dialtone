@@ -443,6 +443,39 @@ impl App {
                 }
             }
         }
+        // clothes that cost something go over one's own
+        if look.outfit > 0 {
+            let (bx, bw) = if side { (10, 12) } else { (9, 14) };
+            let mid = bx + bw / 2;
+            match look.outfit {
+                1 => {
+                    f(0x2c3048, bx, 11, bw, 10);
+                    f(0xf4f0e8, mid - 2, 11, 4, 5);
+                    f(0xc03040, mid - 1, 12, 2, 6);
+                }
+                2 => {
+                    f(0xa8b0bc, bx, 11, bw, 10);
+                    f(0xd8dce4, bx + 2, 12, 4, 3);
+                    f(0x7c8494, bx, 16, bw, 1);
+                    f(0x7c8494, bx - 1, 10, 4, 3);
+                    f(0x7c8494, bx + bw - 3, 10, 4, 3);
+                }
+                3 => {
+                    f(0xf0f0f0, bx, 11, bw, 10);
+                    f(0x4080e0, mid - 3, 13, 6, 4);
+                    f(0xe04040, mid - 1, 14, 2, 2);
+                    f(0xf2a020, bx, 19, bw, 2);
+                }
+                _ => {
+                    f(0x6a3a8c, bx, 11, bw, 10);
+                    if !down {
+                        f(pal::DARK, bx - 1, 21, bw + 2, 7);
+                        f(0x6a3a8c, bx, 21, bw, 6);
+                    }
+                    f(0xf2c230, mid - 1, 11, 2, if down { 10 } else { 16 });
+                }
+            }
+        }
         // head
         f(pal::DARK, 9, -2, 14, 13);
         f(skin, 10, -1, 12, 11);
@@ -479,7 +512,53 @@ impl App {
                 }
             }
         }
-        match look.hat {
+        match look.fancy {
+            // a crown
+            1 => {
+                f(pal::DARK, 9, -6, 14, 6);
+                for k in 0..3 {
+                    f(pal::DARK, 9 + k * 5, -10, 4, 5);
+                    f(0xf2c230, 10 + k * 5, -9, 2, 4);
+                }
+                f(0xf2c230, 10, -5, 12, 4);
+                f(0xfff0a0, 10, -5, 12, 1);
+                f(0xd03040, 15, -4, 2, 2);
+            }
+            // a halo
+            2 => {
+                f(0xc89a18, 9, -10, 14, 4);
+                f(0xf8e070, 10, -9, 12, 2);
+                f(0xfff8c0, 11, -9, 10, 1);
+            }
+            // a pirate's
+            3 => {
+                f(0x1c1a18, 5, -4, 22, 4);
+                f(0x1c1a18, 8, -10, 16, 7);
+                f(0xfaf8f0, 14, -8, 4, 3);
+                f(0x1c1a18, 15, -7, 2, 1);
+                f(0xc8a860, 5, -2, 22, 1);
+            }
+            // a helmet for space
+            4 => {
+                f(0x8090a0, 7, -4, 18, 16);
+                f(0xd8e8f4, 8, -3, 16, 3);
+                f(0xd8e8f4, 8, 0, 2, 11);
+                f(0xd8e8f4, 22, 0, 2, 11);
+                f(0xf0f0f0, 8, 10, 16, 2);
+                f(0x8090a0, 15, -8, 2, 4);
+                f(0xe04040, 14, -10, 4, 3);
+            }
+            // headphones
+            5 => {
+                f(0x2c2834, 9, -3, 14, 2);
+                for x in [6, 22] {
+                    f(0x2c2834, x, 0, 4, 8);
+                    f(0xe0488c, x + 1, 2, 2, 4);
+                }
+            }
+            _ => {}
+        }
+        match if look.fancy > 0 { 0 } else { look.hat } {
             1 => {
                 f(pal::DARK, 9, -4, 14, 5);
                 f(pal::HOT, 10, -3, 12, 3);
@@ -575,7 +654,7 @@ impl App {
         let (ui, b) = (&self.ui, self.buf);
         let ch = ui.ch as i32;
         let rh = ch + 10;
-        let (x, y) = self.dialog(470, 9 * rh + 2 * ch + 60, "Wardrobe");
+        let (x, y) = self.dialog(540, 12 * rh + 2 * ch + 60, "Wardrobe");
         ui.bevel(b, x + 14, y + 6, 76, 76, false, 0x3c9a44);
         self.draw_avatar(x + 36, y + 34, self.look, self.sprite.as_deref(), &self.me, 0, 0, 0);
         let l = self.look;
@@ -590,17 +669,18 @@ impl App {
             let big: Vec<u32> = (0..48 * 36).map(|p| { let c = px[p / 48 / 3 * 16 + p % 48 / 3]; if c >> 24 > 0 { c & 0xffffff } else { face } }).collect();
             ui.picture(b, x + 28, y + 97, 48, &big);
         }
-        let rows: [(&str, &str); 9] = [("Skin", &skin), ("Hair", HAIR_NAMES[l.hair as usize]), ("Hair colour", DYE_NAMES[l.hair_col as usize]), ("Shirt", shirt), ("Trousers", DYE_NAMES[l.pants as usize]), ("Hat", HAT_NAMES[l.hat as usize]), ("Pet", &pet), ("Its coat", dtui::COATS[l.coat as usize].0), ("Own picture", pic)];
+        let worn = [self.worn_row(0), self.worn_row(1), self.worn_row(2)];
+        let rows: [(&str, &str); 12] = [("Skin", &skin), ("Hair", HAIR_NAMES[l.hair as usize]), ("Hair colour", DYE_NAMES[l.hair_col as usize]), ("Shirt", shirt), ("Trousers", DYE_NAMES[l.pants as usize]), ("Hat", HAT_NAMES[l.hat as usize]), ("Pet", &pet), ("Its coat", dtui::COATS[l.coat as usize].0), ("Own picture", pic), (fair::WORN[0].0, &worn[0]), (fair::WORN[1].0, &worn[1]), (fair::WORN[2].0, &worn[2])];
         for (i, (name, val)) in rows.iter().enumerate() {
             let ry = y + 4 + i as i32 * rh;
             let (fg, bg) = if i == row { (pal::WHITE, ui.theme.title) } else { (pal::BLACK, pal::FACE) };
-            ui.fill(b, bg, x + 104, ry, 352, rh - 2);
+            ui.fill(b, bg, x + 104, ry, 422, rh - 2);
             ui.text(b, x + 110, ry + 4, fg, bg, name);
-            ui.text(b, x + 110 + 13 * ui.cw as i32, ry + 4, fg, bg, &format!("< {val} >"));
+            ui.text(b, x + 110 + 19 * ui.cw as i32, ry + 4, fg, bg, &dtui::Ui::cut(&format!("< {val} >"), ((416 - 19 * ui.cw as i32) / ui.cw as i32).max(8) as usize));
         }
-        ui.text(b, x + 14, y + 9 * rh + 14, pal::SHADE, pal::FACE, "Up/Down: choose  Left/Right: change  Esc: done");
+        ui.text(b, x + 14, y + 12 * rh + 14, pal::SHADE, pal::FACE, "Left/Right: change   Enter: buy   Esc: done");
         let note = if self.picture_error.is_empty() { "Own picture: a 16x16 ~/Dialtone/avatar.png".to_string() } else { self.picture_error.clone() };
-        ui.text(b, x + 14, y + 7 * rh + 16 + ch, pal::SHADE, pal::FACE, &dtui::Ui::cut(&note, (442 / ui.cw as i32) as usize));
+        ui.text(b, x + 14, y + 12 * rh + 16 + ch, pal::SHADE, pal::FACE, &dtui::Ui::cut(&note, (512 / ui.cw as i32) as usize));
     }
 
     fn draw_list(&self) {
@@ -740,7 +820,9 @@ impl App {
             let dir = if matches!(pose, 1 | 4) { 0 } else { dir };
             // on a chair one sits already
             let pose = if pose == 3 && self.seated(s, p.x, p.y) { 0 } else { pose };
-            self.draw_avatar(x, y, p.look, p.sprite.as_deref(), &p.key, dir, leg, pose);
+            let afloat = s.tile(p.x, p.y) == Some(T_WATER);
+            self.draw_avatar(x, y, p.look, p.sprite.as_deref(), &p.key, dir, if afloat || p.ride { 0 } else { leg }, pose);
+            self.draw_ride(s, p, x, y, dir);
             if !behind {
                 self.draw_pet(s, p, cx, cy);
             }
@@ -761,6 +843,7 @@ impl App {
             self.draw_notes(jx * TS - cx, (jy - 1) * TS - cy);
         }
         self.draw_sky(s, cx, cy);
+        self.draw_flag(s, cx, cy);
         self.draw_lines(s, cx, cy);
         // names last, so no wardrobe hides them
         for p in people {
@@ -841,6 +924,7 @@ impl App {
             ui.text(b, 8, 6, pal::WHITE, pal::DARK, &format!(" {} ", clean_text(&s.room, 44)));
         }
         self.draw_time();
+        self.draw_contest();
         // one line under the world: the latest news for a moment, else hints
         ui.bevel(b, 0, mh, w, h - mh, true, pal::FACE);
         let per = ((w - 20) / ui.cw as i32).max(10) as usize;
@@ -860,9 +944,9 @@ impl App {
                 tools::Tool::Brush => &["Click or drag: paint", "Z: undo", "1-8: tile", "F: furniture", "W: connect", "Right-click: move", "B: stop building"],
             }
         } else if s.can_build {
-            &["Enter: chat", "V: talk", "B: build", "U: furniture", "I: inventory", "Tab: wardrobe", "F: friends", "M: mail", "H: homes", "N: map", "E: explore", "C: finds", "Q: wave, dance, sit", "K: camera"]
+            &["Enter: chat", "V: talk", "B: build", "U: furniture", "I: inventory", "Tab: wardrobe", "F: friends", "M: mail", "H: homes", "N: map", "E: explore", "C: finds", "Q: wave, dance, sit", "K: camera", "R: bike", "T: the best here"]
         } else {
-            &["Enter: chat", "V: talk", "I: inventory", "Tab: wardrobe", "F: friends", "M: mail", "H: homes", "N: map", "E: explore", "C: finds", "Q: wave, dance, sit", "K: camera"]
+            &["Enter: chat", "V: talk", "I: inventory", "Tab: wardrobe", "F: friends", "M: mail", "H: homes", "N: map", "E: explore", "C: finds", "Q: wave, dance, sit", "K: camera", "R: bike", "T: the best here"]
         };
         let near = if s.build || self.furnish.carry.is_some() { None } else if self.shelf_near().is_some() { Some("Space: look at it") } else if self.screen_near().is_some() { Some("Space: the big screen") } else if self.lever_near().is_some() { Some("Space: work it") } else if self.shop_near().is_some() { Some("Space: what is for sale") } else { self.field_here().map(|f| f.1) };
         let wired = if s.build && s.tool == tools::Tool::Wire && self.furnish.carry.is_none() { self.wire_hint() } else { vec![] };

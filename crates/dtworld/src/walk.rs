@@ -119,13 +119,13 @@ impl Held {
         *self = Held::default();
     }
     /// The way to take a step now, if it is time.
-    pub fn step(&mut self, now: Instant) -> Option<dtui::Key> {
+    pub fn step(&mut self, now: Instant, pace: Duration) -> Option<dtui::Key> {
         self.mind(now, Duration::from_millis(12));
         // a key that was let go takes no more steps
         let k = self.keys.iter().rev().find(|h| self.up.is_none_or(|u| u.0 != h.0))?.1.clone();
         let due = self.next.is_none_or(|n| now >= n);
         if due {
-            self.next = Some(now + PACE);
+            self.next = Some(now + pace);
         }
         due.then_some(k)
     }
@@ -181,16 +181,16 @@ mod tests {
         let ms = Duration::from_millis;
         let t = Instant::now();
         let mut h = Held::default();
-        assert!(h.down(1, dtui::Key::Left, t) && h.step(t + ms(150)).is_none());
+        assert!(h.down(1, dtui::Key::Left, t) && h.step(t + ms(150), PACE).is_none());
         // the key says it again: up and down at one time
         h.up(1, t + ms(160));
         assert!(!h.down(1, dtui::Key::Left, t + ms(160)));
-        assert!(matches!(h.step(t + ms(181)), Some(dtui::Key::Left)) && h.step(t + ms(200)).is_none());
+        assert!(matches!(h.step(t + ms(181), PACE), Some(dtui::Key::Left)) && h.step(t + ms(200), PACE).is_none());
         // another one on top, and back to the first
-        assert!(h.down(2, dtui::Key::Up, t + ms(210)) && matches!(h.step(t + ms(400)), Some(dtui::Key::Up)));
+        assert!(h.down(2, dtui::Key::Up, t + ms(210)) && matches!(h.step(t + ms(400), PACE), Some(dtui::Key::Up)));
         h.up(2, t + ms(410));
-        assert!(matches!(h.step(t + ms(510)), Some(dtui::Key::Left)));
+        assert!(matches!(h.step(t + ms(510), PACE), Some(dtui::Key::Left)));
         h.up(1, t + ms(520));
-        assert!(h.step(t + ms(900)).is_none());
+        assert!(h.step(t + ms(900), PACE).is_none());
     }
 }

@@ -1,5 +1,27 @@
 # What's new
 
+## 0.19.0
+
+**In worlds**
+
+- **Trading**: click someone and choose "Trade...". Both put up coins, finds and items, and nothing changes hands
+  until both agree to the same.
+- **The owner's own shop**: `/price` puts a price on the furniture that comes with Dialtone and on everything below,
+  and can make a thing rare: `/price halo 500 3` sells only three.
+- **Special hats, outfits and pet coats** in the wardrobe, bought with coins.
+- **A bike** (R) that is twice as fast, and **a boat** that crosses water.
+- **Contests**: `/contest fish 10 100` for the biggest fish, `/contest race 100` for the first at the flag.
+- **T** shows the best of the world: most coins, biggest fish, most games won.
+
+**On the desktop**
+
+- **A video player**, which needs `ffmpeg`.
+- **A PDF viewer**, which needs `poppler`. It shows the words of .docx and .odt files too.
+- **A login screen** of its own for LightDM: `dtgreet --try` to look at it, `sudo dtgreet --on` to use it.
+- **Sticky notes can remind you**: click the bell at the top of one.
+
+Update the server too for what is new in worlds. Older and newer versions still work together.
+
 ## 0.18.1
 
 - **How many coins you have** stands in the corner of the world window. What comes or goes shows beside it for a moment, and

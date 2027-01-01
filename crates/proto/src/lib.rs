@@ -31,6 +31,9 @@ pub mod pins;
 pub mod ranks;
 pub mod shelf;
 pub mod shop;
+pub mod trade;
+pub mod wear;
+pub mod contest;
 pub mod store;
 pub mod wires;
 pub mod cast;
@@ -78,13 +81,21 @@ pub struct Look {
     pub pet: u8,
     #[serde(default)]
     pub coat: u8,
+    /// what costs coins where one is (wear): a hat in place of the plain
+    /// one, clothes over one's own, and a coat for the pet
+    #[serde(default)]
+    pub fancy: u8,
+    #[serde(default)]
+    pub outfit: u8,
+    #[serde(default)]
+    pub shine: u8,
 }
 pub const PET_KINDS: u8 = 8;
 pub const COAT_COLORS: u8 = 8;
 
 impl Look {
     pub fn clamped(self) -> Look {
-        Look { skin: self.skin % SKINS, hair: self.hair % HAIRS, hair_col: self.hair_col % COLORS, shirt: self.shirt % (COLORS + 1), pants: self.pants % COLORS, hat: self.hat % HATS, pet: self.pet % (PET_KINDS + 1), coat: self.coat % COAT_COLORS }
+        Look { skin: self.skin % SKINS, hair: self.hair % HAIRS, hair_col: self.hair_col % COLORS, shirt: self.shirt % (COLORS + 1), pants: self.pants % COLORS, hat: self.hat % HATS, pet: self.pet % (PET_KINDS + 1), coat: self.coat % COAT_COLORS, fancy: self.fancy % wear::FANCY.len() as u8, outfit: self.outfit % wear::OUTFITS.len() as u8, shine: self.shine % wear::SHINES.len() as u8 }
     }
 }
 
@@ -292,6 +303,9 @@ pub struct Player {
     /// dancing, sitting or asleep: 1 more than its place in EMOTES
     #[serde(default, skip_serializing_if = "nothing")]
     pub pose: u8,
+    /// on a bike
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ride: bool,
 }
 fn nothing(n: &u8) -> bool {
     *n == 0
@@ -355,7 +369,9 @@ pub struct Portal {
 /// 9: building many tiles at once, and what was said before we came.
 /// 10: storage.
 /// 11: pieces that react, channels, screens and building areas.
-pub const PROTO: u32 = 13;
+/// 12: clubs. 13: emotes, marks, coins and shops, pictures on pages.
+/// 14: trading, things to wear and ride for coins, contests, the best of a world.
+pub const PROTO: u32 = 14;
 fn first() -> u32 {
     1
 }
@@ -412,6 +428,9 @@ pub enum C2S {
     /// 1 more than the place in EMOTES, or 0 to stop.
     Emote { what: u8 },
     Shop { ask: shop::Ask },
+    Trade { ask: trade::Ask },
+    /// Get on the bike, or off it.
+    Ride { on: bool },
     /// Which clubs there are. After it, changes come by themselves.
     Clubs,
     /// After a quiet login: what there is for us, since a time.
@@ -731,6 +750,10 @@ pub enum S2C {
     Marked { channel: String, n: u64, marks: Vec<(u8, Vec<String>)> },
     Emote { id: u32, what: u8 },
     Shop { news: shop::News },
+    Trade { news: trade::News },
+    Ride { id: u32, on: bool },
+    /// The contest that is on, or that there is none any more.
+    Contest { now: Option<contest::Now> },
     /// `start`: we may start one
     Clubs { list: Vec<clubs::Card>, start: bool },
     News { inside: bool, given: Vec<String>, missed: Vec<(u64, String)>, soon: Vec<(u64, String)>, named: Vec<(String, Word)> },

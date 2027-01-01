@@ -28,6 +28,7 @@ mod pages;
 mod pins;
 mod shelves;
 mod shop;
+mod fair;
 mod daily;
 mod field;
 mod village;
@@ -322,6 +323,11 @@ struct World {
     phones: phones::Phones,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     purses: BTreeMap<String, shop::Purse>,
+    /// what the world itself asks for things, and how many are left of what is rare
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    prices: BTreeMap<String, u32>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    stock: BTreeMap<String, u32>,
     #[serde(default)]
     day: daily::Day,
     /// from before there were ranks
@@ -589,6 +595,7 @@ struct State {
     dirty: bool,
     codes: phones::Codes,
     casts: casts::Casts,
+    fair: fair::Fair,
     /// what people changed, by their key, to undo
     past: HashMap<String, build::Past>,
     changes: changes::Changes,
@@ -1046,9 +1053,12 @@ impl State {
         }
         let (x, y) = if self.clients[&id].player.away { NOWHERE } else { (x, y) };
         self.leave_table(id);
+        self.end_trade(id, "They went somewhere else.");
         self.line_in(id);
         let old = self.clients[&id].room.clone();
+        let indoors = self.world.rooms[room].at_home;
         let c = self.clients.get_mut(&id).unwrap();
+        c.player.ride &= !indoors;
         c.room = room.to_string();
         (c.pin, c.shelf) = (None, None);
         c.player.x = x;
@@ -1154,7 +1164,7 @@ fn behind(side: (i32, i32)) -> (Room, (i32, i32)) {
 fn new_world() -> World {
     let (w, h) = (40, 30);
     let mut world = World {
-        format: FORMAT, name: "A New World".into(), things: BTreeMap::new(), rooms: BTreeMap::new(), places: BTreeMap::new(), houses: vec![], village: None, closed: vec![], fresh: true, demo: false, owner: None, builders: vec![], ranks: Default::default(), store: Default::default(), areas: vec![], channels: channels::first(), words: 0, phones: Default::default(), purses: BTreeMap::new(), day: Default::default(), clubs: Default::default(), bans: vec![], mail: vec![], scores: vec![], tracks: vec![], retired: HashSet::new(), open_drops: false, homes: false, order: Default::default(), sky: Default::default(), folk: vec![],
+        format: FORMAT, name: "A New World".into(), things: BTreeMap::new(), rooms: BTreeMap::new(), places: BTreeMap::new(), houses: vec![], village: None, closed: vec![], fresh: true, demo: false, owner: None, builders: vec![], ranks: Default::default(), store: Default::default(), areas: vec![], channels: channels::first(), words: 0, phones: Default::default(), purses: BTreeMap::new(), prices: BTreeMap::new(), stock: BTreeMap::new(), day: Default::default(), clubs: Default::default(), bans: vec![], mail: vec![], scores: vec![], tracks: vec![], retired: HashSet::new(), open_drops: false, homes: false, order: Default::default(), sky: Default::default(), folk: vec![],
         tileset: None, w: 0, h: 0, tiles: String::new(), portals: vec![], items: vec![],
     };
     world.rooms.insert(MAIN.into(), Room::new(w, h, default_map(w, h)));
@@ -1486,7 +1496,7 @@ fn main() {
         None => println!("owner:     unclaimed - the first key to log in becomes the owner"),
     }
 
-    let state = Arc::new(Mutex::new(State { world, backup, kicked: HashMap::new(), made: BTreeMap::new(), clients: HashMap::new(), next_id: 1, path: data, ident: ident.clone(), xfers: HashMap::new(), next_xfer: 1, uploads: HashMap::new(), jukes: HashMap::new(), tables: HashMap::new(), club: HashMap::new(), memory: Default::default(), homes: Default::default(), doors: Default::default(), field: Default::default(), homes_max, rooms_each, lights: HashSet::new(), sky_shown: None, max_players, cabs: BTreeMap::new(), shared_max, dirty: false, past: HashMap::new(), changes: Default::default(), storage: Default::default(), codes: Default::default(), casts: Default::default() }));
+    let state = Arc::new(Mutex::new(State { world, backup, kicked: HashMap::new(), made: BTreeMap::new(), clients: HashMap::new(), next_id: 1, path: data, ident: ident.clone(), xfers: HashMap::new(), next_xfer: 1, uploads: HashMap::new(), jukes: HashMap::new(), tables: HashMap::new(), club: HashMap::new(), memory: Default::default(), homes: Default::default(), doors: Default::default(), field: Default::default(), homes_max, rooms_each, lights: HashSet::new(), sky_shown: None, max_players, cabs: BTreeMap::new(), shared_max, dirty: false, past: HashMap::new(), changes: Default::default(), storage: Default::default(), codes: Default::default(), casts: Default::default(), fair: Default::default() }));
     {
         let mut st = state.held();
         st.load_made();
@@ -1555,6 +1565,7 @@ fn main() {
                     st.mind_club();
                     st.mind_buttons();
                     st.mind_casts();
+                    st.mind_contest();
                     st.mind_field(n % 240 == 0);
                 }
                 if n % 40 == 0 {
@@ -1746,7 +1757,7 @@ fn serve(stream: TcpStream, state: Arc<Mutex<State>>, ident: Arc<Identity>, exch
         // who only talks stands nowhere anyone can go, and is told
         // things as the first version was: in words
         let (x, y) = if chat { NOWHERE } else { st.world.rooms[MAIN].spawn_point() };
-        let player = Player { id, name, key: key.clone(), x, y, look: look.clamped(), held: None, sprite: sprite.filter(|s| sprite_ok(s)), bot: bot as u8, badge: st.badge(&key), away: chat, phone: false, pose: 0 };
+        let player = Player { id, name, key: key.clone(), x, y, look: st.fit_look(&key, look.clamped()), held: None, sprite: sprite.filter(|s| sprite_ok(s)), bot: bot as u8, badge: st.badge(&key), away: chat, phone: false, pose: 0, ride: false };
         let mut players = st.people_in(MAIN);
         players.push(player.clone());
         let r = &st.world.rooms[MAIN];
@@ -1881,6 +1892,7 @@ fn serve(stream: TcpStream, state: Arc<Mutex<State>>, ident: Arc<Identity>, exch
 
     let mut st = state.held();
     st.stand_up(id);
+    st.end_trade(id, "They have left.");
     st.leave_table(id);
     st.line_in(id);
     if let Some(c) = st.clients.remove(&id) {
@@ -1914,7 +1926,7 @@ fn handle(st: &mut State, id: u32, key: &str, msg: C2S, last_move: &mut Instant)
         C2S::Listen { on } => st.clients.get_mut(&id).unwrap().listens = on,
         C2S::Move { x, y } => {
             let step = x.abs_diff(px).saturating_add(y.abs_diff(py)) == 1;
-            if !step || last_move.elapsed() < Duration::from_millis(70) || !st.room(id).open(x, y) {
+            if !step || last_move.elapsed() < st.step_gap(id) || !st.may_step(id, x, y) {
                 return;
             }
             *last_move = Instant::now();
@@ -1944,6 +1956,7 @@ fn handle(st: &mut State, id: u32, key: &str, msg: C2S, last_move: &mut Instant)
             st.line_in(id);
             st.walked(id);
             st.folk_see(id);
+            st.contest_step(id);
             let room = st.clients[&id].room.clone();
             st.react(&room);
         }
@@ -2016,7 +2029,7 @@ fn handle(st: &mut State, id: u32, key: &str, msg: C2S, last_move: &mut Instant)
             st.info(id, "Portal placed. Step off and back on to travel.");
         }
         C2S::SetLook { look, sprite } => {
-            let (look, sprite) = (look.clamped(), sprite.filter(|s| sprite_ok(s)));
+            let (look, sprite) = (st.fit_look(key, look.clamped()), sprite.filter(|s| sprite_ok(s)));
             let p = &mut st.clients.get_mut(&id).unwrap().player;
             p.look = look;
             p.sprite = sprite.clone();
@@ -2133,6 +2146,8 @@ fn handle(st: &mut State, id: u32, key: &str, msg: C2S, last_move: &mut Instant)
         C2S::Unsay { channel, n } => st.unsay(id, &channel, n),
         C2S::Mark { channel, n, what } => st.mark_line(id, &channel, n, what),
         C2S::Emote { what } => st.emote(id, what),
+        C2S::Trade { ask } => st.trade_ask(id, ask),
+        C2S::Ride { on } => st.ride(id, on),
         C2S::Shop { ask } => st.shop_ask(id, ask),
         C2S::Area { x, y, w, h } => st.make_area(id, x, y, w, h),
         C2S::Pull { piece } => st.pull(id, piece),
@@ -2642,6 +2657,18 @@ fn command(st: &mut State, id: u32, is_owner: bool, cmd: &str) {
     match verb {
         "rollback" => return st.rollback(id, key, rest),
         "coins" => return st.coins_command(id, key, rest),
+        "price" if is_owner => return st.price_command(id, rest),
+        "price" => return st.info(id, "Only the world's owner can do that."),
+        "contest" => return st.contest_command(id, key, is_owner, rest),
+        "top" => return st.top_command(id),
+        "buy" => return match proto::wear::all().into_iter().find(|w| w.1 == rest.to_lowercase()) {
+            Some(w) => st.shop_ask(id, proto::shop::Ask::Buy { kind: w.0 }),
+            None => st.info(id, "Usage: /buy bike, /buy boat, /buy crown and so on. Furniture is bought with U, or at a shop counter."),
+        },
+        "trade" => return match st.find(rest) {
+            Ok(to) => st.trade_ask(id, proto::trade::Ask::With { to }),
+            Err(e) => st.info(id, &e),
+        },
         "daily" if is_owner => return st.daily_command(id, rest),
         "daily" => return st.info(id, "Only the world's owner can do that."),
         "whodid" => return st.who_did(id, key),
@@ -2699,7 +2726,7 @@ fn command(st: &mut State, id: u32, is_owner: bool, cmd: &str) {
         }
         "help" => {
             st.info(id, "Homes: /home (make one, or change yours)  /room NAME (a door in the wall beside you, to a new room)  /stairs up, /stairs down (to a new level)  /guest NAME (who may come in)  /roommate NAME (who may make rooms in it)  /go NAME (straight there)  /knock HOME (rings its bell)  /letin NAME  /start  - H lists all homes");
-            st.info(id, "Anyone: /who  /msg NAME TEXT  /mail NAME TEXT  /friend NAME  /send NAME FILE  /accept  /decline  /pickup  /ignore NAME  /coins (how many you have)  /pay NAME COINS  /wave, /dance, /sit and so on  /photo  /channel (what there is to talk in)  /club (groups with a channel, a home and files of their own)  /phone (chat here from your phone)  /report NAME WHAT  /page HOME (read a home's page)  /wear (put on the theme or cursor you just took)");
+            st.info(id, "Anyone: /who  /msg NAME TEXT  /mail NAME TEXT  /friend NAME  /send NAME FILE  /accept  /decline  /pickup  /ignore NAME  /coins (how many you have)  /pay NAME COINS  /trade NAME  /top (the best here)  /contest  /wave, /dance, /sit and so on  /photo  /channel (what there is to talk in)  /club (groups with a channel, a home and files of their own)  /phone (chat here from your phone)  /report NAME WHAT  /page HOME (read a home's page)  /wear (put on the theme or cursor you just took)");
             st.info(id, "Where you may build: B, then Z to undo and X to delete  /note TEXT  /board NAME  /doc NAME  /share (let everyone edit the one you stand on)  /cabinet NAME  /calendar NAME  /bot NAME (someone to talk to; /bot help)");
             if places {
                 st.info(id, "Admins: /builder NAME (lets them make a home)  /keeper NAME (lets them build in the room you are in)  /nobuild TILES  /square  /warp X Y");
@@ -2707,7 +2734,7 @@ fn command(st: &mut State, id: u32, is_owner: bool, cmd: &str) {
                 st.info(id, "Admins: /land NAME WIDTH HEIGHT (a new place outdoors)  /grow WIDTH HEIGHT  /time  /weather  /roof (open sky or not, for this room)  /announce TEXT");
             }
             if is_owner {
-                st.info(id, "Owner: /home new (another home of yours)  /homes (may everyone make homes, or only builders?)  /homelist  /unhome NAME  /endless  /name NAME  /drops  /coins give NAME COINS (hand some out; also take, list)  /daily (what happened today; a letter each morning says so too)");
+                st.info(id, "Owner: /home new (another home of yours)  /homes (may everyone make homes, or only builders?)  /homelist  /unhome NAME  /endless  /name NAME  /drops  /coins give NAME COINS (hand some out; also take, list)  /price (what things cost)  /contest fish 10 100 (a contest with a prize)  /daily (what happened today; a letter each morning says so too)");
                 st.info(id, "Owner: /admin NAME (lets them change the world outside, and keep order)  /helper NAME (lets them only keep order)  /ranks (all ranks)  /rank (make and change them, and their prefixes)  /voices (on or off)  /storage (who may keep files here, and how much)  /channel (make and change chat channels)  /area (where a rank may build)  /phones (the chat as a web page)  /recent (show newcomers what was said lately, or not)  /update  /backup  /backups");
             }
             if staff {

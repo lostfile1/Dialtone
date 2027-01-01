@@ -157,7 +157,7 @@ impl Default for Engine {
 
 /// Start the first player that is there. DIALTONE_PLAYER can name another
 /// command, which gets 44100 Hz stereo 16-bit samples.
-fn start_player() -> Option<Child> {
+pub fn start_player() -> Option<Child> {
     let try_it = |c: &mut Command| {
         let mut child = c.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().ok()?;
         // one that can't reach the sound system gives up at once

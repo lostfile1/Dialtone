@@ -11,7 +11,7 @@ pub struct Outside {
     /// who fishes, and where
     lines: HashMap<u32, (i32, i32)>,
     bite: Option<Instant>,
-    finds: Vec<Find>,
+    pub finds: Vec<Find>,
     /// what was found last, shown over our head for a moment
     got: Option<(u8, Instant)>,
     /// to do when we get there
@@ -135,6 +135,10 @@ impl App {
     }
 
     // ---- the book ----
+    /// Ask what we have, for something else to show.
+    pub fn open_finds_quietly(&mut self) {
+        self.send(C2S::Field { act: Act::Book });
+    }
     pub fn open_finds(&mut self) {
         self.send(C2S::Field { act: Act::Book });
         self.overlay = Overlay::Finds(0);
@@ -287,7 +291,10 @@ impl App {
             Some(m) if m.still(now) < Duration::from_secs(24) => 0,
             _ => 2,
         };
-        let px = dtui::pet(l.pet as usize - 1, l.coat as usize, step, ax > tx);
+        let px = match p.look.shine {
+            n @ 1..=4 => dtui::pet_in(l.pet as usize - 1, dtui::SHINES[n as usize - 1], step, ax > tx),
+            _ => dtui::pet(l.pet as usize - 1, l.coat as usize, step, ax > tx),
+        };
         // right behind someone, it looks round them
         let aside = if tx == ax && ty < ay { (ay - ty).min(TS) * 14 / TS } else { 0 };
         let (x, y) = (tx - cx + aside, ty - cy + 8);

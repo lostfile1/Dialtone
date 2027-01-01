@@ -35,6 +35,9 @@ pub enum Overlay {
     Emotes(usize),
     Photo(usize),
     Shop(usize),
+    /// swapping things with someone; and who is best here
+    Trade(usize),
+    Top(usize),
     /// a filing cabinet; the earlier versions of a file in it; who shares
     /// it; and choosing whom to add
     Cabinet(usize),
@@ -240,6 +243,8 @@ impl App {
             Overlay::Emotes(sel) => self.emote_list(*sel),
             Overlay::Photo(sel) => self.photo_list(*sel),
             Overlay::Shop(sel) => self.shop_list(*sel),
+            Overlay::Trade(sel) => self.trade_list(*sel),
+            Overlay::Top(sel) => self.top_list(*sel),
             Overlay::Cabinet(sel) => self.cabinet_list(*sel),
             Overlay::CabOld(path, sel) => self.cab_old_list(path, *sel),
             Overlay::CabPeople(sel) => self.cab_people_list(*sel),
@@ -314,6 +319,9 @@ impl App {
             if s.ver >= 13 {
                 v.push("Give coins...");
             }
+            if s.ver >= 14 && s.players.get(&id).is_some_and(|p| p.bot == 0) {
+                v.push(if self.fair.asked.contains(&id) { "Trade: say yes" } else { "Trade..." });
+            }
         }
         v
     }
@@ -337,7 +345,7 @@ impl App {
     fn set_sel(&mut self, i: usize) {
         match &mut self.overlay {
             Overlay::Bag => self.bag.sel = i,
-            Overlay::GiveTo(s) | Overlay::Person(_, s) | Overlay::Friends(s) | Overlay::Explore(s) | Overlay::Jukebox(s) | Overlay::Homes(s) | Overlay::Pin(s) | Overlay::House(s) | Overlay::Bell(s) | Overlay::Finds(s) | Overlay::Shelf(s) | Overlay::ShelfPut(s) | Overlay::Emotes(s) | Overlay::Photo(s) | Overlay::Shop(s) | Overlay::Cabinet(s) | Overlay::CabOld(_, s) | Overlay::CabPeople(s) | Overlay::CabAdd(s) | Overlay::Ranks(s) | Overlay::Rank(_, s) => *s = i,
+            Overlay::GiveTo(s) | Overlay::Person(_, s) | Overlay::Friends(s) | Overlay::Explore(s) | Overlay::Jukebox(s) | Overlay::Homes(s) | Overlay::Pin(s) | Overlay::House(s) | Overlay::Bell(s) | Overlay::Finds(s) | Overlay::Shelf(s) | Overlay::ShelfPut(s) | Overlay::Emotes(s) | Overlay::Photo(s) | Overlay::Shop(s) | Overlay::Trade(s) | Overlay::Top(s) | Overlay::Cabinet(s) | Overlay::CabOld(_, s) | Overlay::CabPeople(s) | Overlay::CabAdd(s) | Overlay::Ranks(s) | Overlay::Rank(_, s) => *s = i,
             Overlay::None | Overlay::Wardrobe(_) | Overlay::Furnish | Overlay::Welcome | Overlay::Map | Overlay::Picture | Overlay::Plan(_) => {}
         }
     }
@@ -380,6 +388,11 @@ impl App {
     }
 
     pub fn list_key(&mut self, k: Key) {
+        if let Overlay::Trade(sel) = self.overlay {
+            if self.trade_key(sel, &k) {
+                return;
+            }
+        }
         let l = self.list();
         let n = l.rows.len();
         match k {
@@ -516,6 +529,7 @@ impl App {
                 let name = name.trim_end_matches(" (bot)").to_string();
                 match sel {
                     _ if what == "Their rank..." => self.open_ranks(Some((key, name))),
+                    _ if what.starts_with("Trade") => self.trade_with(id),
                     // an owner hands out new ones; what is their own goes by /pay
                     _ if what == "Give coins..." => {
                         let line = if s.owner { "/coins give" } else { "/pay" };
@@ -560,6 +574,8 @@ impl App {
             Overlay::Emotes(sel) => self.emote_choose(sel),
             Overlay::Photo(sel) => self.photo_choose(sel),
             Overlay::Shop(sel) => self.shop_choose(sel),
+            Overlay::Trade(sel) => { self.trade_key(sel, &Key::Enter); }
+            Overlay::Top(_) => self.overlay = Overlay::None,
             Overlay::Cabinet(_) | Overlay::CabOld(..) | Overlay::CabPeople(_) | Overlay::CabAdd(_) => self.cabinet_choose(),
             Overlay::Explore(sel) => {
                 if let Some(f) = self.found.get(sel).cloned() {
