@@ -1,5 +1,13 @@
 # What's new
 
+## 0.20.1
+
+- **Walking no longer halts.** Over the internet your character stopped for a moment now and then, and over a slow
+  line it walked in jerks at a third of the speed: every step waited for the world's answer. Now you walk at once
+  and the world follows, so it is as even over a slow line as at home. Others walk more evenly too.
+
+This needs the new server as well as the new desktop. With an older one of either, walking is as it was.
+
 ## 0.20.0
 
 **In worlds**

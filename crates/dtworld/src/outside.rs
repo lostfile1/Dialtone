@@ -124,7 +124,7 @@ impl App {
         let Some(to) = self.out.then else { return };
         let Screen::World(s) = &self.screen else { return };
         let at = s.players.get(&s.you).map_or((0, 0), |p| (p.x, p.y));
-        if beside(at, to) && s.last_step.elapsed() > Duration::from_millis(250) {
+        if beside(at, to) && s.ahead.is_empty() && s.last_step.elapsed() > Duration::from_millis(250) {
             self.out.then = None;
             if let Screen::World(s) = &mut self.screen {
                 s.path.clear();

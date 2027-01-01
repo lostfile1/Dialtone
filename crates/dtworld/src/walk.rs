@@ -42,9 +42,13 @@ impl Motion {
         let px = |p: (i32, i32)| (p.0 as f32 * TS, p.1 as f32 * TS);
         let dir = if to.0 < from.0 { 1 } else if to.0 > from.0 { 2 } else if to.1 < from.1 { 3 } else if to.1 > from.1 { 0 } else { was.map_or(0, |m| m.dir) };
         let gap = was.map_or(Duration::MAX, |m| now.saturating_duration_since(m.since));
-        // as long as the last one took to come, so that a row of steps is
-        // one even walk
-        let takes = if gap < Duration::from_millis(500) { gap.mul_f32(1.1).max(Duration::from_millis(90)) } else { Duration::from_millis(180) };
+        // as long as the last ones took to come, so that a row of steps is
+        // one even walk, also when the line lets two come together and the
+        // next one late
+        let takes = match was {
+            Some(m) if gap < Duration::from_millis(500) => ((m.takes + gap.mul_f32(1.1)) / 2).max(Duration::from_millis(90)),
+            _ => Duration::from_millis(180),
+        };
         let (at, pet, gone) = was.map_or((px(from), (px(from).0 + TS, px(from).1), 0.0), |m| (m.at(now), m.pet(now), m.gone(now)));
         // who is far from there didn't walk
         let me = if apart(at, px(to)) > 3.0 * TS { px(to) } else { at };

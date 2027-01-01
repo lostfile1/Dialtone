@@ -34,6 +34,8 @@ together:
 - 13 added emotes, marks in channels, coins and shops, and pictures on pages.
 - 14 added trading, things to wear and ride, contests, and the best of a world.
 - 15 added cooking, a museum, tools, auctions, presents and badges.
+- 16 takes steps as they come: a program need not wait for the answer to one `Move` before it sends the next, and
+  shows its own steps at once. A world allows a handful of steps together, but no more of them over time.
 - A saved world has a `format`. A server refuses to open one newer than it
   knows, rather than lose part of it.
 

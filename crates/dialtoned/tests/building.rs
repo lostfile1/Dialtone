@@ -736,3 +736,37 @@ fn a_part_for_builders() {
     a.send(C2S::SetTile { x: 303, y: 302, tile: T_FLOOR });
     a.told("Only");
 }
+
+/// Steps come over lines that hold some back and then let them go together.
+/// All of those are taken; but nobody walks faster than anyone may.
+#[test]
+fn steps_that_come_together() {
+    let boss = someone();
+    let w = World::new(&boss);
+    let mut b = Me::new(&w, &boss, "boss");
+    let (x, y) = b.at;
+    std::thread::sleep(Duration::from_millis(500));
+    let row = [(x + 1, y), (x + 2, y), (x + 1, y), (x, y)];
+    for to in row {
+        b.send(C2S::Move { x: to.0, y: to.1 });
+    }
+    for to in row {
+        b.hear("each step", |m| matches!(m, S2C::Move { x, y, .. } if (*x, *y) == to).then_some(()));
+    }
+    // sixty at once are not sixty steps
+    std::thread::sleep(Duration::from_millis(500));
+    for i in 0..60 {
+        b.send(C2S::Move { x: x + 1 - i % 2, y });
+    }
+    let n = std::cell::Cell::new(0);
+    b.say("/who");
+    b.hear("who is here", |m| match m {
+        S2C::Move { .. } => {
+            n.set(n.get() + 1);
+            None
+        }
+        S2C::Info { .. } => Some(()),
+        _ => None,
+    });
+    assert!((4..=16).contains(&n.get()), "{} steps", n.get());
+}

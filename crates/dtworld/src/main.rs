@@ -116,6 +116,12 @@ struct Session {
     land: Option<HashMap<(i32, i32), Vec<u8>>>,
     houses: Vec<proto::homes::House>,
     last_step: Instant,
+    /// steps we asked for that the world has not told us of yet, and when we asked
+    ahead: VecDeque<((i32, i32), Instant)>,
+    /// where the world last said that we are
+    sure: (i32, i32),
+    /// how long the world takes to answer a step, lately
+    lag: Option<Duration>,
     /// the time that is drawn: one for all, or they would tremble
     moment: Instant,
 }
@@ -282,7 +288,7 @@ fn connect(addr: &str, expect: Option<&str>, ident: &Identity, me: &Me) -> Resul
     let name = clean_text(&name, 40);
     let s = Session {
         link: Outbox { out: stream, sealer }, rx, you, ver, tool: tools::Tool::Brush, drag: None, can_build, staff: false, bans: false, owner, boat: false, ranks: false, storage: false, items, motion: HashMap::new(), name, world_key, room, doors, tile_hash: tileset, w, h, tiles,
-        players: people(players), portals, furniture, blocked: Default::default(), build: false, brush: T_WALL, path: VecDeque::new(), land: None, houses: vec![], last_step: Instant::now(), moment: Instant::now(),
+        players: people(players), portals, furniture, blocked: Default::default(), build: false, brush: T_WALL, path: VecDeque::new(), land: None, houses: vec![], last_step: Instant::now(), ahead: VecDeque::new(), sure: (0, 0), lag: None, moment: Instant::now(),
     };
     Ok((s, owner))
 }
@@ -980,19 +986,24 @@ impl App {
                 }
             }
             S2C::Move { id, x, y } => {
-                if let Some(p) = s.players.get_mut(&id) {
-                    let m = walk::Motion::step(s.motion.get(&id), (p.x, p.y), (x, y), Instant::now());
-                    s.motion.insert(id, m);
-                    p.x = x;
-                    p.y = y;
-                    p.pose = 0;
-                }
                 let mine = id == s.you;
-                let portal = if mine { s.portals.iter().find(|p| p.x == x && p.y == y).cloned() } else { None };
-                self.footstep(x, y, mine);
-                self.moved_on(id);
+                // a step of ours that we took already, or one that is news
+                let mut news = true;
                 if mine {
-                    self.tried(tour::WALK);
+                    match s.ahead.iter().position(|a| a.0 == (x, y)) {
+                        Some(i) => {
+                            let took = s.ahead[i].1.elapsed();
+                            s.lag = Some(s.lag.map_or(took, |l| (l * 3 + took) / 4));
+                            s.ahead.drain(..=i);
+                            news = false;
+                        }
+                        None => s.ahead.clear(),
+                    }
+                    s.sure = (x, y);
+                }
+                let portal = if mine { s.portals.iter().find(|p| p.x == x && p.y == y).cloned() } else { None };
+                if news {
+                    self.show_step(id, x, y);
                 }
                 return portal;
             }
@@ -1007,6 +1018,7 @@ impl App {
                     s.path.clear();
                     s.drag = None;
                     s.motion.clear();
+                    s.ahead.clear();
                     self.furnish.carry = None;
                     self.wired = Default::default();
                     self.furniture_changed();
@@ -1437,9 +1449,10 @@ impl App {
                 if let Some((dx, dy)) = go {
                     self.wired.toward = None;
                     s.path.clear();
-                    if let Some(p) = s.players.get(&s.you) {
-                        let m = C2S::Move { x: p.x + dx, y: p.y + dy };
-                        s.link.send(&m);
+                    let to = s.players.get(&s.you).map(|p| (p.x + dx, p.y + dy));
+                    if let Some((x, y)) = to.filter(|to| s.step_to(to.0, to.1)) {
+                        let you = s.you;
+                        self.show_step(you, x, y);
                     }
                     return;
                 }
@@ -1805,6 +1818,11 @@ impl App {
     fn walk(&mut self) {
         self.at_lever();
         let Screen::World(s) = &mut self.screen else { return };
+        if let Some((x, y)) = s.stepped_back() {
+            let you = s.you;
+            s.path.clear();
+            return self.show_step(you, x, y);
+        }
         let riding = s.players.get(&s.you).is_some_and(|p| p.ride);
         if s.path.is_empty() || s.last_step.elapsed() < Duration::from_millis(if riding { 50 } else { 90 }) {
             return;
@@ -1819,7 +1837,70 @@ impl App {
             return;
         }
         s.last_step = Instant::now();
-        s.link.send(&C2S::Move { x: nx, y: ny });
+        if s.step_to(nx, ny) {
+            let you = s.you;
+            self.show_step(you, nx, ny);
+        }
+    }
+}
+
+/// a world that lets steps come early or late, so that we need not wait for each
+const AHEAD: u32 = 16;
+
+impl Session {
+    /// Ask for a step. True if we take it at once and the world will follow:
+    /// walking then is as even over a slow line as over a quick one.
+    fn step_to(&mut self, x: i32, y: i32) -> bool {
+        let Some(at) = self.players.get(&self.you).map(|p| (p.x, p.y)) else { return false };
+        if self.ver < AHEAD {
+            self.link.send(&C2S::Move { x, y });
+            return false;
+        }
+        let known = self.tile(x, y).is_some_and(|t| self.goes(t)) && !self.blocked.contains(&(x, y));
+        if self.ahead.is_empty() {
+            self.sure = at;
+        } else {
+            // not past a door before we know where it led, and no further
+            // than we know the way
+            let special = self.doors.iter().any(|d| (d.x, d.y) == at) || self.portals.iter().any(|p| (p.x, p.y) == at);
+            if special || self.ahead.len() >= 8 || !known {
+                return false;
+            }
+        }
+        self.link.send(&C2S::Move { x, y });
+        if known {
+            self.ahead.push_back(((x, y), Instant::now()));
+        }
+        known
+    }
+    /// A step that the world did not take: where we really are.
+    fn stepped_back(&mut self) -> Option<(i32, i32)> {
+        // until we know how long the line is, a long time
+        let wait = self.lag.map_or(Duration::from_secs(3), |l| (l * 2 + Duration::from_millis(400)).min(Duration::from_secs(3)));
+        self.ahead.front().is_some_and(|a| a.1.elapsed() > wait).then(|| {
+            self.ahead.clear();
+            self.sure
+        })
+    }
+}
+
+impl App {
+    /// Someone is on another tile now.
+    fn show_step(&mut self, id: u32, x: i32, y: i32) {
+        let Screen::World(s) = &mut self.screen else { return };
+        if let Some(p) = s.players.get_mut(&id) {
+            let m = walk::Motion::step(s.motion.get(&id), (p.x, p.y), (x, y), Instant::now());
+            s.motion.insert(id, m);
+            p.x = x;
+            p.y = y;
+            p.pose = 0;
+        }
+        let mine = id == s.you;
+        self.footstep(x, y, mine);
+        self.moved_on(id);
+        if mine {
+            self.tried(tour::WALK);
+        }
     }
 }
 

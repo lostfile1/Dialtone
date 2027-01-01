@@ -377,7 +377,7 @@ pub struct Portal {
 /// 12: clubs. 13: emotes, marks, coins and shops, pictures on pages.
 /// 14: trading, things to wear and ride for coins, contests, the best of a world.
 /// 15: cooking, a museum, tools, auctions, presents and badges.
-pub const PROTO: u32 = 15;
+pub const PROTO: u32 = 16;
 fn first() -> u32 {
     1
 }

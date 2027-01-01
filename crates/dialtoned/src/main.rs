@@ -1940,10 +1940,17 @@ fn handle(st: &mut State, id: u32, key: &str, msg: C2S, last_move: &mut Instant)
         C2S::Listen { on } => st.clients.get_mut(&id).unwrap().listens = on,
         C2S::Move { x, y } => {
             let step = x.abs_diff(px).saturating_add(y.abs_diff(py)) == 1;
-            if !step || last_move.elapsed() < st.step_gap(id) || !st.may_step(id, x, y) {
+            // Steps come over a line that holds some back and lets them go
+            // together: what counts is how many there were, not how close.
+            // `last_move` is when the last one was due, which may be ahead of now.
+            const SLACK: Duration = Duration::from_millis(400);
+            let now = Instant::now();
+            let due = *last_move + st.step_gap(id);
+            let ok = step && due <= now + SLACK && st.may_step(id, x, y);
+            if !ok {
                 return;
             }
-            *last_move = Instant::now();
+            *last_move = due.max(now.checked_sub(SLACK).unwrap_or(now));
             if let Some(d) = st.room(id).doors.iter().find(|d| d.x == x && d.y == y).cloned() {
                 if !st.may_enter(key, &d.to) {
                     return st.shut_out(id, &d.to);
