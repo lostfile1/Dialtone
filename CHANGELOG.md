@@ -1,5 +1,10 @@
 # What's new
 
+## 0.19.1
+
+- **Fish, and what you dug up and grew, have folders of their own** in the inventory: Fish, Dug up and Grown. The ones you
+  have already are moved there by themselves.
+
 ## 0.19.0
 
 **In worlds**

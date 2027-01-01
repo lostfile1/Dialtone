@@ -351,6 +351,8 @@ fn main() -> Res<()> {
     let me = ident.public_hex();
     // make the folder now, so it is there to find
     let _ = std::fs::create_dir_all(dtnet::items_dir());
+    // fish, and what was dug up and grown, have folders of their own
+    dtnet::sort_items(&me);
 
     let ui = Ui::new()?;
     // the tour goes to the world browser that is open, if one is

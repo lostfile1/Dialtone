@@ -120,11 +120,18 @@ impl App {
     fn fill_bag(&mut self) {
         let home = dtnet::home();
         let mut rows: Vec<BagRow> = vec![];
-        if self.bag.dir == home || self.bag.dir == dtnet::items_dir() {
-            rows.extend(dtnet::items(&self.me).into_iter().map(|(p, i)| BagRow::Item(p, i)));
+        let items = dtnet::items_dir();
+        let top = self.bag.dir == home || self.bag.dir == items;
+        if top || self.bag.dir.parent() == Some(items.as_path()) {
+            let from = if top { &items } else { &self.bag.dir };
+            rows.extend(dtnet::items_in(from, &self.me).into_iter().map(|(p, i)| BagRow::Item(p, i)));
         }
         if self.bag.dir.parent().is_some() {
             rows.push(BagRow::Up);
+        }
+        // at home the folders of items are there too: Fish, Dug up and so on
+        if self.bag.dir == home {
+            rows.extend(dtnet::item_folders().into_iter().filter(|d| !dtnet::items_in(d, &self.me).is_empty()).map(BagRow::Dir));
         }
         self.bag.note.clear();
         match std::fs::read_dir(&self.bag.dir) {

@@ -364,7 +364,8 @@ The line at the bottom says what **Space** does where you stand.
   three days, and anyone's after that.
 
 Your finds are kept by that world. Enter on one makes it an item, to keep in your inventory
-or give away. **S** sells one for coins, **A** all of that kind.
+or give away. Such items have folders of their own in the inventory, and on the disk in `Dialtone/Items`:
+**Fish**, **Dug up** and **Grown**. The ones you had before are moved there the next time you start the world browser. **S** sells one for coins, **A** all of that kind.
 
 #### Coins and shops
 

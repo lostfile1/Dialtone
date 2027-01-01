@@ -194,17 +194,55 @@ pub fn read_item(path: &Path) -> Option<Item> {
     serde_json::from_str::<Item>(&std::fs::read_to_string(path).ok()?).ok().filter(item_valid)
 }
 
-/// The items in the Items folder that are really `me`'s.
-pub fn items(me: &str) -> Vec<(PathBuf, Item)> {
-    let Ok(rd) = std::fs::read_dir(items_dir()) else { return vec![] };
+/// The folder in Items for a kind of item: what is caught, dug up and grown
+/// is kept apart from the rest.
+pub fn item_folder(kind: u8) -> Option<&'static str> {
+    match kind {
+        proto::KIND_FISH => Some("Fish"),
+        proto::KIND_FIND => Some("Dug up"),
+        proto::KIND_CROP => Some("Grown"),
+        _ => None,
+    }
+}
+
+/// The items right in a folder that are really `me`'s.
+pub fn items_in(dir: &Path, me: &str) -> Vec<(PathBuf, Item)> {
+    let Ok(rd) = std::fs::read_dir(dir) else { return vec![] };
     let mut v: Vec<(PathBuf, Item)> = rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "item")).filter_map(|p| read_item(&p).map(|i| (p, i))).filter(|(_, i)| i.owner == me).collect();
+    v.sort_by(|a, b| a.1.name.cmp(&b.1.name).then(a.1.id.cmp(&b.1.id)));
+    v
+}
+/// The folders in the Items folder, by name.
+pub fn item_folders() -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = std::fs::read_dir(items_dir()).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir() && !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.'))).take(200).collect();
+    v.sort();
+    v
+}
+/// All of `me`'s items: those in the Items folder and in the folders in it.
+pub fn items(me: &str) -> Vec<(PathBuf, Item)> {
+    let mut v = items_in(&items_dir(), me);
+    for d in item_folders() {
+        v.extend(items_in(&d, me));
+    }
     v.sort_by(|a, b| a.1.name.cmp(&b.1.name).then(a.1.id.cmp(&b.1.id)));
     v
 }
 
 pub fn save_item(i: &Item) -> std::io::Result<()> {
-    let p = fresh_path(&items_dir(), &format!("{}.item", i.name));
+    let dir = item_folder(i.kind).map_or_else(items_dir, |f| items_dir().join(f));
+    let p = fresh_path(&dir, &format!("{}.item", i.name));
     write_file(&p, &serde_json::to_string_pretty(i).map_err(std::io::Error::other)?)
+}
+/// Put what lies loose in the Items folder into the folder of its kind.
+/// How many were moved.
+pub fn sort_items(me: &str) -> usize {
+    let mut n = 0;
+    for (p, i) in items_in(&items_dir(), me) {
+        let Some(f) = item_folder(i.kind) else { continue };
+        let to = fresh_path(&items_dir().join(f), &p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+        n += std::fs::rename(&p, &to).is_ok() as usize;
+    }
+    n
 }
 
 /// How long ago a time was, in words.
@@ -611,6 +649,39 @@ fn tiles_path(hash: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn items_in_their_folders() {
+        let t = std::env::temp_dir().join(format!("dtnet-items-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&t);
+        std::fs::create_dir_all(&t).unwrap();
+        // no other test here looks at the home folder
+        std::env::set_var("HOME", &t);
+        let (world, other) = (Identity::load_or_create(&t.join("w.key")).unwrap(), Identity::load_or_create(&t.join("o.key")).unwrap());
+        let me = other.public_hex();
+        let make = |kind: u8, name: &str, id: &str, owner: &str| {
+            let w = world.public_hex();
+            Item { kind, name: name.into(), id: id.into(), world: w.clone(), world_name: "W".into(), owner: owner.into(), sig: world.sign(&proto::item_msg(kind, name, id, &w, "W", owner)) }
+        };
+        // as they lay before: all in one folder
+        let old = [make(proto::KIND_FISH, "Pike, 40 cm", "01", &me), make(proto::KIND_FIND, "Old coin", "02", &me), make(0, "Key", "03", &me), make(proto::KIND_FISH, "Pike, 40 cm", "04", &me)];
+        for (n, i) in old.iter().enumerate() {
+            write_file(&items_dir().join(format!("{n}.item")), &serde_json::to_string(i).unwrap()).unwrap();
+        }
+        assert_eq!((sort_items(&me), sort_items(&me)), (3, 0));
+        // new ones go where they belong, and two of a name don't write over each other
+        save_item(&make(proto::KIND_CROP, "Carrot", "05", &me)).unwrap();
+        save_item(&make(proto::KIND_FISH, "Pike, 40 cm", "06", &me)).unwrap();
+        save_item(&make(1, "Gem", "07", &me)).unwrap();
+        // someone else's in there is not ours
+        write_file(&items_dir().join("Fish").join("x.item"), &serde_json::to_string(&make(proto::KIND_FISH, "Eel", "08", &world.public_hex())).unwrap()).unwrap();
+        let names = |d: &Path| items_in(d, &me).into_iter().map(|i| i.1.id).collect::<Vec<_>>();
+        assert_eq!(names(&items_dir()), ["07", "03"]);
+        assert_eq!(names(&items_dir().join("Fish")), ["01", "04", "06"]);
+        assert_eq!((names(&items_dir().join("Dug up")), names(&items_dir().join("Grown"))), (vec!["02".to_string()], vec!["05".to_string()]));
+        assert_eq!(items(&me).len(), 7);
+        assert_eq!(item_folders().iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect::<Vec<_>>(), ["Dug up", "Fish", "Grown"]);
+        let _ = std::fs::remove_dir_all(&t);
+    }
     #[test]
     fn addresses() {
         assert_eq!(parse_addr("example.org"), ("example.org:4040".into(), None));
