@@ -9,6 +9,8 @@ pub enum Group {
     Dug,
     Crop,
     Seed,
+    /// cooked on a stove (cook)
+    Meal,
 }
 use Group::*;
 
@@ -22,7 +24,7 @@ const ANY: u8 = FRESH | SEA | DAY | NIGHT;
 
 /// (its name, what it is, how often it comes up, when; for a fish the
 /// shortest and longest in centimetres, for a crop the hours it takes)
-pub const THINGS: [(&str, Group, u32, u8, (u32, u32)); 36] = [
+pub const THINGS: [(&str, Group, u32, u8, (u32, u32)); 43] = [
     ("Minnow", Fish, 30, FRESH | DAY | NIGHT, (4, 11)),
     ("Perch", Fish, 24, FRESH | DAY | NIGHT, (14, 42)),
     ("Carp", Fish, 16, FRESH | DAY | NIGHT, (28, 95)),
@@ -59,6 +61,13 @@ pub const THINGS: [(&str, Group, u32, u8, (u32, u32)); 36] = [
     ("Sunflower seed", Seed, 12, 0, (0, 0)),
     ("Pumpkin seed", Seed, 8, 0, (0, 0)),
     ("Odd seed", Seed, 2, 0, (0, 0)),
+    ("Fried perch", Meal, 0, 0, (0, 0)),
+    ("Fish soup", Meal, 0, 0, (0, 0)),
+    ("Smoked eel", Meal, 0, 0, (0, 0)),
+    ("Fish pie", Meal, 0, 0, (0, 0)),
+    ("Tomato salad", Meal, 0, 0, (0, 0)),
+    ("Pumpkin pie", Meal, 0, 0, (0, 0)),
+    ("Swordfish supper", Meal, 0, 0, (0, 0)),
 ];
 pub const CROPS: u8 = 24;
 pub const SEEDS: u8 = 30;
@@ -75,6 +84,7 @@ pub fn item_kind(what: u8) -> Option<u8> {
         Dug => Some(crate::KIND_FIND),
         Crop => Some(crate::KIND_CROP),
         Seed => None,
+        Meal => Some(crate::KIND_MEAL),
     }
 }
 
@@ -117,6 +127,8 @@ pub enum Act {
     Book,
     /// Make one of our finds an item, to hold or to give.
     Take { what: u8 },
+    /// Cook a meal at the stove beside us.
+    Cook { meal: u8 },
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -139,7 +151,7 @@ mod tests {
     #[test]
     fn things_are_in_order() {
         for (i, t) in THINGS.iter().enumerate() {
-            let g = match i { 0..=11 => Fish, 12..=23 => Dug, 24..=29 => Crop, _ => Seed };
+            let g = match i { 0..=11 => Fish, 12..=23 => Dug, 24..=29 => Crop, 30..=35 => Seed, _ => Meal };
             assert_eq!(t.1, g, "{}", t.0);
             assert!(t.0.len() <= 40);
             assert!(g != Fish || t.3 & (FRESH | SEA) > 0 && t.3 & (DAY | NIGHT) > 0 && t.4 .0 < t.4 .1);

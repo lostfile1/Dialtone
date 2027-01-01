@@ -179,6 +179,9 @@ impl State {
             self.show_book(who);
             self.tell(who, &S2C::Trade { news: News::Over { done: true, why: format!("You and {} have traded.", names[other]) } });
         }
+        for k in &keys {
+            self.award(k, 6);
+        }
         self.save();
     }
 
@@ -230,7 +233,7 @@ impl State {
             self.tell(c.player.id, &m);
         }
     }
-    fn tell_all(&self, text: &str) {
+    pub fn tell_all(&self, text: &str) {
         for c in self.clients.values().filter(|c| c.player.key != console::CONSOLE) {
             self.info(c.player.id, text);
         }
@@ -247,6 +250,9 @@ impl State {
         let mut said = vec![];
         for (place, (key, name, n)) in c.best.iter().take(3).enumerate() {
             let got = share(c.prize, place);
+            if place == 0 {
+                self.award(key, 9);
+            }
             if got > 0 {
                 self.paid(key, got as u64);
                 self.tell_of_coins(key, format!("You came {} in the contest and won {}.", ["first", "second", "third"][place], coins(got as u64)));

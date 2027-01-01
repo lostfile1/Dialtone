@@ -33,6 +33,7 @@ together:
 - 11 added pieces that react, channels, big screens and areas, and 12 clubs.
 - 13 added emotes, marks in channels, coins and shops, and pictures on pages.
 - 14 added trading, things to wear and ride, contests, and the best of a world.
+- 15 added cooking, a museum, tools, auctions, presents and badges.
 - A saved world has a `format`. A server refuses to open one newer than it
   knows, rather than lose part of it.
 
@@ -128,6 +129,14 @@ The daily letter is ordinary `Mail`, sealed by the world's key for its owner.
 `Shop { ask: Top }` asks who is best; `Wear` in its news says what hats, outfits, pet coats, the bike and the boat
 cost here and which of them one has ([`wear.rs`](../crates/proto/src/wear.rs)). `Look` has `fancy`, `outfit` and
 `shine` for them, which a world sets to 0 for whoever hasn't bought them there.
+
+## Cooking, the museum, auctions, presents and badges
+
+`Field { act: Cook }` makes a meal of finds at a stove; meals are things after the seeds
+([`cook.rs`](../crates/proto/src/cook.rs)), and items of kind 15 when taken. In `Shop`: `Museum` and `Donate`;
+`Auctions`, `Auction` and `Bid`, where the world holds the item and the highest bid; `Gift` and `Open`, where it holds
+what is wrapped until it is opened; and `Badges`. `Player.badges` counts someone's badges, and `Badges { id, n }`
+says when that changes. None of it is sent to a program older than 15.
 
 ## Trading
 

@@ -34,6 +34,7 @@ pub mod shop;
 pub mod trade;
 pub mod wear;
 pub mod contest;
+pub mod cook;
 pub mod store;
 pub mod wires;
 pub mod cast;
@@ -124,7 +125,7 @@ pub fn item_msg(kind: u8, name: &str, id: &str, world: &str, world_name: &str, o
 }
 
 pub fn item_valid(i: &Item) -> bool {
-    ((i.kind as usize) < ITEM_NAMES.len() || (KIND_FISH..=KIND_CROP).contains(&i.kind)) && i.name.len() <= 40 && i.world_name.len() <= 60 && i.id.len() <= 64 && i.id.chars().all(|c| c.is_ascii_hexdigit()) && verify(&i.world, &item_msg(i.kind, &i.name, &i.id, &i.world, &i.world_name, &i.owner), &i.sig)
+    ((i.kind as usize) < ITEM_NAMES.len() || (KIND_FISH..=KIND_MEAL).contains(&i.kind)) && i.name.len() <= 40 && i.world_name.len() <= 60 && i.id.len() <= 64 && i.id.chars().all(|c| c.is_ascii_hexdigit()) && verify(&i.world, &item_msg(i.kind, &i.name, &i.id, &i.world, &i.world_name, &i.owner), &i.sig)
 }
 
 /// What everyone else sees of the item a player is holding.
@@ -172,6 +173,7 @@ pub const KIND_DOC: u8 = 11;
 pub const KIND_FISH: u8 = 12;
 pub const KIND_FIND: u8 = 13;
 pub const KIND_CROP: u8 = 14;
+pub const KIND_MEAL: u8 = 15;
 
 /// One entry in a board's or document's history.
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -303,6 +305,9 @@ pub struct Player {
     /// dancing, sitting or asleep: 1 more than its place in EMOTES
     #[serde(default, skip_serializing_if = "nothing")]
     pub pose: u8,
+    /// how many badges they have (cook)
+    #[serde(default, skip_serializing_if = "nothing")]
+    pub badges: u8,
     /// on a bike
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ride: bool,
@@ -371,7 +376,8 @@ pub struct Portal {
 /// 11: pieces that react, channels, screens and building areas.
 /// 12: clubs. 13: emotes, marks, coins and shops, pictures on pages.
 /// 14: trading, things to wear and ride for coins, contests, the best of a world.
-pub const PROTO: u32 = 14;
+/// 15: cooking, a museum, tools, auctions, presents and badges.
+pub const PROTO: u32 = 15;
 fn first() -> u32 {
     1
 }
@@ -752,6 +758,8 @@ pub enum S2C {
     Shop { news: shop::News },
     Trade { news: trade::News },
     Ride { id: u32, on: bool },
+    /// Someone has so many badges now.
+    Badges { id: u32, n: u8 },
     /// The contest that is on, or that there is none any more.
     Contest { now: Option<contest::Now> },
     /// `start`: we may start one

@@ -21,7 +21,7 @@ pub struct Hit {
     also: &'static str,
 }
 
-const OURS: [(&str, &str, &str); 25] = [
+const OURS: [(&str, &str, &str); 28] = [
     ("World Browser", "dtworld", "metaverse play worlds"),
     ("Chat", "dtchat", "talk messages channels friends"),
     ("Mail", "dtmail", "letters messages"),
@@ -37,6 +37,9 @@ const OURS: [(&str, &str, &str); 25] = [
     ("System Monitor", "dttop", "memory processor tasks processes"),
     ("Clipboard", "dtclip", "copied paste"),
     ("Record the Screen", "dtrec", "video capture film"),
+    ("Clock", "dtclock", "alarm timer stopwatch wake"),
+    ("Sound Recorder", "dtmemo", "microphone voice memo record audio"),
+    ("Keyboard Layout", "dtsettings --keyboard", "language keys german french"),
     ("Login Screen (look at it)", "dtgreet --try", "lightdm greeter password sign in"),
     ("Take a Picture of the Screen", "sleep 0.4; dtshot", "screenshot capture"),
     ("Magnifier", "dtlens", "zoom larger bigger lens"),

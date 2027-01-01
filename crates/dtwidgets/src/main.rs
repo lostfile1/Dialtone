@@ -115,6 +115,9 @@ struct App {
     looked: Option<Instant>,
     /// when the notes with a bell were last drawn
     ticked: Option<Instant>,
+    /// when the alarms were last looked at, and the minute they last rang in
+    rings_at: Option<Instant>,
+    rang: Option<(u32, u32)>,
     pet: Option<Pet>,
     dirty: bool,
     rng: u32,
@@ -161,7 +164,7 @@ fn main() -> Res<()> {
     let mut a = App {
         ui, all: vec![], spots, drag: None, clip: Clip::default(), weather: State::None, asked: None, place: String::new(), typing: String::new(), tx, rx,
         player: Player { songs: vec![], i: 0, engine: None, data: None, since: None, at: Duration::ZERO, len: Duration::ZERO, volume, said: String::new() },
-        about: vec![], looked: None, ticked: None, pet: None, dirty: true, rng: seed,
+        about: vec![], looked: None, ticked: None, rings_at: None, rang: None, pet: None, dirty: true, rng: seed,
     };
     a.settings();
     a.read_notes();
@@ -452,6 +455,15 @@ impl App {
 
     // ---- what goes on by itself ----
     fn mind(&mut self) {
+        // alarms and timers of the clock program ring from here, so that they do when it is closed
+        if self.rings_at.is_none_or(|t| t.elapsed() > Duration::from_secs(2)) {
+            self.rings_at = Some(Instant::now());
+            let (_, _, _, h, m, _, _) = dtui::local(now());
+            for said in dtui::alarms::Rings::load().due(now(), (h, m), &mut self.rang) {
+                let (title, text) = said.split_once(": ").unwrap_or(("Clock", &said));
+                self.ui.notify(title, text, dtui::Go::Nowhere);
+            }
+        }
         // a note whose time has come says so, until someone clicks it
         let t = now();
         for i in 0..self.all.len() {

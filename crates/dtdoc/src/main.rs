@@ -356,7 +356,7 @@ impl App {
             Some((Do::Find, t)) => format!("Find: {t}_   (Enter: look, Esc: leave it)"),
             Some((_, t)) => format!("Go to page: {t}_   (Enter: go, Esc: leave it)"),
             None if !self.note.is_empty() => self.note.clone(),
-            None => "Space, PgDn: on   Arrows: move   + -: size   Ctrl+F: find   G: page   Ctrl+C: copy the page's words".into(),
+            None => "Space, PgDn: on   Arrows: move   + -: size   Ctrl+F: find   G: page   Ctrl+P: print   Ctrl+C: copy the words".into(),
         };
         ui.text(b, 8, self.h - FOOT + (FOOT - ui.ch as i32) / 2, pal::BLACK, pal::FACE, &Ui::cut(&foot, ((self.w - 16) / ui.cw as i32).max(8) as usize));
         let _ = ui.conn.copy_area(b, self.win, ui.gc, 0, 0, 0, 0, self.w as u16, self.h as u16);
@@ -403,6 +403,7 @@ impl App {
         match k {
             Key::Escape => return false,
             Key::Char('q' | 'w') if ctrl => return false,
+            Key::Char('p') if ctrl => dtui::spawn(&format!("dtprint '{}'", self.file.display().to_string().replace('\'', "'\\''"))),
             Key::Char('f') if ctrl => self.act(Do::Find),
             Key::Char('/') => self.act(Do::Find),
             Key::Char('c') if ctrl => {

@@ -278,6 +278,10 @@ impl Note {
                 'n' => {
                     self.leave(Next::New);
                 }
+                'p' => match &self.path {
+                    Some(p) => dtui::spawn(&format!("dtprint '{}'", p.display().to_string().replace('\'', "'\\''"))),
+                    None => self.said = "Save it first; then Ctrl+P prints what is saved.".into(),
+                },
                 'q' | 'w' => return self.leave(Next::Close),
                 'f' => (self.ask, self.line) = (Some(Ask::Find), self.t.picked().filter(|p| !p.contains('\n')).unwrap_or_default()),
                 'a' => {

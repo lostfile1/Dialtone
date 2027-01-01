@@ -10,6 +10,21 @@ pub use x11rb;
 
 mod choose;
 mod term;
+pub mod keys;
+pub mod alarms;
+
+/// A time as the clock on the wall has it here: year, month, day, hour,
+/// minute, second, and the day of the year.
+pub fn local(t: u64) -> (i32, u32, u32, u32, u32, u32, u32) {
+    let t = t as libc::time_t;
+    // SAFETY: both point at values of ours, and localtime_r keeps nothing
+    let tm = unsafe {
+        let mut tm: libc::tm = std::mem::zeroed();
+        libc::localtime_r(&t, &mut tm);
+        tm
+    };
+    (tm.tm_year + 1900, tm.tm_mon as u32 + 1, tm.tm_mday as u32, tm.tm_hour as u32, tm.tm_min as u32, tm.tm_sec as u32, tm.tm_yday as u32)
+}
 pub mod drag;
 pub mod rec;
 pub mod tunes;
@@ -311,6 +326,14 @@ impl Ui {
         let new = matches!(e, x11rb::protocol::Event::PropertyNotify(p) if p.window == self.root && p.atom == self.atom("_DT_RELOAD"));
         if new {
             self.theme = Theme::load();
+            // the layout of the keyboard may be another now
+            let s = self.conn.setup();
+            let (min, max) = (s.min_keycode, s.max_keycode);
+            if let Some(r) = self.conn.get_keyboard_mapping(min, max - min + 1).ok().and_then(|c| c.reply().ok()) {
+                if let Ok(mut n) = keys::NEWER.lock() {
+                    *n = Some((min, r.keysyms_per_keycode as usize, r.keysyms));
+                }
+            }
         }
         new
     }
@@ -500,8 +523,14 @@ impl Keymap {
     /// rest that came with it.
     pub fn lookup(&self, code: u8, state: u16) -> Key {
         let (shift, caps, num, altgr) = (state & 1 != 0, state & 2 != 0, state & 0x10 != 0, state & 0x80 != 0);
-        let base = (code.saturating_sub(self.min)) as usize * self.per;
-        let get = |i: usize| if i < self.per { self.syms.get(base + i).copied().unwrap_or(0) } else { 0 };
+        // a table that came after ours counts
+        let newer = keys::NEWER.lock().ok();
+        let (min, per, syms) = match newer.as_ref().and_then(|n| n.as_ref()) {
+            Some((min, per, syms)) => (*min, *per, syms.as_slice()),
+            None => (self.min, self.per, self.syms.as_slice()),
+        };
+        let base = (code.saturating_sub(min)) as usize * per;
+        let get = |i: usize| if i < per { syms.get(base + i).copied().unwrap_or(0) } else { 0 };
         // two symbols for each keyboard layout, then those with AltGr
         let mut at = if altgr && get(4) != 0 { 4 } else if state & 0x6000 != 0 && get(2) != 0 { 2 } else { 0 };
         if altgr && at == 0 && get(2) != 0 {

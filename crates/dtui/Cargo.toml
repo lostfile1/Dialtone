@@ -7,3 +7,4 @@ license.workspace = true
 [dependencies]
 dtkeep = { path = "../dtkeep" }
 x11rb.workspace = true
+libc.workspace = true

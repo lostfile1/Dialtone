@@ -5,21 +5,21 @@ use crate::*;
 use dtsaver::night;
 
 const BW: i32 = 130;
-const SIDES: i32 = W - M - 2 * BW - 4;
+const SIDES: i32 = W - M - 3 * BW - 8;
 const NIGHTS: [(&str, &str); 3] = [("off", "Never"), ("evening", "Evenings"), ("on", "Always")];
 
 impl App {
     /// The two sides of the page for the screen.
     pub fn draw_sides(&self) {
-        for (i, n) in ["Saver & lock", "Seeing"].iter().enumerate() {
-            self.ui.button(self.buf, SIDES + i as i32 * (BW + 4), TOP - 8, BW, 24, n, (i == 1) == (self.page == Page::Seeing));
+        for (i, (n, p)) in [("Saver & lock", Page::Screen), ("Seeing", Page::Seeing), ("Keyboard", Page::Keys)].iter().enumerate() {
+            self.ui.button(self.buf, SIDES + i as i32 * (BW + 4), TOP - 8, BW, 24, n, self.page == *p);
         }
     }
     pub fn click_sides(&mut self, x: i32, y: i32) -> bool {
         if !(TOP - 8..TOP + 16).contains(&y) || x < SIDES {
             return false;
         }
-        let to = if x < SIDES + BW { Page::Screen } else { Page::Seeing };
+        let to = [Page::Screen, Page::Seeing, Page::Keys][((x - SIDES) / (BW + 4)).clamp(0, 2) as usize];
         self.turn_to(PAGES.iter().position(|p| p.0 == to).unwrap_or(0));
         true
     }

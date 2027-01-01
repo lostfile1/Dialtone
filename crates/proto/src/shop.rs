@@ -22,7 +22,32 @@ pub fn worth(what: u8) -> Option<u32> {
         Group::Fish | Group::Dug => Some((60 / (*often).max(1)).max(2)),
         Group::Crop => Some(2 + *a * 3 / 5),
         Group::Seed => None,
+        // twice what went in, and a little for the work
+        Group::Meal => Some(crate::cook::recipe(what)?.iter().map(|(w, n)| worth(*w).unwrap_or(0) * n).sum::<u32>() * 2 + 3),
     }
+}
+
+/// An item up for auction.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Lot {
+    pub id: u32,
+    pub kind: u8,
+    pub name: String,
+    pub by: String,
+    /// the highest bid, or where bidding starts
+    pub bid: u32,
+    pub bidder: String,
+    /// seconds until it ends
+    pub left: u32,
+    pub mine: bool,
+    /// the highest bid is ours
+    pub ours: bool,
+}
+pub const LOTS_MAX: usize = 60;
+pub const LOTS_EACH: usize = 3;
+/// What the next bid has to be at least.
+pub fn next_bid(l: &Lot) -> u32 {
+    if l.bidder.is_empty() { l.bid.max(1) } else { l.bid + (l.bid / 10).max(1) }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -55,6 +80,18 @@ pub enum Ask {
     Sell { what: u8, n: u32 },
     /// Who has the most here.
     Top,
+    /// What the museum has, and give it one of ours that it lacks.
+    Museum,
+    Donate { what: u8 },
+    /// What is up for auction; put an item up; and bid.
+    Auctions,
+    Auction { item: crate::Item, least: u32, hours: u8 },
+    Bid { lot: u32, coins: u32 },
+    /// Wrap an item, coins or both for someone, by their key; and open the next of ours.
+    Gift { to: String, item: Option<crate::Item>, coins: u32, note: String },
+    Open,
+    /// The badges of someone here.
+    Badges { of: u32 },
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -64,6 +101,13 @@ pub enum News {
     Goods { piece: Option<u32>, whose: String, goods: Vec<Good> },
     /// What things to wear and ride cost here (wear), and which we have.
     Wear { prices: Vec<(String, u32, Option<u32>)>, have: Vec<String> },
+    /// What the museum has: which thing, and who brought it.
+    Museum { has: Vec<(u8, String)> },
+    Lots { lots: Vec<Lot> },
+    /// So many presents wait to be opened; the first is from them.
+    Presents { n: u32, from: String },
+    Opened { from: String, what: String, note: String },
+    Badges { who: String, has: Vec<u8> },
     /// The most coins, the biggest fish (who, which, cm) and the most games won.
     Top { coins: Vec<(String, u64)>, fish: Vec<(String, String, u32)>, wins: Vec<(String, u32)> },
 }

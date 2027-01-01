@@ -538,6 +538,14 @@ for i in range(8):
 d.rectangle((0, 0, 31, 9), outline=K); d.line((1, 1, 30, 1), fill=RED3)
 box(d, 11, 22, 20, 28, YEL, lo=YEL2); d.line((15, 23, 15, 27), fill=K); d.line((13, 25, 18, 25), fill=YEL2)
 
+# a glass case for a museum
+im, d = piece(2, 2)
+box(d, 1, 18, 30, 30, WOOD2, hi=WOOD, lo=K)
+box(d, 0, 15, 31, 18, WOOD3, lo=WOOD)
+box(d, 2, 3, 29, 15, BLU3, hi=WHT); d.line((4, 5, 8, 5), fill=WHT); d.line((4, 7, 6, 7), fill=WHT)
+d.ellipse((6, 9, 12, 13), fill=YEL, outline=K); d.polygon([(17, 13), (20, 7), (23, 13)], fill=GRY3, outline=K); dots(im, RED, (26, 12), (26, 11))
+box(d, 11, 21, 20, 26, YEL, lo=YEL2); d.line((13, 23, 18, 23), fill=K); d.line((13, 25, 16, 25), fill=K)
+
 # -- spring
 # cherry tree in blossom
 tree(BLO, BLO2, BLO3, [(4, 28), (8, 30), (23, 29), (27, 27), (21, 31)])

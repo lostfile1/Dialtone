@@ -52,6 +52,8 @@ That takes away the house such worlds began with.
 | Q, or S | wave, dance, cheer and so on; S sits down |
 | R | on your bike, and off it |
 | T | the best of this world: coins, fish, games won |
+| L | the auctions |
+| O | open a present that waits for you |
 | K | the camera |
 | P | the ranks here |
 | N | a map; outdoors `+` and `-` go nearer and further |
@@ -64,7 +66,7 @@ Anyone: `/who`, `/msg NAME TEXT`, `/r TEXT` (answer the last message),
 `/mail NAME TEXT`, `/friend NAME`, `/send NAME FILE`, `/accept`, `/decline`,
 `/ranks`, `/storage` (how much you use), `/pickup` (clear away something you put down), `/invite` (copy this world's
 address), `/home`, `/start`, `/go HOME`,
-`/knock HOME`, `/letin NAME`, `/pay NAME COINS`, `/trade NAME`, `/buy THING`, `/top`, `/contest`, `/photo`, `/wave`, `/dance`, `/sit`, `/cheer`, `/laugh`, `/love`, `/wonder`, `/sleep`, `/page HOME` (read its page), `/wear` (put on the theme or
+`/knock HOME`, `/letin NAME`, `/pay NAME COINS`, `/trade NAME`, `/buy THING`, `/gift NAME COINS`, `/auctions`, `/museum`, `/badges`, `/top`, `/contest`, `/photo`, `/wave`, `/dance`, `/sit`, `/cheer`, `/laugh`, `/love`, `/wonder`, `/sleep`, `/page HOME` (read its page), `/wear` (put on the theme or
 cursor you just took).
 
 At home: `/room NAME`, `/stairs up` or `down`, `/undoor`, `/guest NAME`,
@@ -365,7 +367,7 @@ The line at the bottom says what **Space** does where you stand.
 
 Your finds are kept by that world. Enter on one makes it an item, to keep in your inventory
 or give away. Such items have folders of their own in the inventory, and on the disk in `Dialtone/Items`:
-**Fish**, **Dug up** and **Grown**. The ones you had before are moved there the next time you start the world browser. **S** sells one for coins, **A** all of that kind.
+**Fish**, **Dug up**, **Grown** and **Meals**. The ones you had before are moved there the next time you start the world browser. **S** sells one for coins, **A** all of that kind.
 
 #### Coins and shops
 
@@ -418,6 +420,31 @@ What the world sells is paid to nobody: those coins are gone. The owner has ever
 | `/contest stop` | call it off; nobody is paid |
 
 **T**, or `/top`, shows who has the most coins, caught the biggest fish and won the most games.
+
+**Cooking.** Put a **stove** from the furniture list in your home, stand beside it and press Space. It shows seven
+meals and what each takes: fish, and what you grew. A meal sells for more than twice what went into it, or you make
+it an item (Enter in your finds) to give away; those go to a folder `Meals`.
+
+**Better tools.** `/buy rod` gets a rod with which fish are longer and the rare ones bite twice as often;
+`/buy shovel` a shovel that digs up rare things twice as often. Like everything the world sells, the owner says what
+they cost with `/price`.
+
+**The museum.** A **museum case** from the furniture list, anywhere in the world, shows what the world's museum has:
+the first of each fish and each thing dug up, and who brought it. Space beside it, or `/museum`; Enter gives it one
+of yours that it lacks, for three times what that sells for. There are 23 things to find.
+
+**Auctions.** In your inventory, **A** on an item from this world puts it up for a day: choose where the bidding
+starts. **L**, or `/auctions`, lists what is up; Enter bids the next step. Your coins are held while you lead and come
+back when someone bids more. When it ends the winner has the item and you the coins, also if either is out; if
+nobody bid, it comes back to you.
+
+**Presents.** In your inventory, **W** on an item wraps it for someone who is here or one of your friends;
+`/gift NAME 50 happy birthday` wraps coins with a few words. Whoever it is for hears of it, at once or when they
+come, and opens it with **O**.
+
+**Badges.** Fourteen things earn a badge, among them your first catch, cooking, giving to the museum, trading,
+winning a contest or an auction, and catching every kind of fish. A little medal after your name says how many you
+have; click someone and choose "Their badges" to see which, or `/badges` for yours.
 
 **To sell furniture you made**, bring it into the world (U, "My own"), then choose it under "This world" and press **P**
 for its price. From then on others have to buy it once before they can put it down, as often as they like. 0 makes it
@@ -472,7 +499,7 @@ A visitor can have a room to decorate in two ways:
 ![room](screenshot-room.png)
 
 Press B to build, then F (or U at any time) for the furniture list. There are
-67 pieces to start with, and more for the seasons.
+68 pieces to start with, and more for the seasons.
 
 - **Click** puts the piece down, and again for another. The outline is red
   where it won't fit. **R** turns it round.
@@ -874,6 +901,12 @@ Look & Settings > Screen > Seeing.
   colours in a window for testing.
 - **Magnifier:** goes with the pointer. Windows and `+` makes it larger, Windows and `-` smaller and then away.
 
+### The keyboard
+
+Look & Settings > Screen > Keyboard sets the layout of the keyboard, and a second one to switch to with Alt+Shift,
+Windows+Space or Caps Lock. It changes at once, also in programs that are open, and is set again each time you log
+in. "Leave alone" keeps what the computer has.
+
 ### The login screen
 
 Dialtone has a login screen of its own, for computers that use **LightDM** to log in. It shows who can log in,
@@ -1077,6 +1110,21 @@ page, Ctrl+C copies the words of the page.
 
 It also shows the words of `.docx` and `.odt` files, without their looks: no fonts, tables or pictures.
 
+### Printing
+
+**Ctrl+P** in the PDF viewer, the picture viewer and Notepad asks which printer and how many copies, and sends
+the file there. Printing is done by CUPS, as on every Linux desktop: if it isn't installed or no printer is set
+up yet, the window says what to do. Printers are added at `http://localhost:631`.
+
+### Clock and sound recorder
+
+**Clock** in the Dial menu has alarms, timers and a stopwatch. Alarms ring every day at their time, timers after
+so many minutes, both with a notice and a sound, also when the window is closed; the computer has to be on and you
+logged in.
+
+**Sound Recorder** records the microphone: Space begins and ends. Recordings are WAV files in `Music/Recordings`;
+Enter plays one.
+
 ### Videos of the screen
 
 Dial > Screen Recorder, or **Windows+R** to begin and to end. It records the whole screen, one window or a part, without sound, with
@@ -1229,6 +1277,7 @@ that you are logged in. **Worlds** in Settings, General turns it off.
 | Windows+V | copied lately |
 | Windows+R | record the screen, or stop |
 | Windows and + / - | magnifier, larger / smaller |
+| Ctrl+P | print, in the PDF viewer, the picture viewer and Notepad |
 | Ctrl+Shift+Esc | system monitor |
 | Ctrl+Alt+A / D | add a shortcut / show the desktop |
 | Ctrl+Alt+L | lock the screen |

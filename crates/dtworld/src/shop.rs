@@ -43,6 +43,7 @@ impl App {
                 (self.shop.coins, self.shop.known) = (coins, true);
             }
             News::Wear { prices, have } => self.wear_msg(prices, have),
+            n @ (News::Museum { .. } | News::Lots { .. } | News::Presents { .. } | News::Opened { .. } | News::Badges { .. }) => self.market_msg(n),
             News::Top { coins, fish, wins } => self.top_msg(coins, fish, wins),
             News::Goods { piece, whose, mut goods } => {
                 goods.truncate(proto::furniture::MADE_MAX);

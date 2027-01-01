@@ -64,6 +64,10 @@ fn mix(a: u64, b: u64) -> u64 {
     h ^ h >> 32
 }
 /// A number below `n` that nobody can guess.
+/// How often something comes up with a good tool: what is rare, twice as often.
+fn rarer(often: u32, tool: bool) -> u32 {
+    if tool && often <= 10 { often * 2 } else { often }
+}
 fn roll(n: u32) -> u32 {
     u32::from_str_radix(&nonce()[..8], 16).unwrap_or(0) % n.max(1)
 }
@@ -226,14 +230,14 @@ impl State {
         let (p, r) = (&self.clients[&id].player, self.room(id));
         [(0, 1), (0, -1), (1, 0), (-1, 0)].iter().map(|(a, b)| (p.x + a, p.y + b)).find(|(x, y)| r.tile(*x, *y) == Some(T_WATER))
     }
-    fn a_fish(&self, id: u32, (x, y): (i32, i32)) -> u8 {
+    fn a_fish(&self, id: u32, (x, y): (i32, i32), rod: bool) -> u8 {
         let r = self.room(id);
         let wet = (0..17 * 17).filter(|i| r.tile(x - 8 + i % 17, y - 8 + i / 17) == Some(T_WATER)).count();
         let (minute, _) = self.time();
         let place = if wet > 17 * 17 * 62 / 100 { SEA } else { FRESH };
         let hour = if (330..1260).contains(&minute) { DAY } else { NIGHT };
         let rain = matches!(self.weather(), proto::sky::Weather::Rain);
-        let all: Vec<(u8, u32)> = THINGS.iter().enumerate().filter(|(_, t)| t.1 == Group::Fish && t.3 & place > 0 && t.3 & hour > 0 && (t.3 & RAIN == 0 || rain)).map(|(i, t)| (i as u8, t.2)).collect();
+        let all: Vec<(u8, u32)> = THINGS.iter().enumerate().filter(|(_, t)| t.1 == Group::Fish && t.3 & place > 0 && t.3 & hour > 0 && (t.3 & RAIN == 0 || rain)).map(|(i, t)| (i as u8, rarer(t.2, rod))).collect();
         pick(&all)
     }
 
@@ -255,6 +259,8 @@ impl State {
         if THINGS[what as usize].1 == Group::Fish && what != 11 {
             self.contest_fish(id, size);
         }
+        let key = self.clients[&id].player.key.clone();
+        self.found_badges(&key, what);
         // something that rare is worth telling the others
         let rare = THINGS[what as usize].2 <= 3 && THINGS[what as usize].1 != Group::Crop && THINGS[what as usize].1 != Group::Seed;
         if first && rare {
@@ -264,6 +270,10 @@ impl State {
     }
     fn has(&mut self, key: &str, what: u8) -> Option<&mut (u32, u32, u32)> {
         self.field.kept.books.get_mut(key)?.get_mut(&what).filter(|f| f.0 > 0)
+    }
+    /// Did they ever have one?
+    pub fn field_ever(&self, key: &str, what: u8) -> bool {
+        self.field.kept.books.get(key).and_then(|b| b.get(&what)).is_some_and(|f| f.1 > 0)
     }
     /// How many of a find they have.
     pub fn field_has(&self, key: &str, what: u8) -> u32 {
@@ -293,7 +303,8 @@ impl State {
     pub fn show_book(&self, id: u32) {
         let none = Book::new();
         let b = self.field.kept.books.get(&self.clients[&id].player.key).unwrap_or(&none);
-        self.tell(id, &S2C::Field { news: News::Book { finds: b.iter().map(|(w, f)| Find { what: *w, n: f.0, ever: f.1, best: f.2 }).collect() } });
+        let ver = self.clients[&id].ver;
+        self.tell(id, &S2C::Field { news: News::Book { finds: b.iter().filter(|(w, _)| !Self::meals_hidden(ver, **w)).map(|(w, f)| Find { what: *w, n: f.0, ever: f.1, best: f.2 }).collect() } });
     }
 
     pub fn field_act(&mut self, id: u32, act: Act) {
@@ -318,10 +329,12 @@ impl State {
                 if !on {
                     return self.info(id, "You pull the line in. Nothing had bitten yet.");
                 }
-                let what = self.a_fish(id, at);
+                let rod = self.has_tool(id, proto::wear::ROD);
+                let what = self.a_fish(id, at, rod);
                 let (a, b) = THINGS[what as usize].4;
-                // long ones are rarer: the smaller of two
-                let size = a + roll(b - a + 1).min(roll(b - a + 1));
+                // long ones are rarer: the smaller of two, and with a good rod the better of two such
+                let one = || roll(b - a + 1).min(roll(b - a + 1));
+                let size = a + if rod { one().max(one()) } else { one() };
                 self.found(id, what, size);
             }
             Act::Dig => {
@@ -339,7 +352,8 @@ impl State {
                 k.dug.insert((x.div_euclid(CHUNK), y.div_euclid(CHUNK)));
                 self.field_cast(x, y, |_| News::Gone { x, y });
                 let g = if roll(100) < 45 { Group::Seed } else { Group::Dug };
-                let all: Vec<(u8, u32)> = THINGS.iter().enumerate().filter(|(_, t)| t.1 == g).map(|(i, t)| (i as u8, t.2)).collect();
+                let shovel = g == Group::Dug && self.has_tool(id, proto::wear::SHOVEL);
+                let all: Vec<(u8, u32)> = THINGS.iter().enumerate().filter(|(_, t)| t.1 == g).map(|(i, t)| (i as u8, rarer(t.2, shovel))).collect();
                 self.found(id, pick(&all), 0);
             }
             Act::Plant { what } => {
@@ -408,6 +422,7 @@ impl State {
                     }
                 }
             }
+            Act::Cook { meal } => self.cook(id, meal),
             Act::Take { what } => {
                 let Some(kind) = field::item_kind(what) else { return self.info(id, "Seeds stay in the book until you plant them.") };
                 let Some(f) = self.has(&me.key, what) else { return self.info(id, "You have none of those left.") };

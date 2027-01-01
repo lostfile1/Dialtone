@@ -27,6 +27,8 @@ keep() {
         sleep 0.5
     done
 }
+# the keyboard layout that was chosen in Look & Settings, if one was
+dtsettings --keys 2>/dev/null || true
 keep dtwm &
 WM=$!
 sleep 0.3

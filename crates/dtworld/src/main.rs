@@ -25,6 +25,7 @@ mod poses;
 mod shelves;
 mod shop;
 mod fair;
+mod market;
 mod wires;
 mod stored;
 mod sky;
@@ -155,6 +156,7 @@ struct App {
     poses: poses::Poses,
     shop: shop::Shop,
     fair: fair::Fair,
+    market: market::Market,
     pages: pages::Pages,
     /// the version that is out, if it is newer than this
     newer: Option<String>,
@@ -387,7 +389,7 @@ fn main() -> Res<()> {
     let mut app = App {
         view: None,
         wired: Default::default(),
-        voice: voice::Voice::new(&keys), sky: sky::Sky::new(&ui, win)?, homes: Default::default(), boards: Default::default(), out: Default::default(), shelves: Default::default(), poses: Default::default(), shop: Default::default(), fair: Default::default(), pages, newer: None, bye: None, leaving: None, tour: tour::Tour::default(), cab: cabinet::Cab::default(), addr: String::new(),
+        voice: voice::Voice::new(&keys), sky: sky::Sky::new(&ui, win)?, homes: Default::default(), boards: Default::default(), out: Default::default(), shelves: Default::default(), poses: Default::default(), shop: Default::default(), fair: Default::default(), market: Default::default(), pages, newer: None, bye: None, leaving: None, tour: tour::Tour::default(), cab: cabinet::Cab::default(), addr: String::new(),
         games: games::Games::new(&ui, &keys)?, sound: music::Sound::new(), a_reload: ui.atom("_DT_RELOAD"), talk: Default::default(), taker, for_shelf: None, clip: None, shift: false, desk, furnish, ranks: Default::default(), log: vec![], alerts: vec![], lists: (Instant::now(), dtnet::lists_changed()), heard: (0, Instant::now()), pos: (44, 58),
         ui, win, buf, w, h, ident, me, nick: dtnet::nick(), screen: Screen::Menu, bookmarks: dtnet::bookmarks(), friends: dtnet::friends(), whereabouts: vec![],
         share: dtui::setting("share").as_deref() == Some("on"), sel: 0, input: String::new(), msg: String::new(), frame: 0, look: Look::default(), sprite: None,
@@ -643,6 +645,7 @@ impl App {
                 self.furniture_moved_on();
                 self.shop_moved_on();
                 self.fair_moved_on();
+                self.market_moved_on();
                 self.homes_arrived(place);
                 self.boards_moved_on();
                 self.outside_moved_on();
@@ -1153,6 +1156,7 @@ impl App {
             S2C::Shop { news } => self.shop_msg(news),
             S2C::Trade { news } => self.trade_msg(news),
             S2C::Ride { id, on } => self.ride_msg(id, on),
+            S2C::Badges { id, n } => self.badges_msg(id, n),
             S2C::Contest { now } => self.contest_msg(now),
             S2C::Sky { outdoors, minute, pace, weather } => self.sky_msg(outdoors, minute, pace, weather),
             m @ (S2C::Club { .. } | S2C::Table { .. } | S2C::TableGone | S2C::Coin { .. } | S2C::Scores { .. }) => self.game_msg(m),
@@ -1508,6 +1512,7 @@ impl App {
                         'k' => self.photo_mode(),
                         'r' => self.ride_key(),
                         't' => self.open_top(),
+                        c @ ('o' | 'l') => self.market_key(c),
                         _ => {}
                     },
                     _ => {}
@@ -1545,6 +1550,9 @@ impl App {
                 }
                 if let Some(piece) = self.shop_near() {
                     return self.shop_ask(proto::shop::Ask::Goods { piece: Some(piece) });
+                }
+                if self.market_use(None) {
+                    return;
                 }
                 if !self.field_use() {
                     self.send(C2S::Take);
@@ -1746,6 +1754,9 @@ impl App {
         }
         if let Some(piece) = self.shop_at(tx, ty) {
             return self.shop_ask(proto::shop::Ask::Goods { piece: Some(piece) });
+        }
+        if self.market_use(Some((tx, ty))) {
+            return;
         }
         if let Some(p) = self.files_at(tx, ty) {
             return self.open_files(p);

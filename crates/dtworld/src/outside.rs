@@ -68,6 +68,7 @@ impl App {
                     Group::Seed => format!("You have a {}. C opens your book: plant it from there.", t.0.to_lowercase()),
                     Group::Crop => format!("You picked: {}.{more}", t.0),
                     Group::Dug => format!("You dug up: {}.{more}", t.0),
+                    Group::Meal => format!("You cooked: {}.", t.0),
                 };
                 self.say(pal::TITLE, say);
             }
@@ -176,7 +177,7 @@ impl App {
         if f.is_none_or(|f| f.n == 0) {
             return;
         }
-        if what >= SEEDS {
+        if (SEEDS..proto::cook::MEALS).contains(&what) {
             self.overlay = Overlay::None;
             return self.send(C2S::Field { act: Act::Plant { what } });
         }

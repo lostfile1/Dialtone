@@ -45,7 +45,7 @@ pub const ICONS: [(&str, [&str; 16]); 34] = [
 ];
 
 /// Our own programs and their icons.
-pub const OURS: [(&str, &str); 28] = [("dtview", "picture"), ("dtvideo", "record"), ("dtdoc", "file"), ("dtgreet", "gear"), ("dttunes", "music"), ("dtsearch", "lens"), ("dtlens", "lens"), ("dtrec", "record"), ("dtreport", "clip"), ("dtfiles --storage", "safe"), ("dtupdate", "disk"), ("dtchat", "chat"), ("dtlink", "waves"), ("dtblue", "bluetooth"), ("dtworld", "globe"), ("dtmail", "mail"), ("dtcal", "calendar"), ("dtfiles", "folder"), ("dtfurn", "sofa"), ("dtsettings", "gear"), ("dtapps", "star"), ("dtnote", "file"), ("dtpaint", "paint"), ("xterm", "terminal"), ("dtterm", "terminal"), ("dttop", "chart"), ("dtcalc", "sum"), ("dtclip", "clip")];
+pub const OURS: [(&str, &str); 31] = [("dtprint", "file"), ("dtclock", "calendar"), ("dtmemo", "record"),("dtview", "picture"), ("dtvideo", "record"), ("dtdoc", "file"), ("dtgreet", "gear"), ("dttunes", "music"), ("dtsearch", "lens"), ("dtlens", "lens"), ("dtrec", "record"), ("dtreport", "clip"), ("dtfiles --storage", "safe"), ("dtupdate", "disk"), ("dtchat", "chat"), ("dtlink", "waves"), ("dtblue", "bluetooth"), ("dtworld", "globe"), ("dtmail", "mail"), ("dtcal", "calendar"), ("dtfiles", "folder"), ("dtfurn", "sofa"), ("dtsettings", "gear"), ("dtapps", "star"), ("dtnote", "file"), ("dtpaint", "paint"), ("xterm", "terminal"), ("dtterm", "terminal"), ("dttop", "chart"), ("dtcalc", "sum"), ("dtclip", "clip")];
 
 /// Its points, with how solid each is in the top byte.
 pub fn icon(name: &str, t: &Theme) -> Option<[u32; 256]> {

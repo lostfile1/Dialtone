@@ -19,7 +19,7 @@ use x11rb::connection::Connection;
 use x11rb::protocol::xproto::*;
 use x11rb::protocol::Event;
 
-const BEFORE: [(&str, &str); 17] = [
+const BEFORE: [(&str, &str); 18] = [
     ("World Browser", "dtworld"),
     ("Chat", "dtchat"),
     ("Mail", "dtmail"),
@@ -35,7 +35,8 @@ const BEFORE: [(&str, &str); 17] = [
     ("System Monitor", "dttop"),
     ("Clipboard", "dtclip"),
     ("Screen Recorder", "dtrec"),
-    ("Magnifier", "dtlens"),
+    ("Sound Recorder", "dtmemo"),
+    ("Clock", "dtclock"),
     ("", ""),
 ];
 const AFTER: [(&str, &str); 8] = [("Add Shortcut...", "dtapps"), ("", ""), ("Look & Settings", "dtsettings"), ("Welcome Tour", "dtworld --tour"), ("Update...", "dtupdate"), ("", ""), ("Log Out", "!quit"), ("Shut Down...", "!leave")];
@@ -51,13 +52,18 @@ fn icon_of(command: &str) -> String {
 }
 
 /// The Dial menu: our own programs, then the user's shortcuts, as many as
-/// fit on the screen.
+/// fit on the screen. On a low screen some of ours give way too: the search
+/// on the Windows key still finds them.
 fn menu_items(sh: i32) -> Vec<Shortcut> {
     let own = |v: &[(&str, &str)]| v.iter().map(|(a, b)| Shortcut { name: a.to_string(), command: b.to_string(), icon: icon_of(b), ..Shortcut::default() }).collect::<Vec<_>>();
     let mut m = own(&BEFORE);
     let after = if system::in_a_window() { &AFTER[..7] } else { &AFTER[..] };
     let ours = BEFORE.iter().chain(after).filter(|x| !x.0.is_empty()).count() as i32;
-    let room = ((sh - PANEL_H as i32 - 8 - 3 * 8) / ITEM_H - ours).max(0) as usize;
+    let rows = (sh - PANEL_H as i32 - 8 - 3 * 8) / ITEM_H;
+    for out in ["dtclip", "dtfurn", "dttop", "dtcalc"].iter().take((ours - rows).max(0) as usize) {
+        m.retain(|s| s.command != *out);
+    }
+    let room = (rows - ours).max(0) as usize;
     m.extend(dtlaunch::load().into_iter().filter(|s| s.menu).take(room));
     m.extend(own(after));
     m

@@ -288,6 +288,12 @@ impl View {
             Key::Escape => return false,
             Key::Char('q' | 'w') if ctrl => return false,
             Key::Char('c') if ctrl => Do::Copy,
+            Key::Char('p') if ctrl => {
+                if let Some(p) = self.path() {
+                    dtui::spawn(&format!("dtprint '{}'", p.display().to_string().replace('\'', "'\\''")));
+                }
+                return true;
+            }
             Key::Left | Key::PageUp | Key::Backspace => Do::Before,
             Key::Right | Key::PageDown | Key::Char(' ') => Do::After,
             Key::Home if !self.all.is_empty() => { self.at = self.all.len() - 1; Do::After }

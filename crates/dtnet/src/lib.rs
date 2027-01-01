@@ -201,6 +201,7 @@ pub fn item_folder(kind: u8) -> Option<&'static str> {
         proto::KIND_FISH => Some("Fish"),
         proto::KIND_FIND => Some("Dug up"),
         proto::KIND_CROP => Some("Grown"),
+        proto::KIND_MEAL => Some("Meals"),
         _ => None,
     }
 }

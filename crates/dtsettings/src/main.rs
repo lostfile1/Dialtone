@@ -12,6 +12,7 @@ mod extras;
 mod general;
 mod look;
 mod seeing;
+mod keys;
 mod term;
 
 use dtui::{pal, Choose, Said, Key, Res, Theme, Ui};
@@ -43,17 +44,24 @@ pub enum Page {
     Sounds,
     Screen,
     Seeing,
+    Keys,
     Apps,
     Extras,
     General,
 }
-const PAGES: [(Page, &str, &str); 12] = [(Page::Themes, "Themes", "--themes"), (Page::Background, "Background", "--background"), (Page::Colours, "Colours", "--colours"), (Page::Cursor, "Cursor", "--cursor"), (Page::Windows, "Windows", "--windows"), (Page::Terminal, "Terminal", "--terminal"), (Page::Sounds, "Sounds", "--sounds"), (Page::Screen, "Screen", "--screen"), (Page::Seeing, "Seeing", "--seeing"), (Page::Apps, "Apps", "--apps"), (Page::Extras, "Extras", "--extras"), (Page::General, "General", "--general")];
+/// Seeing and Keyboard are sides of Screen, not tabs of their own.
+fn side(p: Page) -> bool {
+    matches!(p, Page::Seeing | Page::Keys)
+}
+const PAGES: [(Page, &str, &str); 13] = [(Page::Themes, "Themes", "--themes"), (Page::Background, "Background", "--background"), (Page::Colours, "Colours", "--colours"), (Page::Cursor, "Cursor", "--cursor"), (Page::Windows, "Windows", "--windows"), (Page::Terminal, "Terminal", "--terminal"), (Page::Sounds, "Sounds", "--sounds"), (Page::Screen, "Screen", "--screen"), (Page::Seeing, "Seeing", "--seeing"), (Page::Keys, "Keyboard", "--keyboard"), (Page::Apps, "Apps", "--apps"), (Page::Extras, "Extras", "--extras"), (Page::General, "General", "--general")];
 
 pub struct App {
     pub ui: Ui,
     pub win: Window,
     pub buf: Pixmap,
     pub page: Page,
+    /// the last try to set the keyboard layout went well
+    pub keys_work: bool,
     /// the theme in use, by its name in the settings file
     pub theme: String,
     pub own: Vec<String>,
@@ -83,6 +91,11 @@ pub struct App {
 fn main() -> Res<()> {
     let mut page = Page::Themes;
     if let Some(a) = std::env::args().nth(1) {
+        // at login: the layout of the keyboard that was chosen
+        if a == "--keys" {
+            dtui::keys::apply();
+            return Ok(());
+        }
         match PAGES.iter().find(|p| p.2 == a) {
             Some(p) => page = p.0,
             None => {
@@ -101,7 +114,7 @@ fn main() -> Res<()> {
     ui.conn.map_window(win)?;
     ui.watch_settings();
     let keys = ui.keymap()?;
-    let mut a = App { ui, win, buf, page, theme: String::new(), own: vec![], top: 0, said: String::new(), season: (None, None), thumbs: HashMap::new(), choose: None, colours: Default::default(), terms: Default::default(), general: general::General::new(), extras: Default::default(), apps: Default::default(), pointers: Default::default(), moving: Cell::new(false), began: std::time::Instant::now(), held: None };
+    let mut a = App { ui, win, buf, page, keys_work: true, theme: String::new(), own: vec![], top: 0, said: String::new(), season: (None, None), thumbs: HashMap::new(), choose: None, colours: Default::default(), terms: Default::default(), general: general::General::new(), extras: Default::default(), apps: Default::default(), pointers: Default::default(), moving: Cell::new(false), began: std::time::Instant::now(), held: None };
     a.read();
     loop {
         a.moving.set(false);
@@ -205,10 +218,10 @@ impl App {
     /// Where a tab is, and how wide; each has the same room beside its name.
     fn tab(&self, i: usize) -> (i32, i32) {
         // Seeing is a side of Screen, not a tab
-        let shown = |p: &&(Page, &str, &str)| p.0 != Page::Seeing;
+        let shown = |p: &&(Page, &str, &str)| !side(p.0);
         let all: i32 = PAGES.iter().filter(shown).map(|p| self.ui.text_w(p.1)).sum();
-        let pad = (W - 12 - all) / (PAGES.len() - 1) as i32;
-        let w = if PAGES[i].0 == Page::Seeing { 0 } else { self.ui.text_w(PAGES[i].1) + pad };
+        let pad = (W - 12 - all) / PAGES.iter().filter(shown).count() as i32;
+        let w = if side(PAGES[i].0) { 0 } else { self.ui.text_w(PAGES[i].1) + pad };
         (6 + PAGES[..i].iter().filter(shown).map(|p| self.ui.text_w(p.1) + pad).sum::<i32>(), w)
     }
     fn draw(&mut self) {
@@ -216,8 +229,8 @@ impl App {
         let (ui, b) = (&self.ui, self.buf);
         ui.fill(b, pal::FACE, 0, 0, W, H);
         ui.bevel(b, 6, TAB_H, W - 12, H - TAB_H - 6, true, pal::FACE);
-        for (i, (p, n, _)) in PAGES.iter().enumerate().filter(|p| p.1.0 != Page::Seeing) {
-            let ((x, tw), on) = (self.tab(i), *p == self.page || *p == Page::Screen && self.page == Page::Seeing);
+        for (i, (p, n, _)) in PAGES.iter().enumerate().filter(|p| !side(p.1.0)) {
+            let ((x, tw), on) = (self.tab(i), *p == self.page || *p == Page::Screen && side(self.page));
             let y = if on { 4 } else { 8 };
             ui.bevel(b, x, y, tw - 2, TAB_H - y + 2, true, pal::FACE);
             if on {
@@ -240,6 +253,7 @@ impl App {
             Page::Sounds => self.draw_sounds(),
             Page::Screen => self.draw_screen(),
             Page::Seeing => self.draw_seeing(),
+            Page::Keys => self.draw_keys(),
             Page::Apps => self.draw_apps(),
             Page::Extras => self.draw_extras(),
             Page::General => self.draw_general(),
@@ -278,6 +292,7 @@ impl App {
             Page::Sounds => self.click_sounds(x, y),
             Page::Screen => self.click_screen(x, y),
             Page::Seeing => self.click_seeing(x, y),
+            Page::Keys => self.click_keys(x, y),
             Page::Apps => self.click_apps(x, y),
             Page::Extras => self.click_extras(x, y),
             Page::General => self.click_general(x, y),

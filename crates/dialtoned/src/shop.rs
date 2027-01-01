@@ -151,14 +151,21 @@ impl State {
         }
         all.entry(key.into()).or_default()
     }
-    fn here_as(&self, key: &str) -> Vec<u32> {
+    pub fn here_as(&self, key: &str) -> Vec<u32> {
         self.clients.values().filter(|c| c.player.key == key && c.phone.is_none()).map(|c| c.player.id).collect()
     }
     pub fn paid(&mut self, key: &str, n: u64) {
         let p = self.purse(key);
         p.coins = p.coins.saturating_add(n);
+        let has = p.coins;
         for id in self.here_as(key) {
             self.show_purse(id);
+        }
+        if has >= 100 {
+            self.award(key, 7);
+        }
+        if has >= 1000 {
+            self.award(key, 8);
         }
     }
     /// A game was won: so much, unless they had enough of that today.
@@ -170,11 +177,15 @@ impl State {
             p.played = (day, 0);
         }
         p.wins = p.wins.saturating_add(1);
+        let wins = p.wins;
         let n = n.min(DAILY.saturating_sub(p.played.1));
         p.played.1 += n;
         if n > 0 {
             self.info(id, &format!("You get {} for that.", coins(n as u64)));
             self.paid(&key, n as u64);
+        }
+        if wins >= 10 {
+            self.award(&key, 10);
         }
     }
     /// Someone came in.
@@ -190,6 +201,8 @@ impl State {
         self.show_purse(id);
         self.show_wear(Some(id));
         self.show_contest(Some(id));
+        let key = self.clients[&id].player.key.clone();
+        self.deliver(&key);
     }
 
     /// May they put this piece down? What is for sale has to be bought.
@@ -430,6 +443,7 @@ impl State {
                 self.info(id, &format!("You gave {} {}.", them.name, coins(n)));
                 self.info(to, &format!("{name} gave you {}.", coins(n)));
             }
+            a @ (Ask::Museum | Ask::Donate { .. } | Ask::Auctions | Ask::Auction { .. } | Ask::Bid { .. } | Ask::Gift { .. } | Ask::Open | Ask::Badges { .. }) => self.market_ask(id, a),
             Ask::Top => {
                 let (coins, fish, wins) = self.top();
                 self.tell(id, &S2C::Shop { news: News::Top { coins, fish, wins } });

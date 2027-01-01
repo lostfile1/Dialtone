@@ -605,3 +605,96 @@ fn trades_wear_rides_and_contests() {
     a.say("/top");
     a.told("Most coins: boss");
 }
+
+#[test]
+fn cooking_the_museum_auctions_presents_and_badges() {
+    use proto::field::{Act, News as Field};
+    use proto::shop::{Ask, News};
+    let (boss, ann) = (someone(), someone());
+    let mut w = World::new(&boss);
+    let dir = w.1.clone();
+    w.changed(&boss, |v| {
+        // boss has a perch, two minnows, a tomato and a fossil; ann nothing
+        std::fs::write(dir.join("world.field"), serde_json::json!({ "plants": [], "books": { boss.public_hex(): { "1": [2, 2, 40], "0": [2, 2, 9], "26": [1, 1, 0], "17": [1, 1, 0] } }, "dug": [], "day": 0 }).to_string()).unwrap();
+        v["purses"][ann.public_hex()] = serde_json::json!({ "coins": 300 });
+        let r = v["rooms"].as_object_mut().unwrap().values_mut().next().unwrap();
+        let (cx, cy) = (r["w"].as_i64().unwrap() / 2, r["h"].as_i64().unwrap() / 2);
+        let mut stove = r["furniture"][0].clone();
+        stove["id"] = serde_json::json!(90_001);
+        stove["kind"] = serde_json::json!("stove");
+        stove["x"] = serde_json::json!(cx + 1);
+        stove["y"] = serde_json::json!(cy);
+        r["furniture"].as_array_mut().unwrap().push(stove);
+    });
+    let (mut b, mut a) = (Me::new(&w, &boss, "boss", false), Me::new(&w, &ann, "ann", false));
+    let book = |c: &mut Me| { c.send(C2S::Field { act: Act::Book }); c.hear(|m| if let S2C::Field { news: Field::Book { finds } } = m { Some(finds.iter().map(|f| (f.what, f.n)).collect::<Vec<_>>()) } else { None }) };
+    let purse = |c: &mut Me| { c.send(C2S::Shop { ask: Ask::Purse }); c.hear(|m| if let S2C::Shop { news: News::Purse { coins } } = m { Some(*coins) } else { None }) };
+
+    // a meal takes what it takes, beside a stove
+    b.send(C2S::Field { act: Act::Cook { meal: 39 } });
+    b.told("Fish pie takes 1 x cod");
+    b.send(C2S::Field { act: Act::Cook { meal: 37 } });
+    b.told("You cooked: Fish soup");
+    b.told("You earned a badge: Cook");
+    assert_eq!(book(&mut b), [(0, 0), (1, 2), (17, 1), (26, 0), (37, 1)]);
+
+    // the museum takes the first of a kind, once, and thanks for it
+    b.send(C2S::Shop { ask: Ask::Donate { what: 17 } });
+    a.told("gave the museum its fossil");
+    b.send(C2S::Shop { ask: Ask::Donate { what: 37 } });
+    b.told("what swims and what is dug up");
+    b.send(C2S::Shop { ask: Ask::Donate { what: 1 } });
+    b.send(C2S::Shop { ask: Ask::Donate { what: 1 } });
+    b.told("has a perch already, from boss");
+    b.send(C2S::Shop { ask: Ask::Museum });
+    assert_eq!(b.hear(|m| if let S2C::Shop { news: News::Museum { has } } = m { Some(has.iter().map(|h| h.0).collect::<Vec<_>>()) } else { None }), [1, 17]);
+    let had = purse(&mut b);
+    assert!(had > 0);
+
+    // an item goes up for auction; bids are held, and given back to whoever is outbid
+    std::thread::sleep(Duration::from_secs(4));
+    b.send(C2S::Field { act: Act::Take { what: 1 } });
+    let item = b.hear(|m| if let S2C::Grant { item } = m { Some(item.clone()) } else { None });
+    b.send(C2S::Shop { ask: Ask::Auction { item: item.clone(), least: 20, hours: 1 } });
+    a.told("up for auction, from 20 coins");
+    b.send(C2S::Shop { ask: Ask::Auction { item: item.clone(), least: 20, hours: 1 } });
+    b.told("Only things from this world, that are yours");
+    let lots = |m: &S2C| if let S2C::Shop { news: News::Lots { lots } } = m { Some(lots.clone()) } else { None };
+    a.send(C2S::Shop { ask: Ask::Auctions });
+    let lot = a.hear(lots)[0].clone();
+    assert_eq!((lot.bid, lot.mine, proto::shop::next_bid(&lot)), (20, false, 20));
+    a.send(C2S::Shop { ask: Ask::Bid { lot: lot.id, coins: 10 } });
+    a.told("The next bid is 20 coins or more");
+    a.send(C2S::Shop { ask: Ask::Bid { lot: lot.id, coins: 50 } });
+    a.told("You bid 50 coins");
+    b.send(C2S::Shop { ask: Ask::Bid { lot: lot.id, coins: 90 } });
+    b.told("That one is yours");
+    assert_eq!(purse(&mut a), 250);
+    // raising one's own bid only costs the difference
+    a.send(C2S::Shop { ask: Ask::Bid { lot: lot.id, coins: 280 } });
+    a.told("You bid 280 coins");
+    assert_eq!(purse(&mut a), 20);
+
+    // a present waits for whoever is out, and is opened when they like
+    std::thread::sleep(Duration::from_secs(4));
+    drop(a);
+    std::thread::sleep(Duration::from_secs(1));
+    b.say("/gift ann 7 for the road");
+    b.told("is wrapped: 7 coins. It waits until they come.");
+    b.told("You earned a badge: Generous");
+    b.say("/gift boss 7");
+    b.told("for someone else");
+    let mut a = Me::new(&w, &ann, "ann", false);
+    assert_eq!(a.hear(|m| if let S2C::Shop { news: News::Presents { n, from } } = m { Some((*n, from.clone())) } else { None }).0, 1);
+    a.send(C2S::Shop { ask: Ask::Open });
+    let (what, note) = a.hear(|m| if let S2C::Shop { news: News::Opened { what, note, .. } } = m { Some((what.clone(), note.clone())) } else { None });
+    assert_eq!((what.as_str(), note.as_str()), ("7 coins", "for the road"));
+    assert_eq!(purse(&mut a), 27);
+    a.send(C2S::Shop { ask: Ask::Open });
+    // badges are seen by others, and kept
+    b.say("/badges");
+    b.told("Your badges, 3 of 14");
+    let seen = std::cell::Cell::new((0, 0));
+    w.changed(&boss, |v| seen.set((v["badges"][boss.public_hex()].as_array().unwrap().len(), v["lots"][0]["best"][2].as_u64().unwrap())));
+    assert_eq!(seen.get(), (3, 280));
+}

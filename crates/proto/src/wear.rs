@@ -7,6 +7,9 @@ pub const OUTFITS: [&str; 5] = ["none", "suit", "armour", "space suit", "robe"];
 pub const SHINES: [&str; 5] = ["none", "golden", "ghost", "neon", "midnight"];
 pub const BIKE: &str = "ride:bike";
 pub const BOAT: &str = "ride:boat";
+/// a rod that catches bigger and rarer fish, and a shovel that finds rarer things
+pub const ROD: &str = "tool:rod";
+pub const SHOVEL: &str = "tool:shovel";
 
 /// All there is, with what it is called and what it costs unless the owner
 /// of a world says otherwise.
@@ -22,6 +25,8 @@ pub fn all() -> Vec<(String, String, u32)> {
     row(&mut v, "shine", &SHINES, &[250, 150, 180, 120]);
     v.push((BIKE.into(), "bike".into(), 100));
     v.push((BOAT.into(), "boat".into(), 150));
+    v.push((ROD.into(), "rod".into(), 160));
+    v.push((SHOVEL.into(), "shovel".into(), 120));
     v
 }
 pub fn name(kind: &str) -> Option<String> {
@@ -37,7 +42,7 @@ mod tests {
     #[test]
     fn every_one_has_a_price() {
         let a = all();
-        assert_eq!(a.len(), 5 + 4 + 4 + 2);
+        assert_eq!(a.len(), 5 + 4 + 4 + 4);
         assert!(a.iter().all(|w| w.2 > 0 && !w.1.is_empty()));
         assert_eq!((name("hat:1").as_deref(), name("ride:boat").as_deref(), name("hat:0"), name("hat:6")), (Some("crown"), Some("boat"), None, None));
     }

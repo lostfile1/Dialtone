@@ -301,6 +301,14 @@ impl App {
                 f(0xe0a060, 2, 6, 8, 1);
                 f(0xe0a060, 3, 4, 1, 5);
             }
+            KIND_MEAL => {
+                f(pal::DARK, 0, 6, 12, 5);
+                f(0xf0f0f0, 1, 7, 10, 3);
+                f(0xc87830, 3, 4, 6, 4);
+                f(0xe8a850, 4, 4, 4, 2);
+                f(0xd8d8d8, 5, 0, 1, 3);
+                f(0xd8d8d8, 7, 1, 1, 2);
+            }
             KIND_CROP => {
                 f(0x246a2c, 5, 5, 2, 7);
                 f(0x3a9a3c, 1, 7, 4, 2);
@@ -863,6 +871,17 @@ impl App {
                 ui.text(b, lx, y - ch - 11, 0xffffff, *col, t);
             }
             ui.text(b, lx + bw, y - ch - 11, fg, bg, &label);
+            // a little medal after the name, with how many badges
+            if p.badges > 0 {
+                let mx = lx + bw + ui.text_w(&label) + 2;
+                let t = p.badges.to_string();
+                ui.fill(b, pal::DARK, mx, y - ch - 11, ui.text_w(&t) + 13, ch as i32);
+                ui.fill(b, 0xf2c230, mx + 2, y - ch - 9, 7, 7);
+                ui.fill(b, 0xfff0a0, mx + 4, y - ch - 7, 3, 3);
+                ui.fill(b, 0xd03838, mx + 3, y - ch - 2, 2, 3);
+                ui.fill(b, 0x3a6ec8, mx + 6, y - ch - 2, 2, 3);
+                ui.text(b, mx + 11, y - ch - 11, 0xf2c230, pal::DARK, &t);
+            }
         }
         if self.poses.photo.is_some() {
             return self.draw_photo_bar();
@@ -944,9 +963,9 @@ impl App {
                 tools::Tool::Brush => &["Click or drag: paint", "Z: undo", "1-8: tile", "F: furniture", "W: connect", "Right-click: move", "B: stop building"],
             }
         } else if s.can_build {
-            &["Enter: chat", "V: talk", "B: build", "U: furniture", "I: inventory", "Tab: wardrobe", "F: friends", "M: mail", "H: homes", "N: map", "E: explore", "C: finds", "Q: wave, dance, sit", "K: camera", "R: bike", "T: the best here"]
+            &["Enter: chat", "V: talk", "B: build", "U: furniture", "I: inventory", "Tab: wardrobe", "F: friends", "M: mail", "H: homes", "N: map", "E: explore", "C: finds", "Q: wave, dance, sit", "K: camera", "R: bike", "T: the best here", "L: auctions", "O: open a present"]
         } else {
-            &["Enter: chat", "V: talk", "I: inventory", "Tab: wardrobe", "F: friends", "M: mail", "H: homes", "N: map", "E: explore", "C: finds", "Q: wave, dance, sit", "K: camera", "R: bike", "T: the best here"]
+            &["Enter: chat", "V: talk", "I: inventory", "Tab: wardrobe", "F: friends", "M: mail", "H: homes", "N: map", "E: explore", "C: finds", "Q: wave, dance, sit", "K: camera", "R: bike", "T: the best here", "L: auctions", "O: open a present"]
         };
         let near = if s.build || self.furnish.carry.is_some() { None } else if self.shelf_near().is_some() { Some("Space: look at it") } else if self.screen_near().is_some() { Some("Space: the big screen") } else if self.lever_near().is_some() { Some("Space: work it") } else if self.shop_near().is_some() { Some("Space: what is for sale") } else { self.field_here().map(|f| f.1) };
         let wired = if s.build && s.tool == tools::Tool::Wire && self.furnish.carry.is_none() { self.wire_hint() } else { vec![] };

@@ -29,6 +29,7 @@ mod pins;
 mod shelves;
 mod shop;
 mod fair;
+mod market;
 mod daily;
 mod field;
 mod village;
@@ -328,6 +329,17 @@ struct World {
     prices: BTreeMap<String, u32>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     stock: BTreeMap<String, u32>,
+    /// the first of each thing that was brought to the museum, and by whom: key and name
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    museum: BTreeMap<u8, (String, String)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    lots: Vec<market::Held>,
+    #[serde(default)]
+    next_lot: u32,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    parcels: BTreeMap<String, Vec<market::Parcel>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    badges: BTreeMap<String, Vec<u8>>,
     #[serde(default)]
     day: daily::Day,
     /// from before there were ranks
@@ -409,6 +421,7 @@ impl Room {
             "safe" | "fileshelf" => 10,
             "bigscreen" => 11,
             "shopcounter" => 13,
+            "showcase" => 15,
             k if proto::wires::gadget(k).is_some() => 11,
             _ => 1,
         };
@@ -1164,7 +1177,7 @@ fn behind(side: (i32, i32)) -> (Room, (i32, i32)) {
 fn new_world() -> World {
     let (w, h) = (40, 30);
     let mut world = World {
-        format: FORMAT, name: "A New World".into(), things: BTreeMap::new(), rooms: BTreeMap::new(), places: BTreeMap::new(), houses: vec![], village: None, closed: vec![], fresh: true, demo: false, owner: None, builders: vec![], ranks: Default::default(), store: Default::default(), areas: vec![], channels: channels::first(), words: 0, phones: Default::default(), purses: BTreeMap::new(), prices: BTreeMap::new(), stock: BTreeMap::new(), day: Default::default(), clubs: Default::default(), bans: vec![], mail: vec![], scores: vec![], tracks: vec![], retired: HashSet::new(), open_drops: false, homes: false, order: Default::default(), sky: Default::default(), folk: vec![],
+        format: FORMAT, name: "A New World".into(), things: BTreeMap::new(), rooms: BTreeMap::new(), places: BTreeMap::new(), houses: vec![], village: None, closed: vec![], fresh: true, demo: false, owner: None, builders: vec![], ranks: Default::default(), store: Default::default(), areas: vec![], channels: channels::first(), words: 0, phones: Default::default(), purses: BTreeMap::new(), prices: BTreeMap::new(), stock: BTreeMap::new(), museum: BTreeMap::new(), lots: vec![], next_lot: 0, parcels: BTreeMap::new(), badges: BTreeMap::new(), day: Default::default(), clubs: Default::default(), bans: vec![], mail: vec![], scores: vec![], tracks: vec![], retired: HashSet::new(), open_drops: false, homes: false, order: Default::default(), sky: Default::default(), folk: vec![],
         tileset: None, w: 0, h: 0, tiles: String::new(), portals: vec![], items: vec![],
     };
     world.rooms.insert(MAIN.into(), Room::new(w, h, default_map(w, h)));
@@ -1566,6 +1579,7 @@ fn main() {
                     st.mind_buttons();
                     st.mind_casts();
                     st.mind_contest();
+                    st.mind_lots();
                     st.mind_field(n % 240 == 0);
                 }
                 if n % 40 == 0 {
@@ -1757,7 +1771,7 @@ fn serve(stream: TcpStream, state: Arc<Mutex<State>>, ident: Arc<Identity>, exch
         // who only talks stands nowhere anyone can go, and is told
         // things as the first version was: in words
         let (x, y) = if chat { NOWHERE } else { st.world.rooms[MAIN].spawn_point() };
-        let player = Player { id, name, key: key.clone(), x, y, look: st.fit_look(&key, look.clamped()), held: None, sprite: sprite.filter(|s| sprite_ok(s)), bot: bot as u8, badge: st.badge(&key), away: chat, phone: false, pose: 0, ride: false };
+        let player = Player { id, name, key: key.clone(), x, y, look: st.fit_look(&key, look.clamped()), held: None, sprite: sprite.filter(|s| sprite_ok(s)), bot: bot as u8, badge: st.badge(&key), away: chat, phone: false, pose: 0, badges: st.world.badges.get(&key).map_or(0, |b| b.len() as u8), ride: false };
         let mut players = st.people_in(MAIN);
         players.push(player.clone());
         let r = &st.world.rooms[MAIN];
@@ -2661,6 +2675,7 @@ fn command(st: &mut State, id: u32, is_owner: bool, cmd: &str) {
         "price" => return st.info(id, "Only the world's owner can do that."),
         "contest" => return st.contest_command(id, key, is_owner, rest),
         "top" => return st.top_command(id),
+        "badges" | "museum" | "auctions" | "gift" => return st.market_command(id, &cmd.to_lowercase(), rest),
         "buy" => return match proto::wear::all().into_iter().find(|w| w.1 == rest.to_lowercase()) {
             Some(w) => st.shop_ask(id, proto::shop::Ask::Buy { kind: w.0 }),
             None => st.info(id, "Usage: /buy bike, /buy boat, /buy crown and so on. Furniture is bought with U, or at a shop counter."),
@@ -2726,7 +2741,7 @@ fn command(st: &mut State, id: u32, is_owner: bool, cmd: &str) {
         }
         "help" => {
             st.info(id, "Homes: /home (make one, or change yours)  /room NAME (a door in the wall beside you, to a new room)  /stairs up, /stairs down (to a new level)  /guest NAME (who may come in)  /roommate NAME (who may make rooms in it)  /go NAME (straight there)  /knock HOME (rings its bell)  /letin NAME  /start  - H lists all homes");
-            st.info(id, "Anyone: /who  /msg NAME TEXT  /mail NAME TEXT  /friend NAME  /send NAME FILE  /accept  /decline  /pickup  /ignore NAME  /coins (how many you have)  /pay NAME COINS  /trade NAME  /top (the best here)  /contest  /wave, /dance, /sit and so on  /photo  /channel (what there is to talk in)  /club (groups with a channel, a home and files of their own)  /phone (chat here from your phone)  /report NAME WHAT  /page HOME (read a home's page)  /wear (put on the theme or cursor you just took)");
+            st.info(id, "Anyone: /who  /msg NAME TEXT  /mail NAME TEXT  /friend NAME  /send NAME FILE  /accept  /decline  /pickup  /ignore NAME  /coins (how many you have)  /pay NAME COINS  /trade NAME  /gift NAME COINS  /auctions  /museum  /badges  /top (the best here)  /contest  /wave, /dance, /sit and so on  /photo  /channel (what there is to talk in)  /club (groups with a channel, a home and files of their own)  /phone (chat here from your phone)  /report NAME WHAT  /page HOME (read a home's page)  /wear (put on the theme or cursor you just took)");
             st.info(id, "Where you may build: B, then Z to undo and X to delete  /note TEXT  /board NAME  /doc NAME  /share (let everyone edit the one you stand on)  /cabinet NAME  /calendar NAME  /bot NAME (someone to talk to; /bot help)");
             if places {
                 st.info(id, "Admins: /builder NAME (lets them make a home)  /keeper NAME (lets them build in the room you are in)  /nobuild TILES  /square  /warp X Y");

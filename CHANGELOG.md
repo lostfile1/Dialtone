@@ -1,5 +1,28 @@
 # What's new
 
+## 0.20.0
+
+**In worlds**
+
+- **Cooking**: a stove makes seven meals of what you catch and grow. They sell for more.
+- **A museum**: a museum case shows the first of each fish and find, and who brought it.
+- **Better tools**: `/buy rod` for longer and rarer fish, `/buy shovel` for rarer finds.
+- **Auctions**: A on an item in the inventory puts it up for a day; L lists what is up.
+- **Presents**: W on an item wraps it for someone, also for someone who is out; O opens one. `/gift NAME COINS` wraps coins.
+- **Badges**: fourteen of them, shown as a little medal after the name.
+
+**On the desktop**
+
+- **Printing** with Ctrl+P from the PDF viewer, the picture viewer and Notepad. It needs CUPS.
+- **Keyboard layout** and a second one to switch to: Look & Settings > Screen > Keyboard.
+- **Clock**: alarms, timers and a stopwatch.
+- **Sound Recorder** for the microphone.
+
+The Dial menu has Clock and Sound Recorder; the magnifier is still under Look & Settings > Screen > Seeing, and on
+Windows and +.
+
+Update the server too for what is new in worlds. Older and newer versions still work together.
+
 ## 0.19.1
 
 - **Fish, and what you dug up and grew, have folders of their own** in the inventory: Fish, Dug up and Grown. The ones you

@@ -6,7 +6,7 @@ set -eu
 cd "$(dirname "$0")"
 PREFIX="${PREFIX:-/usr/local}"
 ROOT="${DESTDIR:-}"
-BINS="dtwm dtpanel dtdesk dtapps dtworld dtchat dtupdate dtfiles dtsettings dtmail dtfurn dtnote dtpaint dtwidgets dtsaver dtsync dtcal dtbot dtlink dtshot dtcast dtterm dttop dtcalc dtclip dtview dttunes dtvideo dtdoc dtgreet dtsearch dtlens dtrec dtreport dtblue dtopen dialtone-session dialtone-window"
+BINS="dtwm dtpanel dtdesk dtapps dtworld dtchat dtupdate dtfiles dtsettings dtmail dtfurn dtnote dtpaint dtwidgets dtsaver dtsync dtcal dtbot dtlink dtshot dtcast dtterm dttop dtcalc dtclip dtview dttunes dtvideo dtdoc dtgreet dtprint dtclock dtmemo dtsearch dtlens dtrec dtreport dtblue dtopen dialtone-session dialtone-window"
 SESSION="$ROOT/usr/share/xsessions/dialtone.desktop"
 WINDOW="$ROOT/usr/share/applications/dialtone-window.desktop"
 # so that other programs can open files with ours
