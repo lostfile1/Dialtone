@@ -1,0 +1,10 @@
+[package]
+name = "dtpeople"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+dtnet = { path = "../dtnet" }
+dtui = { path = "../dtui" }
+x11rb.workspace = true

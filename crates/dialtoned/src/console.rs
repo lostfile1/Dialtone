@@ -12,7 +12,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 pub const CONSOLE: &str = "console";
 
 /// What makes sense without standing anywhere.
-pub const WORKS: [&str; 46] = ["coins", "price", "contest", "top", "museum", "auctions", "daily", "club", "storage", "phones", "channel", "rollback", "recent", "update", "rank", "ranks", "admin", "admins", "homelist", "unhome", "who", "say", "rooms", "name", "homes", "drops", "builder", "builders", "helper", "helpers", "voices", "backup", "backups", "mute", "unmute", "mutes", "kick", "ban", "unban", "bans", "newcomers", "log", "time", "weather", "bots", "help"];
+pub const WORKS: [&str; 47] = ["coins", "price", "contest", "top", "museum", "auctions", "daily", "club", "storage", "phones", "channel", "rollback", "recent", "update", "rank", "ranks", "admin", "admins", "homelist", "unhome", "who", "say", "rooms", "name", "homes", "drops", "builder", "builders", "helper", "helpers", "voices", "backup", "backups", "mute", "unmute", "mutes", "kick", "ban", "unban", "bans", "newcomers", "log", "time", "weather", "season", "bots", "help"];
 
 impl State {
     /// Do what a line says and give back what a person would have read.
@@ -49,7 +49,7 @@ impl State {
                     "recent                   show people who come in what was said lately, or not",
                     "update                   look for a newer version and put it in",
                     "name TEXT                call the world something else",
-                    "time, weather, rooms, bots, backup, backups",
+                    "time, weather, season, rooms, bots, backup, backups",
                 ].map(String::from).into();
             }
             "say" => {

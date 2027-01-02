@@ -76,7 +76,7 @@ Where you may build: `/note TEXT`, `/board NAME`, `/doc NAME`, `/share`, `/bot N
 
 Admins: `/door ROOM`, `/undoor`, `/rooms`, `/portal ADDRESS LABEL`, `/unportal`,
 `/item KIND NAME`, `/nobuild TILES`, `/square`, `/warp X Y`, `/keeper NAME`, `/land NAME`,
-`/grow WIDTH HEIGHT`, `/time`, `/weather`, `/roof`, `/announce TEXT`, `/builder NAME`,
+`/grow WIDTH HEIGHT`, `/time`, `/weather`, `/season`, `/roof`, `/announce TEXT`, `/builder NAME`,
 `/helper NAME`, `/kick NAME`, `/ban NAME`, `/unban KEY`, `/bans`.
 
 Owner: all of these, and `/admin NAME`, `/rank`, `/name NAME`, `/homes`, `/homelist`,
@@ -210,7 +210,7 @@ them and choose "Their rank...", or use the server's web page.
 | `storage` | keeping files on the server, see [Storage](#storage) |
 | `files` | dropping files anywhere |
 | `items` | `/item` |
-| `sky` | `/time` and `/weather` |
+| `sky` | `/time`, `/weather` and `/season` |
 | `warp` | `/warp` |
 | `announce` | `/announce` |
 | `order` | muting, putting people out, the log |
@@ -468,6 +468,21 @@ a map of it; click there to walk.
 A day takes two hours and the weather changes by itself. The owner can choose
 otherwise: `/time real` follows the server's clock, `/time night` or
 `/time 17:30` stays there, and `/weather clear`, `rain`, `snow`, `fog` or `auto`.
+
+**Seasons.** A world has a spring, a summer, an autumn and a winter, a day each, so its year takes four days. The
+corner says which it is, and `/season` what it brings:
+
+| | bites | doesn't | grows twice as fast |
+|---|---|---|---|
+| spring | carp, trout, eel, mackerel | catfish, cod, swordfish | tulip, bluebell |
+| summer | carp, catfish, eel, mackerel, swordfish | trout, cod | tomato, sunflower |
+| autumn | carp, trout, catfish, eel, cod | mackerel, swordfish | pumpkin |
+| winter | trout, cod | carp, catfish, eel, mackerel, swordfish | nothing: all but the telephone tree takes twice as long |
+
+The other fish bite all year. The weather does its part: **rain** waters what is planted and brings the eel,
+**fog** brings the rare fish twice as often, and in **snow**, which falls in winter where rain would, trout and cod
+bite twice as often. The owner, or whoever has the sky, can say otherwise: `/season winter` stays there,
+`/season real` follows the calendar, `/season quick` is a day each again.
 At night street lamps, campfires and windows light their surroundings, and
 everyone carries a little light. `/roof` takes the roof off the room you are in,
 or puts it on.
@@ -814,6 +829,11 @@ Nobody can see where you are unless you turn that on (S in the friends
 list); then the world you are in may tell the friends on your list, and
 nobody else.
 
+**Contacts** in the Dial menu is that same list on the desktop, for all worlds at once: type to find someone,
+Enter writes them a letter, Ctrl+N keeps a note about them that only you see, Del takes them off. **Add** takes a
+key that someone gave you, so you can befriend people without meeting them in a world first; **Copy my key** is
+yours to give. Mail, `/msg`, presents and the Friends shelf all use this one list.
+
 ### Mail
 
 Leave a letter at any world you both visit. It is sealed so the world can't
@@ -852,6 +872,9 @@ same place.
 Both are in the Dial menu. **Notepad** edits plain text; F1 lists its keys. **Paint** has a
 pencil, brush, spray, fill, shapes and text, undoes many steps, opens PNG and JPEG and
 saves PNG in Pictures. "Background" puts the picture on your desktop.
+
+For pictures of the screen it has three more: **Arrow** (W) points at something, **Blur** (U) makes what is in a box
+unreadable, and **Crop** (C) keeps only what is in a box; Ctrl+Z brings the rest back. Ctrl+S saves over the picture.
 
 ### Widgets
 
@@ -987,8 +1010,14 @@ Nothing is ever written over without asking. When there is one of that name alre
 can replace it, keep both or leave it, for this one or for all that follow. A large copy
 shows how far it is, and Stop leaves nothing half done.
 
-**Zip files:** right-click things and choose "Pack into a zip", or "Unpack here" on a zip. What comes out gets a folder
-of its own, and nothing in a zip can write outside it. Zips with a password can't be opened here.
+**Zip and tar files:** right-click things and choose "Pack into a zip", or "Unpack here" on a zip or a tar file
+(`.tar`, `.tar.gz`, `.tgz`, `.tar.xz`, `.tar.bz2`, `.tar.zst`). What comes out gets a folder of its own, and nothing
+in one can write outside it. Zips with a password can't be opened here; tar files need the program `tar`, which
+every Linux has.
+
+**A look inside:** opening a zip or tar file shows what is in it, with sizes. Enter opens one file without
+unpacking the rest, "This one out" puts one file or folder beside the archive, "Unpack all" does what "Unpack here"
+does.
 
 **The Trash** is at the left. Choose something in it and Restore puts it back where it was.
 It is the same Trash that other Linux desktops use. A USB drive has one of its own, so
@@ -1086,7 +1115,8 @@ What the panel does already, such as other programs' network icons, is off to be
 
 **Print Screen** takes all of it, **Alt+Print Screen** the window you are in, and
 **Shift+Print Screen** lets you draw round a part (Esc for nothing). They go to
-`Pictures/Screenshots`, and can be pasted right away. Click the notice to open the folder.
+`Pictures/Screenshots`, and can be pasted right away. Click the notice to open the picture in Paint, to crop it,
+point at something with an arrow or blur a part.
 
 ### Videos
 

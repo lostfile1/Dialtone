@@ -599,7 +599,7 @@ struct State {
     /// houses with someone in
     lights: HashSet<String>,
     /// the weather people were last told of
-    sky_shown: Option<proto::sky::Weather>,
+    sky_shown: Option<(proto::sky::Weather, proto::sky::Season)>,
     max_players: usize,
     /// filing cabinets, and how much all of them may hold
     cabs: BTreeMap<String, cabinets::Cabinet>,
@@ -2753,7 +2753,7 @@ fn command(st: &mut State, id: u32, is_owner: bool, cmd: &str) {
             if places {
                 st.info(id, "Admins: /builder NAME (lets them make a home)  /keeper NAME (lets them build in the room you are in)  /nobuild TILES  /square  /warp X Y");
                 st.info(id, "Admins: /door ROOM  /undoor  /rooms  /portal ADDR LABEL  /unportal  /item KIND NAME");
-                st.info(id, "Admins: /land NAME WIDTH HEIGHT (a new place outdoors)  /grow WIDTH HEIGHT  /time  /weather  /roof (open sky or not, for this room)  /announce TEXT");
+                st.info(id, "Admins: /land NAME WIDTH HEIGHT (a new place outdoors)  /grow WIDTH HEIGHT  /time  /weather  /season  /roof (open sky or not, for this room)  /announce TEXT");
             }
             if is_owner {
                 st.info(id, "Owner: /home new (another home of yours)  /homes (may everyone make homes, or only builders?)  /homelist  /unhome NAME  /endless  /name NAME  /drops  /coins give NAME COINS (hand some out; also take, list)  /price (what things cost)  /contest fish 10 100 (a contest with a prize)  /daily (what happened today; a letter each morning says so too)");
@@ -2763,7 +2763,7 @@ fn command(st: &mut State, id: u32, is_owner: bool, cmd: &str) {
                 st.info(id, "Keeping order: /mute NAME MINUTES WHY  /unmute NAME  /mutes  /kick NAME WHY  /ban NAME WHY  /unban NAME  /bans  /newcomers  /log  /rollback NAME 2h (takes back what they changed)  /whodid (who changed what is under or beside you)");
             }
         }
-        "time" | "weather" | "roof" => st.sky_command(id, verb, rest),
+        "time" | "weather" | "roof" | "season" => st.sky_command(id, verb, rest),
         "grow" => st.grow(id, rest),
         "land" => st.new_land(id, rest),
         "bot" => st.bot_command(id, key, rest),

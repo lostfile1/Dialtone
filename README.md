@@ -127,6 +127,8 @@ talking out loud to those near you, daily backups, and tools to keep order.
 | `dtvideo`, `dtdoc` | Video player and PDF viewer |
 | `dtgreet`    | Login screen, for LightDM |
 | `dtprint`    | Print a file, by CUPS |
+| `dtpack`     | A look into zip and tar files |
+| `dtpeople`   | Contacts: your friends from every world |
 | `dtclock`, `dtmemo` | Alarms, timers and a stopwatch; sound recorder |
 | `dtsearch`   | Search, on the Windows key |
 | `dtlens`     | Magnifier |

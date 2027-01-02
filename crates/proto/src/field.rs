@@ -69,6 +69,73 @@ pub const THINGS: [(&str, Group, u32, u8, (u32, u32)); 43] = [
     ("Pumpkin pie", Meal, 0, 0, (0, 0)),
     ("Swordfish supper", Meal, 0, 0, (0, 0)),
 ];
+use crate::sky::{Season, Weather};
+use Season::*;
+
+/// The seasons in which a fish bites; those that aren't here bite all year.
+/// Every one of them bites in two seasons or more, but for the swordfish.
+const BITES: [(&str, &[Season]); 7] = [
+    ("Carp", &[Spring, Summer, Autumn]),
+    ("Trout", &[Spring, Autumn, Winter]),
+    ("Catfish", &[Summer, Autumn]),
+    ("Eel", &[Spring, Summer, Autumn]),
+    ("Mackerel", &[Spring, Summer]),
+    ("Cod", &[Autumn, Winter]),
+    ("Swordfish", &[Summer]),
+];
+/// The season in which something grows twice as fast; in winter all else
+/// takes twice as long.
+const GROWS: [(&str, Season); 5] = [("Tulip", Spring), ("Bluebell", Spring), ("Tomato", Summer), ("Sunflower", Summer), ("Pumpkin", Autumn)];
+
+pub fn bites_in(what: u8, s: Season) -> bool {
+    let name = THINGS.get(what as usize).map_or("", |t| t.0);
+    BITES.iter().find(|b| b.0 == name).is_none_or(|b| b.1.contains(&s))
+}
+/// How often a fish comes up in this weather, from how often it does:
+/// fog brings the rare ones twice as often, snow the trout and the cod.
+pub fn bites_with(what: u8, often: u32, w: Weather) -> u32 {
+    let name = THINGS.get(what as usize).map_or("", |t| t.0);
+    match w {
+        Weather::Fog if often <= 5 => often * 2,
+        Weather::Snow if name == "Trout" || name == "Cod" => often * 2,
+        _ => often,
+    }
+}
+/// Its best season, if it has one.
+pub fn grows_in(what: u8) -> Option<Season> {
+    let name = THINGS.get(what as usize).map_or("", |t| t.0);
+    GROWS.iter().find(|g| g.0 == name).map(|g| g.1)
+}
+/// Twice as fast, as always, or half as fast: 4, 2 or 1.
+pub fn grows_at(what: u8, s: Season) -> u32 {
+    match grows_in(what) {
+        Some(best) if best == s => 4,
+        Some(_) if s == Winter => 1,
+        _ => 2,
+    }
+}
+/// What a season and its weather do, in a few words.
+pub fn almanac(s: Season, w: Weather) -> String {
+    let fish: Vec<&str> = BITES.iter().filter(|b| b.1.contains(&s)).map(|b| b.0).collect();
+    let away: Vec<&str> = BITES.iter().filter(|b| !b.1.contains(&s)).map(|b| b.0).collect();
+    let best: Vec<&str> = GROWS.iter().filter(|g| g.1 == s).map(|g| g.0).collect();
+    let mut t = format!("It is {}. In season: {}.", s.name(), fish.join(", ").to_lowercase());
+    if !away.is_empty() {
+        t += &format!(" Not biting: {}.", away.join(", ").to_lowercase());
+    }
+    t += &match (best.is_empty(), s) {
+        (false, _) => format!(" Growing twice as fast: {}.", best.join(", ").to_lowercase()),
+        (true, Winter) => " Everything but the telephone tree grows half as fast.".to_string(),
+        _ => String::new(),
+    };
+    t + match w {
+        Weather::Rain => " The rain waters what is planted, and the eel bites.",
+        Weather::Fog => " In the fog the rare fish bite twice as often.",
+        Weather::Snow => " In the snow trout and cod bite twice as often.",
+        Weather::Clear => "",
+    }
+}
+
 pub const CROPS: u8 = 24;
 pub const SEEDS: u8 = 30;
 /// a stage of growth more than this and it is ripe
@@ -148,6 +215,19 @@ pub enum News {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn seasons_and_weather() {
+        let id = |n: &str| THINGS.iter().position(|t| t.0 == n).unwrap() as u8;
+        // every name in the tables is a thing, and every fish bites in some season
+        assert!(BITES.iter().all(|b| THINGS[id(b.0) as usize].1 == Fish) && GROWS.iter().all(|g| THINGS[id(g.0) as usize].1 == Crop));
+        assert!(BITES.iter().all(|b| !b.1.is_empty()));
+        assert_eq!([bites_in(id("Cod"), Winter), bites_in(id("Cod"), Summer), bites_in(id("Minnow"), Winter), bites_in(id("Swordfish"), Summer)], [true, false, true, true]);
+        assert_eq!([grows_at(id("Tulip"), Spring), grows_at(id("Tulip"), Summer), grows_at(id("Tulip"), Winter), grows_at(id("Telephone tree"), Winter)], [4, 2, 1, 2]);
+        assert_eq!([bites_with(id("Moonfish"), 2, Weather::Fog), bites_with(id("Perch"), 24, Weather::Fog), bites_with(id("Cod"), 14, Weather::Snow), bites_with(id("Cod"), 14, Weather::Rain)], [4, 24, 28, 14]);
+        assert!(almanac(Autumn, Weather::Clear).contains("Growing twice as fast: pumpkin."));
+        assert_eq!(Season::on(0), Winter);
+        assert_eq!([Season::on(100), Season::on(200), Season::on(300), Season::on(350)], [Spring, Summer, Autumn, Winter]);
+    }
     #[test]
     fn things_are_in_order() {
         for (i, t) in THINGS.iter().enumerate() {

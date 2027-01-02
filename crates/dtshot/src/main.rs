@@ -38,8 +38,7 @@ fn main() -> Res<()> {
     let rgb = read(ui.conn.raw(), from, (x, y, w, h))?;
     match keep(w as u32, h as u32, &rgb) {
         Ok((file, png)) => {
-            let name = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
-            ui.notify_folder("Picture taken", &format!("{name}, in Pictures/Screenshots. It can be pasted too."), file.parent().unwrap_or(&file));
+            ui.notify_edit("Picture taken", "In Pictures/Screenshots, ready to paste. Click here to crop or mark it.", &file);
             lend(ui.conn.raw(), ui.root, &png)
         }
         Err(e) => {

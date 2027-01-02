@@ -1,5 +1,27 @@
 # What's new
 
+## 0.21.0
+
+**In worlds**
+
+- **Seasons.** A world has four, a day each; the corner says which. What bites and what grows well changes with
+  them: `/season` tells. Rain waters what is planted, fog brings the rare fish, snow the trout and the cod. The
+  owner can keep a season or follow the calendar: `/season winter`, `/season real`, `/season quick`.
+
+**On the desktop**
+
+- **A look into archives.** Opening a zip or tar file shows what is in it; one file can be opened or taken out
+  without unpacking the rest.
+- **Tar files** (`.tar`, `.tar.gz`, `.tgz`, `.tar.xz`, `.tar.bz2`, `.tar.zst`) are unpacked by Files like zips.
+- **Pictures of the screen can be marked.** Click the notice after taking one: Paint opens it, with three new
+  tools, Arrow, Blur and Crop. Paint opens pictures up to 3840 points across as they are.
+- **Contacts**: your friends from every world in one window, with a note for each, a letter to any of them, and
+  Add for a key that someone gave you.
+
+The jukebox was there already: a jukebox from the furniture list, then J.
+
+Update the server too for the seasons. Older and newer versions still work together.
+
 ## 0.20.2
 
 - **The calculator follows its window.** Larger, it has larger keys and more of the tape; smaller, lower keys.

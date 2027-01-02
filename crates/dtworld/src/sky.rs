@@ -5,7 +5,7 @@
 
 use super::draw::hash;
 use super::*;
-use proto::sky::{dark, Weather, DAY_MINUTES};
+use proto::sky::{dark, Season, Weather, DAY_MINUTES};
 
 /// half a tile: how finely the light falls off
 const HALF: i32 = TS / 2;
@@ -28,6 +28,7 @@ struct Now {
     pace: u32,
     at: Instant,
     weather: Weather,
+    season: Option<Season>,
 }
 
 impl Sky {
@@ -55,8 +56,17 @@ fn middle(at: (i32, i32)) -> (f32, f32) {
 }
 
 impl App {
-    pub fn sky_msg(&mut self, outdoors: bool, minute: u16, pace: u32, weather: Weather) {
+    pub fn sky_msg(&mut self, outdoors: bool, minute: u16, pace: u32, weather: Weather, season: Option<Season>) {
         if let Some(n) = &self.sky.now {
+            if let Some(s) = season.filter(|s| n.season.is_some_and(|was| was != *s)) {
+                let t = match s {
+                    Season::Spring => "Spring is here. /season says what it brings.",
+                    Season::Summer => "Summer is here. /season says what it brings.",
+                    Season::Autumn => "Autumn is here. /season says what it brings.",
+                    Season::Winter => "Winter is here. /season says what it brings.",
+                };
+                self.log.push((pal::SHADE, t.into()));
+            }
             if outdoors && n.outdoors && n.weather != weather {
                 let t = match weather {
                     Weather::Clear => "It clears up.",
@@ -67,7 +77,7 @@ impl App {
                 self.log.push((pal::SHADE, t.into()));
             }
         }
-        self.sky.now = Some(Now { outdoors, minute: minute % DAY_MINUTES, pace, at: Instant::now(), weather });
+        self.sky.now = Some(Now { outdoors, minute: minute % DAY_MINUTES, pace, at: Instant::now(), weather, season });
     }
     pub fn sky_gone(&mut self) {
         self.sky.now = None;
@@ -76,6 +86,9 @@ impl App {
         let n = self.sky.now.as_ref().filter(|n| n.outdoors)?;
         let gone = if n.pace == 0 { 0 } else { n.at.elapsed().as_millis() as u64 / n.pace as u64 };
         Some((((n.minute as u64 + gone) % DAY_MINUTES as u64) as u16, n.weather))
+    }
+    fn season(&self) -> Option<Season> {
+        self.sky.now.as_ref().and_then(|n| n.season)
     }
     /// Is something falling that has to be drawn more often?
     pub fn falling(&self) -> bool {
@@ -209,7 +222,9 @@ impl App {
         let y = if matches!(&self.screen, Screen::World(s) if s.build) { 72 } else { 6 };
         let Some((m, w)) = self.above() else { return self.draw_coins(y) };
         let clock = if self.ui.theme.clock24 { format!("{}:{:02}", m / 60, m % 60) } else { format!("{}:{:02} {}", (m / 60 + 11) % 12 + 1, m % 60, if m < 720 { "am" } else { "pm" }) };
-        let t = if w == Weather::Clear { format!(" {clock} ") } else { format!(" {clock}  {} ", w.name()) };
+        // the season where the world says it, then what falls
+        let sky: Vec<&str> = self.season().map(|s| s.name()).into_iter().chain((w != Weather::Clear).then(|| w.name())).collect();
+        let t = if sky.is_empty() { format!(" {clock} ") } else { format!(" {clock}  {} ", sky.join(", ")) };
         self.ui.text(self.buf, self.w - self.ui.text_w(&t) - 8, y, pal::WHITE, pal::DARK, &t);
         self.draw_coins(y + self.ui.ch as i32 + 3);
     }

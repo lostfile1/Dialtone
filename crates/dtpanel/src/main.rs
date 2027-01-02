@@ -19,10 +19,11 @@ use x11rb::connection::Connection;
 use x11rb::protocol::xproto::*;
 use x11rb::protocol::Event;
 
-const BEFORE: [(&str, &str); 18] = [
+const BEFORE: [(&str, &str); 19] = [
     ("World Browser", "dtworld"),
     ("Chat", "dtchat"),
     ("Mail", "dtmail"),
+    ("Contacts", "dtpeople"),
     ("Calendar", "dtcal"),
     ("Files", "dtfiles"),
     ("Storage", "dtfiles --storage"),
@@ -60,7 +61,7 @@ fn menu_items(sh: i32) -> Vec<Shortcut> {
     let after = if system::in_a_window() { &AFTER[..7] } else { &AFTER[..] };
     let ours = BEFORE.iter().chain(after).filter(|x| !x.0.is_empty()).count() as i32;
     let rows = (sh - PANEL_H as i32 - 8 - 3 * 8) / ITEM_H;
-    for out in ["dtclip", "dtfurn", "dttop", "dtcalc"].iter().take((ours - rows).max(0) as usize) {
+    for out in ["dtclip", "dtfurn", "dtmemo", "dttop", "dtcalc"].iter().take((ours - rows).max(0) as usize) {
         m.retain(|s| s.command != *out);
     }
     let room = (rows - ours).max(0) as usize;

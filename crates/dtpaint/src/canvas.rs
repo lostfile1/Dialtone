@@ -122,6 +122,63 @@ impl Canvas {
             }
         }
     }
+    /// A line with a head at its end.
+    pub fn arrow(&mut self, a: At, b: At, size: i32, c: u32) {
+        self.line(a, b, size, c);
+        let (dx, dy) = ((b.0 - a.0) as f32, (b.1 - a.1) as f32);
+        let len = (dx * dx + dy * dy).sqrt();
+        if len < 2.0 {
+            return;
+        }
+        // the head: as long as suits the line's width, and no longer than the line
+        let head = ((size * 4 + 6) as f32).min(len);
+        let (ux, uy) = (dx / len, dy / len);
+        for turn in [0.5f32, -0.5] {
+            let (s, co) = turn.sin_cos();
+            let (hx, hy) = (-(ux * co - uy * s), -(ux * s + uy * co));
+            self.line(b, (b.0 + (hx * head).round() as i32, b.1 + (hy * head).round() as i32), size, c);
+        }
+    }
+    /// What is in a box in squares of one colour each, so that it can't be
+    /// read any more: the squares are large enough for that whatever was there.
+    pub fn blur(&mut self, a: At, b: At) {
+        let (x0, y0) = (a.0.min(b.0).max(0), a.1.min(b.1).max(0));
+        let (x1, y1) = ((a.0.max(b.0) + 1).min(self.w), (a.1.max(b.1) + 1).min(self.h));
+        if x1 <= x0 || y1 <= y0 {
+            return;
+        }
+        let k = 12;
+        for by in (y0..y1).step_by(k) {
+            for bx in (x0..x1).step_by(k) {
+                let (ex, ey) = ((bx + k as i32).min(x1), (by + k as i32).min(y1));
+                let (mut r, mut g, mut bl, mut n) = (0u32, 0u32, 0u32, 0u32);
+                for y in by..ey {
+                    for x in bx..ex {
+                        let p = self.px[(y * self.w + x) as usize];
+                        (r, g, bl, n) = (r + (p >> 16 & 255), g + (p >> 8 & 255), bl + (p & 255), n + 1);
+                    }
+                }
+                let c = (r / n) << 16 | (g / n) << 8 | bl / n;
+                for y in by..ey {
+                    for x in bx..ex {
+                        self.px[(y * self.w + x) as usize] = c;
+                    }
+                }
+            }
+        }
+    }
+    /// A part of the picture as a picture of its own.
+    pub fn part(&self, x0: i32, y0: i32, w: i32, h: i32) -> Canvas {
+        let mut n = Canvas::new(w, h);
+        for y in 0..h {
+            for x in 0..w {
+                if let Some(c) = self.get((x0 + x, y0 + y)) {
+                    n.px[(y * w + x) as usize] = c;
+                }
+            }
+        }
+        n
+    }
     /// The same picture on a sheet of another size: what is over is cut.
     pub fn sheet(&self, w: i32, h: i32) -> Canvas {
         let mut n = Canvas::new(w, h);
@@ -149,6 +206,27 @@ mod tests {
     use super::*;
     fn count(c: &Canvas, v: u32) -> usize {
         c.px.iter().filter(|p| **p == v).count()
+    }
+    #[test]
+    fn for_pictures_of_the_screen() {
+        // an arrow has more ink than its line, and ends where it points
+        let (mut a, mut l) = (Canvas::new(60, 40), Canvas::new(60, 40));
+        a.arrow((5, 20), (50, 20), 2, 1);
+        l.line((5, 20), (50, 20), 2, 1);
+        assert!(count(&a, 1) > count(&l, 1) + 10 && a.get((50, 20)) == Some(1) && a.get((55, 20)) == Some(0xffffff));
+        // the head is behind the point, above and below the line
+        assert!((0..40).any(|y| y < 16 && a.get((42, y)) == Some(1)) && (0..40).any(|y| y > 24 && a.get((42, y)) == Some(1)));
+        // blurred: what was a fine pattern is squares of one colour, and only in the box
+        let mut c = Canvas::new(48, 48);
+        for i in 0..48 * 48 {
+            c.px[i as usize] = if (i % 48 + i / 48) % 2 == 0 { 0 } else { 0xffffff };
+        }
+        c.blur((30, 35), (12, 12));
+        assert!(c.get((12, 12)) == c.get((23, 23)) && c.get((12, 12)) != Some(0) && c.get((12, 12)) != Some(0xffffff));
+        assert_eq!([c.get((11, 12)), c.get((12, 11)), c.get((31, 36))].map(|p| p == Some(0) || p == Some(0xffffff)), [true; 3]);
+        // a part of it
+        let p = c.part(40, 40, 8, 8);
+        assert_eq!((p.w, p.h, p.get((0, 0)), p.get((7, 7))), (8, 8, c.get((40, 40)), c.get((47, 47))));
     }
     #[test]
     fn tools() {

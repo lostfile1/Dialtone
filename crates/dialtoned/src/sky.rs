@@ -2,7 +2,7 @@
 //! weather, and land to walk about on.
 
 use super::*;
-use proto::sky::{Weather, DAY_MINUTES};
+use proto::sky::{Season, Weather, DAY_MINUTES};
 
 /// the longest side of a room
 pub const SIDE_MAX: i32 = 200;
@@ -26,14 +26,28 @@ pub struct Sky {
     /// always this, or what the day brings
     #[serde(default)]
     weather: Option<Weather>,
+    #[serde(default)]
+    year: Year,
+}
+
+/// How the seasons go by.
+#[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)]
+pub enum Year {
+    /// one a day, so a year takes four days
+    #[default]
+    Quick,
+    /// as on the calendar
+    Real,
+    Still(Season),
 }
 
 fn millis() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
 
-/// Minute, day of the year, by the clock on the wall here.
-fn local() -> (u16, i32) {
+/// Minute, day of the year, and the days since 1970, by the clock on the
+/// wall here.
+fn local() -> (u16, i32, i64) {
     let t = now() as libc::time_t;
     // SAFETY: both point at live values of the right kind
     let tm = unsafe {
@@ -41,7 +55,7 @@ fn local() -> (u16, i32) {
         libc::localtime_r(&t, &mut tm);
         tm
     };
-    ((tm.tm_hour * 60 + tm.tm_min) as u16, tm.tm_yday)
+    ((tm.tm_hour * 60 + tm.tm_min) as u16, tm.tm_yday, (t as i64 + tm.tm_gmtoff as i64).div_euclid(86_400))
 }
 
 fn mix(a: u64, b: u64) -> u64 {
@@ -53,8 +67,7 @@ fn mix(a: u64, b: u64) -> u64 {
 
 /// The weather that comes by itself: a new one every twelve minutes or so,
 /// the same however often it is asked.
-fn by_itself(seed: u64, ms: u64, yday: i32) -> Weather {
-    let cold = !(60..335).contains(&yday);
+fn by_itself(seed: u64, ms: u64, cold: bool) -> Weather {
     match mix(seed, ms / 720_000) % 100 {
         0..=63 => Weather::Clear,
         64..=84 if cold => Weather::Snow,
@@ -68,7 +81,14 @@ impl State {
         u64::from_str_radix(&self.ident.public_hex()[..15], 16).unwrap_or(7)
     }
     pub fn weather(&self) -> Weather {
-        self.world.sky.weather.unwrap_or_else(|| by_itself(self.seed(), millis(), local().1))
+        self.world.sky.weather.unwrap_or_else(|| by_itself(self.seed(), millis(), self.season() == Season::Winter))
+    }
+    pub fn season(&self) -> Season {
+        match self.world.sky.year {
+            Year::Quick => Season::ALL[local().2.rem_euclid(4) as usize],
+            Year::Real => Season::on(local().1),
+            Year::Still(s) => s,
+        }
     }
     pub fn time(&self) -> (u16, u32) {
         match self.world.sky.clock {
@@ -91,17 +111,17 @@ impl State {
             return;
         }
         let (minute, pace) = self.time();
-        self.tell(id, &S2C::Sky { outdoors: self.outdoors(&c.room), minute, pace, weather: self.weather() });
+        self.tell(id, &S2C::Sky { outdoors: self.outdoors(&c.room), minute, pace, weather: self.weather(), season: Some(self.season()) });
     }
     fn sky_changed(&mut self) {
-        self.sky_shown = Some(self.weather());
+        self.sky_shown = Some((self.weather(), self.season()));
         for id in self.clients.keys().copied().collect::<Vec<_>>() {
             self.sky_for(id);
         }
     }
     /// Tell everyone when the weather turns.
     pub fn mind_sky(&mut self) {
-        if self.sky_shown != Some(self.weather()) {
+        if self.sky_shown != Some((self.weather(), self.season())) {
             self.sky_changed();
         }
     }
@@ -134,6 +154,27 @@ impl State {
                     },
                 };
                 self.info(id, &format!("The weather: {}.", self.weather().name()));
+            }
+            "season" => {
+                let key = self.clients[&id].player.key.clone();
+                let may = self.may(&key, "sky");
+                self.world.sky.year = match word.as_str() {
+                    "quick" | "auto" if may => Year::Quick,
+                    "real" if may => Year::Real,
+                    w => match Season::ALL.iter().find(|x| x.name() == w).filter(|_| may) {
+                        Some(x) => Year::Still(*x),
+                        None => {
+                            let how = match self.world.sky.year {
+                                Year::Quick => "A season takes a day here.",
+                                Year::Real => "The seasons are those of the calendar here.",
+                                Year::Still(_) => "It stays so here.",
+                            };
+                            let more = if may { " /season spring, summer, autumn or winter keeps it so; /season quick gives each a day, /season real follows the calendar." } else { "" };
+                            return self.info(id, &format!("{} {how}{more}", proto::field::almanac(self.season(), self.weather())));
+                        }
+                    },
+                };
+                self.info(id, &proto::field::almanac(self.season(), self.weather()));
             }
             _ => {
                 let room = self.clients[&id].room.clone();
@@ -324,8 +365,9 @@ mod tests {
     }
     #[test]
     fn weather_keeps_for_a_while_and_changes() {
-        let day: Vec<Weather> = (0..120).map(|i| by_itself(5, i * 720_000, 180)).collect();
-        assert_eq!(by_itself(5, 0, 180), by_itself(5, 719_999, 180));
+        let day: Vec<Weather> = (0..120).map(|i| by_itself(5, i * 720_000, false)).collect();
+        assert_eq!(by_itself(5, 0, false), by_itself(5, 719_999, false));
+        assert!((0..120).all(|i| by_itself(5, i * 720_000, true) != Weather::Rain));
         assert!(day.contains(&Weather::Rain) && day.contains(&Weather::Fog) && !day.contains(&Weather::Snow));
         assert!(day.iter().filter(|w| **w == Weather::Clear).count() > 50);
     }

@@ -21,10 +21,11 @@ pub struct Hit {
     also: &'static str,
 }
 
-const OURS: [(&str, &str, &str); 28] = [
+const OURS: [(&str, &str, &str); 29] = [
     ("World Browser", "dtworld", "metaverse play worlds"),
     ("Chat", "dtchat", "talk messages channels friends"),
     ("Mail", "dtmail", "letters messages"),
+    ("Contacts", "dtpeople", "friends people address book keys"),
     ("Calendar", "dtcal", "dates events appointments"),
     ("Files", "dtfiles", "folders explorer documents"),
     ("Storage", "dtfiles --storage", "shared cloud"),

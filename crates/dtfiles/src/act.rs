@@ -154,10 +154,6 @@ impl Files {
                 return self.open_dir(e.path.clone());
             }
         }
-        // where nothing else opens them, a zip is unpacked
-        if !v.is_empty() && v.iter().all(|e| dtops::zip::is_zip(&e.path)) && apps::opens("application/zip", &apps::all()).is_none() {
-            return self.unpack(v.into_iter().map(|e| e.path).collect());
-        }
         if v.len() > 12 {
             self.note = "Those are too many to open at once.".into();
             return;
@@ -486,7 +482,8 @@ impl Files {
             put("Move to Trash", "Del", Do::Trash);
             put("Delete for good...", "Shift+Del", Do::Delete);
             put("", "", Do::Line);
-            if v.iter().all(|e| dtops::zip::is_zip(&e.path)) {
+            // opening one looks into it
+            if v.iter().all(|e| dtops::tar::is_archive(&e.path)) {
                 put("Unpack here", "", Do::Unpack);
             } else {
                 put("Pack into a zip", "", Do::Pack);

@@ -25,6 +25,37 @@ impl Weather {
     }
 }
 
+/// The time of the year in a world. It need not be the one outside the window.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Default)]
+pub enum Season {
+    #[default]
+    Spring,
+    Summer,
+    Autumn,
+    Winter,
+}
+
+impl Season {
+    pub const ALL: [Season; 4] = [Season::Spring, Season::Summer, Season::Autumn, Season::Winter];
+    pub fn name(self) -> &'static str {
+        match self {
+            Season::Spring => "spring",
+            Season::Summer => "summer",
+            Season::Autumn => "autumn",
+            Season::Winter => "winter",
+        }
+    }
+    /// Where the year is on a day of it, north of the equator.
+    pub fn on(yday: i32) -> Season {
+        match yday {
+            59..=150 => Season::Spring,
+            151..=242 => Season::Summer,
+            243..=333 => Season::Autumn,
+            _ => Season::Winter,
+        }
+    }
+}
+
 /// How dark it is, from 0 by day to 10 in the middle of the night.
 pub fn dark(minute: u16) -> i32 {
     match minute % DAY_MINUTES {

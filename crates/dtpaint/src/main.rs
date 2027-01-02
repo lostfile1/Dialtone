@@ -16,7 +16,9 @@ const BAR: i32 = 34;
 const SIDE: i32 = 78;
 const FOOT: i32 = 68;
 const BUTTONS: [&str; 8] = ["New", "Open", "Save", "Save as", "Undo", "Redo", "Picture", "Background"];
-const TOOLS: [(&str, Tool, char); 12] = [("Pencil", Tool::Pencil, 'p'), ("Brush", Tool::Brush, 'b'), ("Rubber", Tool::Rubber, 'e'), ("Spray", Tool::Spray, 'a'), ("Fill", Tool::Fill, 'f'), ("Pick", Tool::Pick, 'i'), ("Line", Tool::Line, 'l'), ("Box", Tool::Box, 'r'), ("Block", Tool::FullBox, 'g'), ("Oval", Tool::Oval, 'o'), ("Disc", Tool::FullOval, 'v'), ("Text", Tool::Text, 't')];
+/// how high a tool's button is
+const TH: i32 = 22;
+const TOOLS: [(&str, Tool, char); 15] = [("Pencil", Tool::Pencil, 'p'), ("Brush", Tool::Brush, 'b'), ("Rubber", Tool::Rubber, 'e'), ("Spray", Tool::Spray, 'a'), ("Fill", Tool::Fill, 'f'), ("Pick", Tool::Pick, 'i'), ("Line", Tool::Line, 'l'), ("Box", Tool::Box, 'r'), ("Block", Tool::FullBox, 'g'), ("Oval", Tool::Oval, 'o'), ("Disc", Tool::FullOval, 'v'), ("Text", Tool::Text, 't'), ("Arrow", Tool::Arrow, 'w'), ("Blur", Tool::Blur, 'u'), ("Crop", Tool::Crop, 'c')];
 const SIZES: [i32; 5] = [1, 2, 4, 8, 16];
 const INKS: [u32; 32] = [
     0x1c1a18, 0x55524c, 0x85827a, 0xc3c0b8, 0xffffff, 0x6b2a1e, 0xb8402c, 0xe87050, 0xf0a030, 0xf2c230, 0xfcf0a0, 0x5a7020, 0x2c9a44, 0x8ad070, 0x105858, 0x18a0a0,
@@ -25,7 +27,7 @@ const INKS: [u32; 32] = [
 const SHEETS: [(&str, i32, i32); 5] = [("Small, 160 x 120", 160, 120), ("Card, 320 x 200", 320, 200), ("Frame, 480 x 320", 480, 320), ("Large, 640 x 400", 640, 400), ("Big, 960 x 600", 960, 600)];
 const DO: [&str; 3] = ["Mirror it", "Turn it right", "Clear it"];
 /// what a picture that is opened may measure
-const MOST: usize = 1600;
+const MOST: usize = 3840;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Tool {
@@ -41,6 +43,12 @@ enum Tool {
     Oval,
     FullOval,
     Text,
+    /// a line with a head, to point at something
+    Arrow,
+    /// what is in a box made unreadable
+    Blur,
+    /// only what is in a box stays
+    Crop,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -93,7 +101,7 @@ fn main() -> Res<()> {
     let mask = EventMask::EXPOSURE | EventMask::KEY_PRESS | EventMask::BUTTON_PRESS | EventMask::BUTTON_RELEASE | EventMask::POINTER_MOTION | EventMask::STRUCTURE_NOTIFY;
     let win = ui.window(0, 0, w as u16, h as u16, pal::FACE, mask, false)?;
     let del = ui.setup_app(win, "Paint");
-    ui.limits(win, (590, 400), None);
+    ui.limits(win, (590, 440), None);
     let buf = ui.conn.generate_id()?;
     ui.conn.create_pixmap(ui.depth, buf, win, w as u16, h as u16)?;
     ui.conn.map_window(win)?;
@@ -274,7 +282,7 @@ impl Paint {
         self.undo.push(self.c.clone());
         // some 60 MB at most
         let each = (self.c.px.len() * 4).max(1);
-        while self.undo.len() > (60_000_000 / each).clamp(4, 100) {
+        while self.undo.len() > (60_000_000 / each).clamp(2, 100) {
             self.undo.remove(0);
         }
         self.redo.clear();
@@ -329,7 +337,7 @@ impl Paint {
                 self.c.fill(at, ink);
                 self.button = 0;
             }
-            Tool::Line | Tool::Box | Tool::FullBox | Tool::Oval | Tool::FullOval => self.from = Some((at, self.c.clone())),
+            Tool::Line | Tool::Box | Tool::FullBox | Tool::Oval | Tool::FullOval | Tool::Arrow | Tool::Blur | Tool::Crop => self.from = Some((at, self.c.clone())),
             _ => self.stroke(at),
         }
     }
@@ -369,8 +377,16 @@ impl Paint {
             Tool::FullBox => self.c.rect(a, to, ink),
             Tool::Oval => self.c.oval(a, to, Some(k), ink),
             Tool::FullOval => self.c.oval(a, to, None, ink),
+            Tool::Arrow => self.c.arrow(a, to, k.max(2), ink),
+            Tool::Blur => self.c.blur(a, to),
+            // what will stay, in a frame that shows on anything
+            Tool::Crop => {
+                self.c.frame(a, to, 1, 0x1c1a18);
+                self.c.frame((a.0 + dx.signum(), a.1 + dy.signum()), (to.0 - dx.signum(), to.1 - dy.signum()), 1, 0xffffff);
+            }
             _ => {}
         }
+        self.last = to;
     }
     fn motion(&mut self, x: i32, y: i32, even: bool) {
         self.mouse = (x, y);
@@ -381,6 +397,19 @@ impl Paint {
         if self.from.is_some() { self.shape(at, even) } else { self.stroke(at) }
     }
     fn let_go(&mut self) {
+        // the box that was drawn is what stays
+        if let (Tool::Crop, Some((a, was))) = (self.tool, self.from.take()) {
+            let b = self.last;
+            let (x0, y0) = (a.0.min(b.0).max(0), a.1.min(b.1).max(0));
+            let (x1, y1) = ((a.0.max(b.0) + 1).min(was.w), (a.1.max(b.1) + 1).min(was.h));
+            if self.button != 0 && x1 - x0 >= 4 && y1 - y0 >= 4 {
+                self.c = was.part(x0, y0, x1 - x0, y1 - y0);
+                self.said = format!("Cut to {} x {}. Ctrl+Z brings the rest back.", self.c.w, self.c.h);
+                self.fit();
+            } else {
+                self.c = was;
+            }
+        }
         (self.button, self.from) = (0, None);
     }
     /// Put what was typed onto the sheet, in the letters of the desktop.
@@ -617,12 +646,12 @@ impl Paint {
             return;
         }
         if x < SIDE {
-            let i = (y - BAR - 2).div_euclid(24);
+            let i = (y - BAR - 2).div_euclid(TH);
             if let Some(t) = usize::try_from(i).ok().and_then(|i| TOOLS.get(i)) {
                 self.finish_words();
                 self.tool = t.1;
-            } else if (y - BAR - 2 - 12 * 24 - 8).div_euclid(20) < 5 {
-                self.size = (y - BAR - 2 - 12 * 24 - 8).div_euclid(20).clamp(0, 4) as usize;
+            } else if (y - BAR - 2 - TOOLS.len() as i32 * TH - 8).div_euclid(20) < 5 {
+                self.size = (y - BAR - 2 - TOOLS.len() as i32 * TH - 8).div_euclid(20).clamp(0, 4) as usize;
             }
             return;
         }
@@ -647,10 +676,10 @@ impl Paint {
             ui.button(b, x, 4, bw, 26, l, false);
         }
         for (i, (n, t, _)) in TOOLS.iter().enumerate() {
-            ui.button(b, 4, BAR + 2 + i as i32 * 24, SIDE - 6, 23, &n.chars().take(((SIDE - 8) / cw) as usize).collect::<String>(), *t == self.tool);
+            ui.button(b, 4, BAR + 2 + i as i32 * TH, SIDE - 6, TH - 1, &n.chars().take(((SIDE - 8) / cw) as usize).collect::<String>(), *t == self.tool);
         }
         for (i, s) in SIZES.iter().enumerate() {
-            let y = BAR + 2 + 12 * 24 + 8 + i as i32 * 20;
+            let y = BAR + 2 + TOOLS.len() as i32 * TH + 8 + i as i32 * 20;
             if y + 20 > h - FOOT {
                 break;
             }

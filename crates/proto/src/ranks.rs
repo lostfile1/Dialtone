@@ -37,7 +37,7 @@ pub const MAY: [(&str, &str); 14] = [
     ("storage", "keep files on the server"),
     ("clubs", "start clubs"),
     ("items", "make items to take"),
-    ("sky", "set the time and weather"),
+    ("sky", "set the time, the weather and the season"),
     ("warp", "go anywhere at once"),
     ("announce", "tell everyone something"),
     ("order", "mute and put people out"),

@@ -162,6 +162,34 @@ fn save_friends(f: &[Friend]) -> std::io::Result<()> {
     write_file(&config_dir().join("friends"), &text)
 }
 
+// ---- notes about people ----
+/// What you wrote down about someone, by their key. It stays on this computer.
+pub fn notes() -> Vec<(String, String)> {
+    let s = std::fs::read_to_string(config_dir().join("notes")).unwrap_or_default();
+    s.lines().filter_map(|l| l.split_once('\t')).map(|(k, n)| (k.to_string(), n.to_string())).collect()
+}
+pub fn note_of(key: &str) -> String {
+    notes().into_iter().find(|n| n.0 == key).map(|n| n.1).unwrap_or_default()
+}
+/// An empty one takes it away.
+pub fn set_note(key: &str, text: &str) -> Vec<(String, String)> {
+    let text = clean_text(text, 120);
+    let save = |v: &Vec<(String, String)>| write_file(&config_dir().join("notes"), &v.iter().map(|(k, n)| format!("{k}\t{n}\n")).collect::<String>());
+    change(notes, save, |v| {
+        v.retain(|n| n.0 != key);
+        if !text.is_empty() {
+            v.push((key.to_string(), text));
+        }
+    })
+    .unwrap_or_else(|_| notes())
+}
+/// A key as someone gave it: 64 letters and digits, whatever is around them.
+pub fn key_in(text: &str) -> Option<String> {
+    let t = text.trim().to_lowercase();
+    let k = t.rsplit('/').next().unwrap_or(&t);
+    (k.len() == 64 && k.bytes().all(|b| b.is_ascii_hexdigit())).then(|| k.to_string())
+}
+
 // ---- items: one real file each ----
 pub fn items_dir() -> PathBuf {
     home().join("Dialtone").join("Items")
@@ -550,7 +578,7 @@ pub fn explore(tx: Sender<Found>) {
 }
 
 // ---- backup ----
-const BACKED_UP: [&str; 7] = ["nick", "look", "friends", "worlds", "known_worlds", "mail.json", "desktop"];
+const BACKED_UP: [&str; 8] = ["nick", "look", "friends", "notes", "worlds", "known_worlds", "mail.json", "desktop"];
 
 pub fn backup_path() -> PathBuf {
     home().join("Dialtone").join("backup.txt")

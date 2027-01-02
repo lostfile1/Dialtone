@@ -2,6 +2,7 @@
 //! is ever written over unless somebody said so, and one is only taken away
 //! from where it was once it is whole where it goes.
 
+pub mod tar;
 pub mod trash;
 pub mod zip;
 
@@ -48,7 +49,7 @@ pub enum Work {
     Drop(Vec<trash::Item>),
     /// into a zip file of this name
     Pack(Vec<PathBuf>, PathBuf),
-    /// each into this folder
+    /// each zip or tar file into this folder
     Unpack(Vec<PathBuf>, PathBuf),
 }
 
@@ -200,7 +201,7 @@ impl<'a> Run<'a> {
                     Err(e) => self.bad(&to, &plain(&e)),
                 }
             }
-            Work::Unpack(v, to) => self.each(v, |r, p| zip::unpack(r, p, &to)),
+            Work::Unpack(v, to) => self.each(v, |r, p| if tar::is_tar(p) { tar::unpack(r, p, &to) } else { zip::unpack(r, p, &to) }),
             Work::Delete(v) => self.each(v, |_, p| remove(p).map(|_| true)),
             Work::Restore(v) => {
                 for i in v {
@@ -501,6 +502,9 @@ pub(crate) mod tests {
         std::os::unix::fs::symlink("/etc/passwd", d.join("Trip/out")).unwrap();
         put(&d.join("loose.txt"), "loose");
         assert_eq!(run(Work::Pack(vec![d.join("Trip")], d.join("Trip.zip")), &[]).0, 1);
+        // a look into it: folders by their names, as the files
+        let inside = tar::list(&d.join("Trip.zip")).unwrap();
+        assert!(inside.iter().any(|e| e.name == "Trip" && e.dir) && inside.iter().all(|e| !e.name.ends_with('/')) && inside.iter().any(|e| !e.dir && e.name.starts_with("Trip/")), "{inside:?}");
         assert_eq!(run(Work::Pack(vec![d.join("Trip"), d.join("loose.txt")], d.join("Trip.zip")), &[]).0, 2);
         assert!(d.join("Trip (2).zip").is_file());
         let (_, wrong, _) = run(Work::Unpack(vec![d.join("Trip.zip")], d.clone()), &[]);

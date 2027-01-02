@@ -1,0 +1,10 @@
+[package]
+name = "dtpack"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+dtui = { path = "../dtui" }
+dtops = { path = "../dtops" }
+x11rb.workspace = true

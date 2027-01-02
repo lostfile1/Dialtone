@@ -1009,3 +1009,30 @@ fn the_owner_has_more_homes() {
     m.send(&C2S::Homes).unwrap();
     hear(&mut m, |m| matches!(m, S2C::Homes { more: false, .. }));
 }
+
+/// A world has seasons: anyone may ask which, those who have the sky say which.
+#[test]
+fn seasons() {
+    use proto::sky::{Season, Weather};
+    let me = someone();
+    let w = World::new("year", &["--owner", &me.public_hex()]);
+    let mut a = enter(&w.addr, &me).unwrap();
+    hear(&mut a, |m| matches!(m, S2C::Sky { season: Some(_), .. }));
+    say(&mut a, "/season winter");
+    hear(&mut a, |m| matches!(m, S2C::Info { text } if text.starts_with("It is winter. In season: trout, cod.") && text.contains("half as fast")));
+    hear(&mut a, |m| matches!(m, S2C::Sky { season: Some(Season::Winter), .. }));
+    // and what falls by itself in winter is snow, never rain
+    std::thread::sleep(Duration::from_millis(1200));
+    say(&mut a, "/weather auto");
+    hear(&mut a, |m| matches!(m, S2C::Info { text } if text.starts_with("The weather:") && !text.contains("rain")));
+    // a guest hears of it, and changes nothing
+    let mut b = enter(&w.addr, &someone()).unwrap();
+    say(&mut b, "/season summer");
+    hear(&mut b, |m| matches!(m, S2C::Info { text } if text.starts_with("It is winter.") && text.contains("It stays so here.") && !text.contains("/season spring")));
+    std::thread::sleep(Duration::from_millis(1200));
+    say(&mut a, "/weather fog");
+    std::thread::sleep(Duration::from_millis(1200));
+    say(&mut a, "/season real");
+    hear(&mut a, |m| matches!(m, S2C::Info { text } if text.starts_with("It is ") && text.contains("rare fish bite twice as often")));
+    let _ = Weather::Fog;
+}

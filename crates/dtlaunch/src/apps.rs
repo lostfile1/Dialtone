@@ -170,14 +170,25 @@ pub const SORTS: [Sort; 8] = [
 /// Our own that open files, and what they are called.
 const DOCX: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 const ODT: &str = "application/vnd.oasis.opendocument.text";
-const OURS: [(&str, &str, &str); 7] = [("dtview", "Picture Viewer", "@picture"), ("dttunes", "Music", "@music"), ("dtvideo", "Video Player", "@film"), ("dtdoc", "Document Viewer", "@book"), ("dtnote", "Notepad", "@file"), ("dtpaint", "Paint", "@paint"), ("dtfiles", "Files", "@folder")];
+const OURS: [(&str, &str, &str); 8] = [("dtview", "Picture Viewer", "@picture"), ("dttunes", "Music", "@music"), ("dtvideo", "Video Player", "@film"), ("dtdoc", "Document Viewer", "@book"), ("dtnote", "Notepad", "@file"), ("dtpaint", "Paint", "@paint"), ("dtfiles", "Files", "@folder"), ("dtpack", "Archive Viewer", "@file")];
+
+/// Files with files in them: zip, tar, and tar that is packed.
+const ARCHIVES: [&str; 3] = ["application/zip", "application/x-tar", "application/x-compressed-tar"];
 
 /// The kind of a file by the end of its name, for those we know.
 pub fn kind_of(p: &Path) -> Option<&'static str> {
     if p.is_dir() {
         return Some("inode/directory");
     }
+    // a tar file says so before its last ending
+    let name = p.file_name()?.to_string_lossy().to_lowercase();
+    if [".tar.gz", ".tar.bz2", ".tar.xz", ".tar.zst", ".tar.lz"].iter().any(|e| name.ends_with(e)) {
+        return Some(ARCHIVES[2]);
+    }
     Some(match p.extension()?.to_string_lossy().to_lowercase().as_str() {
+        "zip" => ARCHIVES[0],
+        "tar" => ARCHIVES[1],
+        "tgz" | "tbz2" | "txz" => ARCHIVES[2],
         "txt" | "theme" | "ini" | "conf" | "cfg" | "toml" | "yaml" | "yml" | "csv" | "list" => "text/plain",
         "md" => "text/markdown",
         "log" => "text/x-log",
@@ -312,7 +323,7 @@ pub fn opens(kind: &str, all: &[(String, Entry)]) -> Option<(String, Entry)> {
     }
     // a browser says it can open nearly everything, so it comes last
     let web = |e: &Entry| kind != "text/html" && e.kinds.iter().any(|k| k == "text/html");
-    all.iter().filter(|(_, e)| e.runs() && e.kinds.iter().any(|k| k == kind)).min_by_key(|(_, e)| web(e)).cloned().or_else(|| as_entry(sort?.ours))
+    all.iter().filter(|(_, e)| e.runs() && e.kinds.iter().any(|k| k == kind)).min_by_key(|(_, e)| web(e)).cloned().or_else(|| sort.and_then(|s| as_entry(s.ours))).or_else(|| ARCHIVES.contains(&kind).then(|| as_entry("dtpack")).flatten())
 }
 
 pub fn choose(sort: &Sort, id: &str) -> std::io::Result<()> {
@@ -479,7 +490,10 @@ mod tests {
     fn kinds() {
         assert_eq!(kind_of(Path::new("/nowhere/A.JPG")), Some("image/jpeg"));
         assert_eq!(kind_of(Path::new("/")), Some("inode/directory"));
-        assert_eq!(kind_of(Path::new("x.zip")), None);
+        assert_eq!(kind_of(Path::new("x.7z")), None);
+        // files with files in them are looked into, where nothing else opens them
+        assert_eq!(["x.zip", "x.tar", "a.b.tar.gz", "X.TGZ", "x.gz"].map(|n| kind_of(Path::new(n))), [Some("application/zip"), Some("application/x-tar"), Some("application/x-compressed-tar"), Some("application/x-compressed-tar"), None]);
+        assert_eq!(opens("application/x-tar", &[]).map(|e| e.1.exec), Some("dtpack %f".into()));
         assert!(["txt", "png", "mp4", "mp3", "pdf", "html"].iter().all(|e| sort_of(kind_of(Path::new(&format!("a.{e}"))).unwrap()).is_some()));
     }
 }

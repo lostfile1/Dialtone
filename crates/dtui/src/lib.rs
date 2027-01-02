@@ -449,6 +449,10 @@ impl Ui {
     pub fn notify_folder(&self, title: &str, text: &str, dir: &std::path::Path) {
         self.leave_notice(title, text, &format!("folder={}", dir.display()))
     }
+    /// A click on this one opens a picture to be drawn on.
+    pub fn notify_edit(&self, title: &str, text: &str, file: &std::path::Path) {
+        self.leave_notice(title, text, &format!("edit={}", file.display()))
+    }
     /// A click on this one opens what others share with us in a world.
     pub fn notify_shared(&self, title: &str, text: &str, addr: &str) {
         self.leave_notice(title, text, &format!("shared={addr}"))

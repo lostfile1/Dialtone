@@ -1171,7 +1171,7 @@ impl App {
             S2C::Ride { id, on } => self.ride_msg(id, on),
             S2C::Badges { id, n } => self.badges_msg(id, n),
             S2C::Contest { now } => self.contest_msg(now),
-            S2C::Sky { outdoors, minute, pace, weather } => self.sky_msg(outdoors, minute, pace, weather),
+            S2C::Sky { outdoors, minute, pace, weather, season } => self.sky_msg(outdoors, minute, pace, weather, season),
             m @ (S2C::Club { .. } | S2C::Table { .. } | S2C::TableGone | S2C::Coin { .. } | S2C::Scores { .. }) => self.game_msg(m),
             m @ (S2C::Cabinet { .. } | S2C::CabinetMore { .. } | S2C::CabinetOld { .. }) => self.cabinet_msg(m),
             m @ (S2C::Tracks { .. } | S2C::Music { .. } | S2C::TrackChunk { .. }) => self.music_msg(m),

@@ -231,3 +231,57 @@ fn take_out(r: &mut Run, z: &mut ZipArchive<io::BufReader<File>>, tmp: &Path) ->
     }
     Ok(whole)
 }
+
+/// What is in one, by name.
+pub fn list(file: &Path) -> io::Result<Vec<tar::Entry>> {
+    let mut z = ZipArchive::new(io::BufReader::with_capacity(1 << 16, File::open(file)?)).map_err(why)?;
+    if z.len() > MOST {
+        return Err(io::Error::other("there is too much in it"));
+    }
+    let mut v = Vec::with_capacity(z.len());
+    for i in 0..z.len() {
+        let f = z.by_index_raw(i).map_err(why)?;
+        // as it will be called when it is out
+        let Some(at) = f.enclosed_name().filter(|p| !p.as_os_str().is_empty()) else { continue };
+        v.push(tar::Entry { name: at.to_string_lossy().trim_end_matches('/').to_string(), size: if f.is_dir() { 0 } else { f.size() }, dir: f.is_dir() });
+    }
+    Ok(v)
+}
+
+/// Some of what is in one, into a folder that is there: the files of these
+/// names, and what is in the folders of these names. Links stay in.
+pub fn take(file: &Path, names: &[String], to: &Path, stop: &AtomicBool) -> io::Result<Vec<PathBuf>> {
+    let mut z = ZipArchive::new(io::BufReader::with_capacity(1 << 18, File::open(file)?)).map_err(why)?;
+    if z.len() > MOST {
+        return Err(io::Error::other("there is too much in it"));
+    }
+    let mut left = vec![];
+    for i in 0..z.len() {
+        if stop.load(Ordering::Relaxed) {
+            return Err(io::Error::other("stopped"));
+        }
+        let mut f = z.by_index(i).map_err(why)?;
+        let Some(at) = f.enclosed_name().filter(|p| !p.as_os_str().is_empty()) else { continue };
+        if !names.is_empty() && !names.iter().any(|n| at.starts_with(n)) {
+            continue;
+        }
+        let p = to.join(&at);
+        if f.is_dir() {
+            fs::create_dir_all(&p)?;
+            continue;
+        }
+        if f.is_symlink() {
+            left.push(p);
+            continue;
+        }
+        if let Some(d) = p.parent() {
+            fs::create_dir_all(d)?;
+        }
+        let mut o = File::create(&p)?;
+        io::copy(&mut f, &mut o)?;
+        if let Some(t) = f.last_modified().and_then(back) {
+            let _ = o.set_times(fs::FileTimes::new().set_modified(t));
+        }
+    }
+    Ok(left)
+}

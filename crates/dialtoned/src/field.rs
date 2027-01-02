@@ -1,7 +1,7 @@
 //! Fishing, digging and growing things, out on the land (proto::field).
 
 use super::*;
-use proto::field::{self, Act, Find, Group, News, Plant, CROPS, DAY, FRESH, NIGHT, RAIN, RIPE, SEA, SEEDS, THINGS};
+use proto::field::{self, bites_in, bites_with, grows_at, Act, Find, Group, News, Plant, CROPS, DAY, FRESH, NIGHT, RAIN, RIPE, SEA, SEEDS, THINGS};
 use proto::land::{CHUNK, REACH};
 
 const PLANTS_MAX: usize = 5000;
@@ -42,6 +42,9 @@ struct Kept {
     /// squares that were dug today, and which day that is
     dug: HashSet<(i32, i32)>,
     day: u64,
+    /// when the season and the rain last did their part
+    #[serde(default)]
+    tended: u64,
 }
 
 struct Line {
@@ -89,6 +92,24 @@ impl Grown {
     }
     fn dry(&self, t: u64) -> bool {
         self.stage(t) < RIPE && t.saturating_sub(self.wet) >= AGAIN
+    }
+    /// What a while of a season and of rain does to it; true if that was
+    /// something.
+    fn tend(&mut self, t: u64, dt: u64, season: proto::sky::Season, rain: bool) -> bool {
+        if self.stage(t) >= RIPE {
+            return false;
+        }
+        let pace = grows_at(self.what, season);
+        match pace {
+            4 => self.more += dt,
+            1 => self.at = (self.at + dt / 2).min(t),
+            _ => {}
+        }
+        let wet = rain && self.dry(t);
+        if wet {
+            (self.wet, self.more) = (t, self.more + DRINK.min(self.need() / 6));
+        }
+        wet || dt > 0 && pace != 2
     }
     /// how long it has been ripe
     fn over(&self, t: u64) -> u64 {
@@ -215,9 +236,28 @@ impl State {
             return;
         }
         let t = now();
+        self.tend(t);
         let gone: Vec<(i32, i32)> = self.field.kept.plants.iter().filter(|p| p.over(t) > WITHERS).map(|p| (p.x, p.y)).collect();
         for (x, y) in gone {
             self.field_cover(MAIN, x, y);
+        }
+    }
+    /// What the season and the weather do to what is planted, since the
+    /// last time: in its own season a plant gets as much time again, in
+    /// winter half is taken away, and rain waters whatever is dry.
+    fn tend(&mut self, t: u64) {
+        let (season, rain) = (self.season(), self.weather() == proto::sky::Weather::Rain);
+        let kept = &mut self.field.kept;
+        // a world that was off for long doesn't make up for it
+        let dt = if kept.tended == 0 { 0 } else { t.saturating_sub(kept.tended).min(3600) };
+        kept.tended = t;
+        let mut any = false;
+        for g in kept.plants.iter_mut() {
+            any |= g.tend(t, dt, season, rain);
+        }
+        if any {
+            self.field.changed = true;
+            self.field_again();
         }
     }
     /// Those who stand by see things grow, and a new day's marks.
@@ -236,8 +276,9 @@ impl State {
         let (minute, _) = self.time();
         let place = if wet > 17 * 17 * 62 / 100 { SEA } else { FRESH };
         let hour = if (330..1260).contains(&minute) { DAY } else { NIGHT };
-        let rain = matches!(self.weather(), proto::sky::Weather::Rain);
-        let all: Vec<(u8, u32)> = THINGS.iter().enumerate().filter(|(_, t)| t.1 == Group::Fish && t.3 & place > 0 && t.3 & hour > 0 && (t.3 & RAIN == 0 || rain)).map(|(i, t)| (i as u8, rarer(t.2, rod))).collect();
+        let (sky, season) = (self.weather(), self.season());
+        let rain = sky == proto::sky::Weather::Rain;
+        let all: Vec<(u8, u32)> = THINGS.iter().enumerate().filter(|(i, t)| t.1 == Group::Fish && t.3 & place > 0 && t.3 & hour > 0 && (t.3 & RAIN == 0 || rain) && bites_in(*i as u8, season)).map(|(i, t)| (i as u8, bites_with(i as u8, rarer(t.2, rod), sky))).collect();
         pick(&all)
     }
 
@@ -449,6 +490,27 @@ mod tests {
         let w = Grown { more: 2 * h, wet: 1000 + 5 * h, ..g.clone() };
         assert!(w.stage(1000 + 10 * h) == 3 && !w.dry(1000 + 8 * h) && w.over(1000 + 11 * h) == h);
         assert!(g.seen("k", 1000).mine && !g.seen("x", 1000).mine);
+    }
+    /// A tomato takes twelve hours: six in summer, a day in winter.
+    #[test]
+    fn seasons_and_rain() {
+        use proto::sky::Season::*;
+        let h = 3600;
+        let ripe_after = |s, rain: bool| {
+            let mut g = Grown { x: 0, y: 0, what: CROPS + 2, by: "a#1".into(), key: "k".into(), at: 1000, more: 0, wet: 1000 };
+            let mut t = 1000;
+            while g.stage(t) < RIPE {
+                t += 600;
+                g.tend(t, 600, s, rain);
+            }
+            (t - 1000 + h / 2) / h
+        };
+        assert_eq!([ripe_after(Summer, false), ripe_after(Spring, false), ripe_after(Winter, false)], [6, 12, 24]);
+        // rain is one watering every four hours, each worth two
+        assert_eq!(ripe_after(Spring, true), 8);
+        // what is ripe stays as it is
+        let mut g = Grown { x: 0, y: 0, what: CROPS + 2, by: "a#1".into(), key: "k".into(), at: 0, more: 0, wet: 0 };
+        assert!(!g.tend(13 * h, 600, Summer, true) && g.more == 0);
     }
     #[test]
     fn picking_by_weight() {

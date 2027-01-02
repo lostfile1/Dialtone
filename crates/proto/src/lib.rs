@@ -598,7 +598,15 @@ pub enum S2C {
     Posted,
     /// How it is out there, on coming into a room and when it changes.
     /// `pace` is how many real milliseconds a minute takes, 0 for stopped.
-    Sky { outdoors: bool, minute: u16, pace: u32, weather: sky::Weather },
+    Sky {
+        outdoors: bool,
+        minute: u16,
+        pace: u32,
+        weather: sky::Weather,
+        /// worlds older than 0.21 don't say
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        season: Option<sky::Season>,
+    },
     /// Where we are has no end; its tiles come in squares as we walk.
     Land,
     /// `cx`, `cy` count squares of land::CHUNK tiles.
