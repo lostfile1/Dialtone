@@ -194,6 +194,10 @@ fn fishing_digging_and_growing() {
     me.act(Act::Dig);
     me.told("nothing to dig");
 
+    // no rain in this world: it would water what is planted further down, and
+    // the world remembers the weather when it is started again
+    me.send(C2S::Chat { text: "/weather clear".into() });
+    me.told("The weather: clear.");
     // a pond of our own to fish in
     let (x, y) = me.at;
     let side = [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().map(|(a, b)| (x + a, y + b)).find(|(a, b)| me.tile(*a, *b) != T_WATER).unwrap();
