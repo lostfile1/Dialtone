@@ -42,12 +42,31 @@ struct Client {
     hidden: bool,
     /// all of a screen is its own, without a frame: where it was before
     full: Option<(i32, i32, i32, i32)>,
+    /// the least it wants to be, and the most if it says so
+    least: (i32, i32),
+    most: Option<(i32, i32)>,
+}
+
+impl Client {
+    /// One size only: nothing to pull at, and no part of the screen to fill.
+    fn fixed(&self) -> bool {
+        self.most.is_some_and(|m| m.0 <= self.least.0 && m.1 <= self.least.1)
+    }
+    /// A size that it can take.
+    fn fit(&self, w: i32, h: i32) -> (i32, i32) {
+        let (w, h) = (w.max(self.least.0), h.max(self.least.1));
+        match self.most {
+            Some(m) => (w.min(m.0.max(self.least.0)), h.min(m.1.max(self.least.1))),
+            None => (w, h),
+        }
+    }
 }
 
 enum Drag {
     None,
     Move { frame: Window, dx: i32, dy: i32 },
-    Resize { frame: Window, sx: i32, sy: i32, w: i32, h: i32 },
+    /// by the corner both ways, by an edge one way
+    Resize { frame: Window, sx: i32, sy: i32, w: i32, h: i32, wide: bool, high: bool },
 }
 
 struct Wm {
@@ -331,6 +350,16 @@ impl Wm {
         let e = if c.full.is_some() { [0; 4] } else { [B, B, B + T, B].map(|v| v as u32 * k) };
         let _ = self.ui.conn.change_property32(PropMode::REPLACE, c.win, self.a_extents, AtomEnum::CARDINAL, &e);
     }
+    /// How small and how large a window says it can be.
+    fn limits(&self, win: Window) -> ((i32, i32), Option<(i32, i32)>) {
+        let h = self.prop(win, AtomEnum::WM_NORMAL_HINTS.into());
+        // they say it in points of the screen, and ours may be larger
+        let k = self.ui.conn.size().max(1);
+        let pair = |bit: u32, at: usize, up: i32| (h.first().is_some_and(|f| f & bit != 0) && h.len() > at + 1).then(|| ((h[at] as i32 + up) / k, (h[at + 1] as i32 + up) / k)).filter(|p| p.0 > 0 && p.1 > 0);
+        let least = pair(16, 5, k - 1).map_or((120, 60), |m| (m.0.clamp(120, 4000), m.1.clamp(60, 4000)));
+        // some say "at most" and mean no end
+        (least, pair(32, 7, 0).filter(|m| m.0 < 10_000 && m.1 < 10_000))
+    }
     fn prop(&self, win: Window, a: Atom) -> Vec<u32> {
         self.ui.conn.get_property(false, win, a, AtomEnum::ANY, 0, 64).ok().and_then(|c| c.reply().ok()).and_then(|r| r.value32().map(|v| v.collect())).unwrap_or_default()
     }
@@ -342,6 +371,9 @@ impl Wm {
         }
         let c = &self.clients[i];
         let s = self.ui.screen_at(c.x + c.w / 2, c.y + c.h / 2);
+        if on && c.most.is_some_and(|m| m.0 < s.w || m.1 < s.h) {
+            return;
+        }
         let c = &mut self.clients[i];
         match c.full.take() {
             Some(at) => (c.x, c.y, c.w, c.h) = at,
@@ -444,6 +476,9 @@ impl Wm {
                         self.clients[i].title = self.title_of(e.window);
                         self.draw(i);
                         self.publish();
+                    } else if e.atom == u32::from(AtomEnum::WM_NORMAL_HINTS) {
+                        (self.clients[i].least, self.clients[i].most) = self.limits(e.window);
+                        self.draw(i);
                     }
                 }
             }
@@ -556,7 +591,8 @@ impl Wm {
         let title = self.title_of(win);
         // those that were open before we began stay on their desktops
         let desk = if self.quiet { self.wish_of(win) } else { Some(self.desk) };
-        self.clients.push(Client { win, frame, x, y, w, h, title, saved: None, part: Part::All, desk, hidden: false, full: None });
+        let (least, most) = self.limits(win);
+        self.clients.push(Client { win, frame, x, y, w, h, title, saved: None, part: Part::All, desk, hidden: false, full: None, least, most });
         let i = self.clients.len() - 1;
         self.say_desk_of(i);
         self.say_state(i);
@@ -671,6 +707,7 @@ impl Wm {
             if c.full.is_some() {
                 return self.apply(i);
             }
+            // what a program asks for itself it gets, whatever it said before
             if m.contains(ConfigWindow::WIDTH) {
                 c.w = (e.width as i32).max(40);
             }
@@ -721,8 +758,12 @@ impl Wm {
             self.close(win);
         } else if fy >= by && fy < by + BTN && fx >= max_x && fx < max_x + BTN {
             self.toggle_max(i);
-        } else if fx >= fw - 18 && fy >= fh - 18 {
-            self.drag = Drag::Resize { frame, sx: e.root_x as i32, sy: e.root_y as i32, w: c.w, h: c.h };
+        } else if (fx >= fw - B || fy >= fh - B) && fy > B + T {
+            // the corner pulls both ways, the right and the lower edge one
+            if !c.fixed() {
+                let corner = fx >= fw - 18 && fy >= fh - 18;
+                self.drag = Drag::Resize { frame, sx: e.root_x as i32, sy: e.root_y as i32, w: c.w, h: c.h, wide: corner || fx >= fw - B, high: corner || fy >= fh - B };
+            }
         } else {
             self.lifted_from = c.saved.is_none().then_some((c.x, c.y));
             self.drag = Drag::Move { frame, dx: e.root_x as i32 - c.x, dy: e.root_y as i32 - c.y };
@@ -756,11 +797,10 @@ impl Wm {
                     self.hint(rx, ry);
                 }
             }
-            Drag::Resize { frame, sx, sy, w, h } => {
+            Drag::Resize { frame, sx, sy, w, h, wide, high } => {
                 if let Some(i) = self.by_frame(frame) {
                     let c = &mut self.clients[i];
-                    c.w = (w + rx - sx).max(120);
-                    c.h = (h + ry - sy).max(60);
+                    (c.w, c.h) = c.fit(if wide { w + rx - sx } else { w }, if high { h + ry - sy } else { h });
                     let was = c.saved.take().is_some();
                     self.apply(i);
                     self.draw(i);
@@ -1017,15 +1057,17 @@ impl Wm {
             ui.fill(f, pal::BLACK, close_x + 5 + d, by + 5 + d, 2, 1);
             ui.fill(f, pal::BLACK, close_x + 12 - d, by + 5 + d, 2, 1);
         }
+        // grey for a window that has one size only
+        let ink = if c.most.is_some() { pal::SHADE } else { pal::BLACK };
         ui.bevel(f, max_x, by, BTN, BTN, true, pal::FACE);
-        ui.fill(f, pal::BLACK, max_x + 4, by + 4, 10, 3);
-        ui.fill(f, pal::BLACK, max_x + 4, by + 4, 1, 10);
-        ui.fill(f, pal::BLACK, max_x + 13, by + 4, 1, 10);
-        ui.fill(f, pal::BLACK, max_x + 4, by + 13, 10, 1);
+        ui.fill(f, ink, max_x + 4, by + 4, 10, 3);
+        ui.fill(f, ink, max_x + 4, by + 4, 1, 10);
+        ui.fill(f, ink, max_x + 13, by + 4, 1, 10);
+        ui.fill(f, ink, max_x + 4, by + 13, 10, 1);
         ui.bevel(f, min_x, by, BTN, BTN, true, pal::FACE);
         ui.fill(f, pal::BLACK, min_x + 4, by + 12, 10, 2);
         // resize grip
-        for d in 0..3 {
+        for d in 0..if c.fixed() { 0 } else { 3 } {
             ui.fill(f, pal::SHADE, fw - 4 - d * 4, fh - 4, 2, 2);
             ui.fill(f, pal::SHADE, fw - 4, fh - 4 - d * 4, 2, 2);
         }

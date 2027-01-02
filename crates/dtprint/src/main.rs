@@ -36,11 +36,13 @@ fn main() -> Res<()> {
         Some(_) => String::new(),
     };
     let rows = all.len().clamp(1, 8) as i32;
-    let h = 64 + rows * 24 + 120;
     let ui = Ui::new()?;
+    // room for four lines of what is wrong, however large the words are
+    let h = 64 + rows * 24 + 4 * (ui.ch as i32 + 2) + 68;
     let mask = EventMask::EXPOSURE | EventMask::KEY_PRESS | EventMask::BUTTON_PRESS;
     let win = ui.window(0, 0, W as u16, h as u16, pal::FACE, mask, false)?;
     let del = ui.setup_app(win, "Print");
+    ui.one_size(win, W, h);
     ui.conn.map_window(win)?;
     let keys = ui.keymap()?;
     let (mut copies, mut dirty, mut done) = (1u32, true, None::<std::time::Instant>);
@@ -110,7 +112,7 @@ fn main() -> Res<()> {
             ui.button(b, 110, by - 38, 28, 26, "-", false);
             ui.text(b, 150, by - 38 + (26 - ch) / 2, pal::BLACK, pal::FACE, &format!("{copies:>2}"));
             ui.button(b, 186, by - 38, 28, 26, "+", false);
-            for (i, l) in dtui::wrap(&note, ((W - 32) / cw) as usize).iter().take(3).enumerate() {
+            for (i, l) in dtui::wrap(&note, ((W - 32) / cw) as usize).iter().take(4).enumerate() {
                 ui.text(b, 16, list_y + rows * 24 + 10 + i as i32 * (ch + 2), pal::SHADE, pal::FACE, l);
             }
             if !all.is_empty() {

@@ -170,6 +170,7 @@ fn main() -> Res<()> {
     let win = ui.window(0, 0, w as u16, h as u16, pal::FACE, mask, false)?;
     let own = ui.window(-10, -10, 1, 1, pal::FACE, EventMask::NO_EVENT, true)?;
     let del = ui.setup_app(win, "Files");
+    ui.limits(win, (420, 260), None);
     let a = drag::Atoms::new(&ui, win);
     let buf = ui.conn.generate_id()?;
     ui.conn.create_pixmap(ui.depth, buf, win, w as u16, h as u16)?;

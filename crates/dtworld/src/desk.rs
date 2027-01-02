@@ -112,6 +112,7 @@ impl Desk {
         let mask = EventMask::EXPOSURE | EventMask::KEY_PRESS | EventMask::BUTTON_PRESS | EventMask::BUTTON_RELEASE | EventMask::BUTTON_MOTION | EventMask::STRUCTURE_NOTIFY;
         let win = ui.window(0, 0, w as u16, h as u16, pal::FACE, mask, false)?;
         ui.setup_app(win, "Board");
+        ui.limits(win, (420, 320), None);
         let buf = ui.conn.generate_id()?;
         ui.conn.create_pixmap(ui.depth, buf, win, w as u16, h as u16)?;
         let pen = ui.conn.generate_id()?;

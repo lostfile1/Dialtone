@@ -232,11 +232,15 @@ impl Wm {
     // ---- parts of the screen ----
 
     pub fn put_in(&mut self, i: usize, part: Part) {
+        // not one that says how large it can be at most
         if self.clients[i].full.is_some() {
             return;
         }
         let c = &self.clients[i];
         let a = part.of(self.ui.free(self.ui.screen_at(c.x + c.w / 2, c.y + c.h / 2)));
+        if c.most.is_some_and(|m| m.0 < a.w - 2 * B || m.1 < a.h - T - 2 * B) || c.least.0 > a.w - 2 * B || c.least.1 > a.h - T - 2 * B {
+            return;
+        }
         self.place(i, part, a);
     }
     fn place(&mut self, i: usize, part: Part, a: Area) {

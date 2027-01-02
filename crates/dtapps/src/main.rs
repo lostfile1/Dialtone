@@ -48,6 +48,7 @@ fn main() -> Res<()> {
         std::process::exit(2);
     }
     let del = ui.setup_app(win, if only { "Change a Shortcut" } else { "Add a Shortcut" });
+    ui.limits(win, (600, 320), None);
     let buf = ui.conn.generate_id()?;
     ui.conn.create_pixmap(ui.depth, buf, win, w as u16, h as u16)?;
     ui.conn.map_window(win)?;

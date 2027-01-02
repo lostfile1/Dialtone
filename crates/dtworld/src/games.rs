@@ -73,6 +73,7 @@ impl Games {
         let mask = EventMask::EXPOSURE | EventMask::KEY_PRESS | EventMask::BUTTON_PRESS | EventMask::BUTTON_RELEASE | EventMask::BUTTON1_MOTION | EventMask::FOCUS_CHANGE;
         let win = ui.window(0, 0, W as u16, H as u16, pal::FACE, mask, false)?;
         ui.setup_app(win, "Game");
+        ui.one_size(win, W, H);
         let buf = ui.conn.generate_id()?;
         ui.conn.create_pixmap(ui.depth, buf, win, W as u16, H as u16)?;
         let codes = [0xff51, 0xff53, 0x61, 0x64].map(|s| keys.keycode_for(s));

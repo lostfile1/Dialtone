@@ -112,6 +112,7 @@ fn main() -> Res<()> {
     let mask = EventMask::EXPOSURE | EventMask::KEY_PRESS | EventMask::BUTTON_PRESS;
     let win = ui.window(0, 0, W as u16, H as u16, pal::FACE, mask, false)?;
     let del = ui.setup_app(win, "Sound Recorder");
+    ui.one_size(win, W, H);
     let buf = ui.conn.generate_id()?;
     ui.conn.create_pixmap(ui.depth, buf, win, W as u16, H as u16)?;
     ui.conn.map_window(win)?;
@@ -208,7 +209,7 @@ fn main() -> Res<()> {
                 ui.text(b, W - 24 - ui.text_w(&len), y + (24 - ch) / 2, fg, bg, &len);
             }
             if all.is_empty() {
-                ui.text(b, 24, 102, pal::SHADE, pal::PAPER, "Nothing recorded yet. Space begins and ends.");
+                ui.text(b, 24, 102, pal::SHADE, pal::PAPER, "Nothing yet. Space begins and ends.");
             }
             ui.button(b, 16, H - 38, 100, 26, "Play", false);
             ui.button(b, 124, H - 38, 140, 26, "Show in Files", false);

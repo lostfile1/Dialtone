@@ -377,6 +377,7 @@ fn main() -> Res<()> {
     let mask = EventMask::EXPOSURE | EventMask::KEY_PRESS | EventMask::KEY_RELEASE | EventMask::FOCUS_CHANGE | EventMask::BUTTON_PRESS | EventMask::BUTTON_RELEASE | EventMask::POINTER_MOTION | EventMask::STRUCTURE_NOTIFY;
     let win = ui.window(0, 0, w as u16, h as u16, pal::FACE, mask, false)?;
     let del = ui.setup_app(win, "Dialtone World Browser");
+    ui.limits(win, (560, 330), None);
     if other == 0 {
         ui.conn.set_selection_owner(win, open, x11rb::CURRENT_TIME)?;
     }

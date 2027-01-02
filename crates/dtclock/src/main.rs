@@ -8,7 +8,7 @@ use x11rb::protocol::Event;
 use dtui::alarms::{Alarm, Rings, ALARMS_MAX, TIMERS_MAX};
 use std::time::{Duration, Instant};
 
-const W: i32 = 430;
+const W: i32 = 480;
 const H: i32 = 330;
 const TABS: [&str; 3] = ["Alarm", "Timer", "Stopwatch"];
 
@@ -97,6 +97,7 @@ fn main() -> Res<()> {
     let mask = EventMask::EXPOSURE | EventMask::KEY_PRESS | EventMask::BUTTON_PRESS;
     let win = ui.window(0, 0, W as u16, H as u16, pal::FACE, mask, false)?;
     let del = ui.setup_app(win, "Clock");
+    ui.one_size(win, W, H);
     let buf = ui.conn.generate_id()?;
     ui.conn.create_pixmap(ui.depth, buf, win, W as u16, H as u16)?;
     ui.conn.map_window(win)?;

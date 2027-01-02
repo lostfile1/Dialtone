@@ -132,6 +132,7 @@ fn main() -> Res<()> {
     let mask = EventMask::EXPOSURE | EventMask::KEY_PRESS | EventMask::BUTTON_PRESS | EventMask::BUTTON_RELEASE | EventMask::POINTER_MOTION | EventMask::STRUCTURE_NOTIFY | EventMask::FOCUS_CHANGE;
     let win = ui.window(0, 0, w as u16, h as u16, look.ground, mask, false)?;
     let del = ui.setup_app(win, title.as_deref().unwrap_or("Terminal"));
+    ui.limits(win, (240, 120), None);
     let buf = ui.conn.generate_id()?;
     ui.conn.create_pixmap(ui.depth, buf, win, w as u16, h as u16)?;
     let taker = dtui::drag::Taker::new(&ui, win);

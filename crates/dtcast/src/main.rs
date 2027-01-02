@@ -59,6 +59,7 @@ fn main() -> Res<()> {
     let win = ui.window(0, 0, w as u16, h as u16, pal::FACE, mask, false)?;
     let place = proto::clean_text(a.get(2).map_or("", |p| p), 40);
     let del = ui.setup_app(win, &if place.is_empty() { "Big screen".into() } else { format!("Big screen in {place}") });
+    ui.limits(win, (360, 260), None);
     let buf = ui.conn.generate_id()?;
     ui.conn.create_pixmap(ui.depth, buf, win, w as u16, h as u16)?;
     ui.conn.map_window(win)?;

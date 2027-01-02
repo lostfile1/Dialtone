@@ -1,5 +1,16 @@
 # What's new
 
+## 0.20.2
+
+- **The calculator follows its window.** Larger, it has larger keys and more of the tape; smaller, lower keys.
+  Before, a larger window was half empty and a smaller one cut the keys off.
+- **Windows know how small they may get.** No program can be pulled so small that its buttons are cut off any more.
+  The window manager keeps to what a program says, also for programs that aren't ours.
+- **Windows with one size** - Clock, Sound Recorder, Screen Recorder, Print, Problem Report, Furniture Maker, Look &
+  Settings, the games - can't be pulled larger into empty grey, and their button for filling the screen is grey.
+- A window can be pulled by its right and its lower edge too, not only by the corner.
+- Print showed its note about CUPS cut off; with the largest words Clock and Sound Recorder cut theirs.
+
 ## 0.20.1
 
 - **Walking no longer halts.** Over the internet your character stopped for a moment now and then, and over a slow

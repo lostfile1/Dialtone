@@ -248,6 +248,20 @@ impl Ui {
         del
     }
 
+    /// Say how small a window may become, and how large if that has an end:
+    /// the window manager keeps to it.
+    pub fn limits(&self, win: Window, least: (i32, i32), most: Option<(i32, i32)>) {
+        // in points of the screen, as every program says it
+        let k = self.conn.size();
+        let m = most.unwrap_or((0, 0));
+        let hints = [16 | if most.is_some() { 32 } else { 0 }, 0, 0, 0, 0, least.0 * k, least.1 * k, m.0 * k, m.1 * k, 0, 0, 0, 0, 0, 0, 0, 0, 0].map(|v| v as u32);
+        let _ = self.conn.change_property32(PropMode::REPLACE, win, AtomEnum::WM_NORMAL_HINTS, AtomEnum::WM_SIZE_HINTS, &hints);
+    }
+    /// A window that has one size only.
+    pub fn one_size(&self, win: Window, w: i32, h: i32) {
+        self.limits(win, (w, h), Some((w, h)));
+    }
+
     pub fn set_title(&self, win: Window, title: &str) {
         let plain: Vec<u8> = title.chars().map(|c| if (c as u32) < 256 { c as u8 } else { b'?' }).collect();
         let _ = self.conn.change_property8(PropMode::REPLACE, win, AtomEnum::WM_NAME, AtomEnum::STRING, &plain);

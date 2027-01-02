@@ -36,6 +36,7 @@ impl Pages {
         let mask = EventMask::EXPOSURE | EventMask::KEY_PRESS | EventMask::BUTTON_PRESS | EventMask::STRUCTURE_NOTIFY;
         let win = ui.window(0, 0, w as u16, h as u16, pal::FACE, mask, false)?;
         ui.setup_app(win, "Home page");
+        ui.limits(win, (360, 300), None);
         ui.set_icon(win, "house");
         let buf = ui.conn.generate_id()?;
         ui.conn.create_pixmap(ui.depth, buf, win, w as u16, h as u16)?;

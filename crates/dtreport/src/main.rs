@@ -42,6 +42,7 @@ fn main() -> Res<()> {
     let mask = EventMask::EXPOSURE | EventMask::KEY_PRESS | EventMask::BUTTON_PRESS;
     let win = ui.window(0, 0, W as u16, H as u16, pal::FACE, mask, false)?;
     let del = ui.setup_app(win, "Problem Report");
+    ui.one_size(win, W, H);
     let buf = ui.conn.generate_id()?;
     ui.conn.create_pixmap(ui.depth, buf, win, W as u16, H as u16)?;
     ui.conn.map_window(win)?;

@@ -12,8 +12,6 @@ const W: i32 = 332;
 const H: i32 = 480;
 const M: i32 = 10;
 const TAPE: i32 = 128;
-const KEYS_Y: i32 = M + TAPE + 78;
-const KW: i32 = 60;
 const KH: i32 = 38;
 const KEYS: [[&str; 5]; 6] = [
     ["sin", "cos", "tan", "√", "^"],
@@ -28,6 +26,9 @@ struct App {
     ui: Ui,
     win: Window,
     buf: Pixmap,
+    /// how large the window is now
+    w: i32,
+    h: i32,
     line: Vec<char>,
     at: usize,
     last: f64,
@@ -42,15 +43,16 @@ struct App {
 
 fn main() -> Res<()> {
     let ui = Ui::new()?;
-    let mask = EventMask::EXPOSURE | EventMask::KEY_PRESS | EventMask::BUTTON_PRESS;
+    let mask = EventMask::EXPOSURE | EventMask::KEY_PRESS | EventMask::BUTTON_PRESS | EventMask::STRUCTURE_NOTIFY;
     let win = ui.window(0, 0, W as u16, H as u16, pal::FACE, mask, false)?;
     let del = ui.setup_app(win, "Calculator");
+    ui.limits(win, (260, 300), None);
     let buf = ui.conn.generate_id()?;
     ui.conn.create_pixmap(ui.depth, buf, win, W as u16, H as u16)?;
     ui.conn.map_window(win)?;
     let keys = ui.keymap()?;
     ui.watch_settings();
-    let mut a = App { ui, win, buf, line: vec![], at: 0, last: 0.0, tape: vec![], top: 0, wrong: String::new(), fresh: false, clip: Clip::default() };
+    let mut a = App { ui, win, buf, w: W, h: H, line: vec![], at: 0, last: 0.0, tape: vec![], top: 0, wrong: String::new(), fresh: false, clip: Clip::default() };
     a.draw();
     loop {
         let ev = a.ui.conn.wait_for_event()?;
@@ -68,6 +70,14 @@ fn main() -> Res<()> {
                     Key::Char('q' | 'Q' | 'w' | 'W') if ctrl => return Ok(()),
                     k => a.key(k),
                 }
+            }
+            Event::ConfigureNotify(e) if e.window == a.win => {
+                let (w, h) = (e.width as i32, e.height as i32);
+                if (w, h) == (a.w, a.h) {
+                    continue;
+                }
+                (a.w, a.h) = (w, h);
+                a.ui.fit_buffer(&mut a.buf, a.win, w, h)?;
             }
             Event::ButtonPress(e) => a.click(e.event_x as i32, e.event_y as i32, e.detail),
             Event::SelectionRequest(e) => a.clip.lend(&a.ui, &e),
@@ -149,20 +159,37 @@ impl App {
             _ => {}
         }
     }
+    /// The window as it is now: how high the tape is, how wide and high a
+    /// key, and where the keys begin. A larger window has more of the tape
+    /// and larger keys.
+    fn lay(&self) -> (i32, i32, i32, i32) {
+        let more = self.h - H;
+        let kw = ((self.w - 2 * M - 4 * 3) / 5).max(30);
+        if more >= 0 {
+            let kh = KH + more / 12;
+            let tape = TAPE + more - 6 * (kh - KH);
+            return (tape, kw, kh, M + tape + 78);
+        }
+        // a smaller one has less of the tape first, then lower keys
+        let tape = (TAPE + more).max(40);
+        let kh = ((self.h - (M + tape + 78) - M - 5 * 3) / 6).clamp(20, KH);
+        (tape, kw, kh, M + tape + 78)
+    }
     fn click(&mut self, x: i32, y: i32, button: u8) {
-        if y < M + TAPE {
+        let (w, (tape, kw, kh, keys_y)) = (self.w, self.lay());
+        if y < M + tape {
             // a sum from before can be taken up again
             let rows = self.rows();
             let row = (y - M - 6).max(0) as usize / (self.ui.ch as usize + 3);
             let skip = self.tape.len().saturating_sub(rows);
             if let Some((s, r)) = self.tape.get(skip + row).filter(|_| button == 1) {
-                let t = if x > W / 2 { r } else { s }.clone();
+                let t = if x > w / 2 { r } else { s }.clone();
                 self.fresh = false;
                 self.put(&t);
             }
             return;
         }
-        let (c, r) = ((x - M).div_euclid(KW + 3), (y - KEYS_Y).div_euclid(KH + 3));
+        let (c, r) = ((x - M).div_euclid(kw + 3), (y - keys_y).div_euclid(kh + 3));
         if button != 1 || !(0..5).contains(&c) || !(0..6).contains(&r) {
             return;
         }
@@ -178,7 +205,7 @@ impl App {
         }
     }
     fn rows(&self) -> usize {
-        ((TAPE - 10) / (self.ui.ch as i32 + 3)) as usize
+        ((self.lay().0 - 10) / (self.ui.ch as i32 + 3)) as usize
     }
     /// The font may not have all the signs.
     fn sign(&self, s: &str) -> String {
@@ -188,9 +215,10 @@ impl App {
     fn draw(&self) {
         let (ui, b) = (&self.ui, self.buf);
         let (ch, cw) = (ui.ch as i32, ui.cw as i32);
-        ui.fill(b, pal::FACE, 0, 0, W, H);
-        ui.bevel(b, M, M, W - 2 * M, TAPE, false, pal::PAPER);
-        let cols = ((W - 2 * M - 16) / cw) as usize;
+        let (w, h, (tape, kw, kh, keys_y)) = (self.w, self.h, self.lay());
+        ui.fill(b, pal::FACE, 0, 0, w, h);
+        ui.bevel(b, M, M, w - 2 * M, tape, false, pal::PAPER);
+        let cols = ((w - 2 * M - 16) / cw).max(1) as usize;
         let skip = self.tape.len().saturating_sub(self.rows());
         for (i, (s, r)) in self.tape.iter().skip(skip).enumerate() {
             let y = M + 6 + i as i32 * (ch + 3);
@@ -199,16 +227,16 @@ impl App {
             if room > 3 {
                 ui.text(b, M + 8, y, pal::SHADE, pal::PAPER, &Ui::cut(&self.sign(s), room));
             }
-            ui.text(b, W - M - 8 - ui.text_w(&r), y, pal::BLACK, pal::PAPER, &r);
+            ui.text(b, w - M - 8 - ui.text_w(&r), y, pal::BLACK, pal::PAPER, &r);
         }
         if self.tape.is_empty() {
-            for (i, t) in ["Type a sum: 3 × (4 + 1)", "or 200 + 10%, sqrt 2, sin 30.", "Up brings one back."].iter().enumerate() {
-                ui.text(b, M + 8, M + 6 + i as i32 * (ch + 3), pal::SHADE, pal::PAPER, &self.sign(t));
+            for (i, t) in ["Type a sum: 3 × (4 + 1)", "or 200 + 10%, sqrt 2, sin 30.", "Up brings one back."].iter().take(self.rows()).enumerate() {
+                ui.text(b, M + 8, M + 6 + i as i32 * (ch + 3), pal::SHADE, pal::PAPER, &Ui::cut(&self.sign(t), cols));
             }
         }
         // the line, with its end in sight
-        let y = M + TAPE + 8;
-        ui.bevel(b, M, y, W - 2 * M, 34, false, pal::FIELD);
+        let y = M + tape + 8;
+        ui.bevel(b, M, y, w - 2 * M, 34, false, pal::FIELD);
         let from = (self.at + 1).saturating_sub(cols);
         let t: String = self.line.iter().skip(from).take(cols).collect();
         ui.text(b, M + 8, y + (34 - ch) / 2, pal::BLACK, pal::FIELD, &t.chars().map(|c| if ui.has_letter(c) { c } else { match c { '×' => '*', '÷' => '/', '−' => '-', c => c } }).collect::<String>());
@@ -224,14 +252,14 @@ impl App {
         ui.text(b, M + 4, y + 42, note.0, pal::FACE, &Ui::cut(&note.1, cols + 1));
         for (r, row) in KEYS.iter().enumerate() {
             for (c, k) in row.iter().enumerate() {
-                let (x, y) = (M + c as i32 * (KW + 3), KEYS_Y + r as i32 * (KH + 3));
+                let (x, y) = (M + c as i32 * (kw + 3), keys_y + r as i32 * (kh + 3));
                 let k = &self.sign(k).trim().to_string();
                 let face = match k.as_str() { "=" => pal::ACCENT, _ if k.len() == 1 && k.chars().all(|c| c.is_ascii_digit() || c == '.') => pal::PAPER, _ => pal::FACE };
-                ui.bevel(b, x, y, KW, KH, true, face);
-                ui.text(b, x + (KW - ui.text_w(k)) / 2, y + (KH - ch) / 2, if k == "C" { pal::HOT } else { pal::BLACK }, face, k);
+                ui.bevel(b, x, y, kw, kh, true, face);
+                ui.text(b, x + (kw - ui.text_w(k)) / 2, y + (kh - ch) / 2, if k == "C" { pal::HOT } else { pal::BLACK }, face, k);
             }
         }
-        let _ = ui.conn.copy_area(b, self.win, ui.gc, 0, 0, 0, 0, W as u16, H as u16);
+        let _ = ui.conn.copy_area(b, self.win, ui.gc, 0, 0, 0, 0, w as u16, h as u16);
         ui.flush();
     }
 }
